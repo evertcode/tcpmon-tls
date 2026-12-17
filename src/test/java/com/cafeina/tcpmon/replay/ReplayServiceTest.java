@@ -21,6 +21,8 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReplayServiceTest {
@@ -28,7 +30,7 @@ class ReplayServiceTest {
     void resolvesListenerEndpointForRecaptureMode() {
         ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null);
         TargetConfig target = new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", true, false, false, emptyTls(), List.of(), List.of());
-        RouteConfig route = new RouteConfig("default", listener, target, 0, 0, null, null, List.of());
+        RouteConfig route = new RouteConfig("default", listener, target, 0, 0, null, null, List.of(), false);
         ProxyConfig config = replayServiceConfig();
         ReplayService replayService = new ReplayService(config, new RouteRegistry(List.of(route), null));
 
@@ -55,7 +57,7 @@ class ReplayServiceTest {
 
             ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null);
             TargetConfig target = new TargetConfig("127.0.0.1", serverSocket.getLocalPort(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
-            RouteConfig route = new RouteConfig("default", listener, target, 0, 0, null, null, List.of());
+            RouteConfig route = new RouteConfig("default", listener, target, 0, 0, null, null, List.of(), false);
             ProxyConfig cfg = replayServiceConfig();
             ReplayService replayService = new ReplayService(cfg, new RouteRegistry(List.of(route), null));
 
@@ -66,6 +68,74 @@ class ReplayServiceTest {
 
             assertTrue(((Integer) result.get("bytesReceived")) > 0);
             server.join(1_000);
+        }
+    }
+
+    @Test
+    void returnsResponseStatusCodeForHttpResponse() throws Exception {
+        Map<String, Object> result = replayAgainst("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+
+        assertEquals(404, result.get("responseStatusCode"));
+        assertEquals(false, result.get("responseTruncated"));
+    }
+
+    @Test
+    void returnsNullStatusCodeForNonHttpResponse() throws Exception {
+        Map<String, Object> result = replayAgainst("PONG\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+
+        assertTrue(result.containsKey("responseStatusCode"));
+        assertNull(result.get("responseStatusCode"));
+        assertNull(ReplayService.parseStatusCode(new byte[0]));
+        assertNull(ReplayService.parseStatusCode("HTTP/1.1 OK\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+        assertEquals(204, ReplayService.parseStatusCode("HTTP/2 204\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1)));
+    }
+
+    @Test
+    void includesResponseBodyAsBase64() throws Exception {
+        byte[] response = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+
+        Map<String, Object> result = replayAgainst(response);
+
+        assertArrayEquals(response, java.util.Base64.getDecoder().decode((String) result.get("responseBase64")));
+    }
+
+    @Test
+    void truncatesResponseBodyAboveLimit() throws Exception {
+        byte[] response = new byte[ReplayService.RESPONSE_BODY_LIMIT_BYTES + 512];
+        java.util.Arrays.fill(response, (byte) 'x');
+
+        Map<String, Object> result = replayAgainst(response);
+
+        byte[] captured = java.util.Base64.getDecoder().decode((String) result.get("responseBase64"));
+        assertEquals(ReplayService.RESPONSE_BODY_LIMIT_BYTES, captured.length);
+        assertEquals(response.length, result.get("bytesReceived"));
+        assertEquals(true, result.get("responseTruncated"));
+    }
+
+    private static Map<String, Object> replayAgainst(byte[] serverResponse) throws Exception {
+        try (ServerSocket serverSocket = new ServerSocket(0)) {
+            Thread server = Thread.ofVirtual().start(() -> {
+                try (Socket socket = serverSocket.accept();
+                     InputStream input = socket.getInputStream();
+                     OutputStream output = socket.getOutputStream()) {
+                    input.readNBytes(18);
+                    output.write(serverResponse);
+                    output.flush();
+                } catch (Exception ignored) {
+                }
+            });
+
+            ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null);
+            TargetConfig target = new TargetConfig("127.0.0.1", serverSocket.getLocalPort(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig("default", listener, target, 0, 0, null, null, List.of(), false);
+            ReplayService replayService = new ReplayService(replayServiceConfig(), new RouteRegistry(List.of(route), null));
+
+            Map<String, Object> result = replayService.replay(
+                    "GET / HTTP/1.1\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1),
+                    "default",
+                    ReplayDestination.TARGET);
+            server.join(1_000);
+            return result;
         }
     }
 

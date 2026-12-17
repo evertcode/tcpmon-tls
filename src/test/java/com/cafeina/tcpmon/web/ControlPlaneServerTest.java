@@ -113,7 +113,7 @@ class ControlPlaneServerTest {
                         false,
                         new TlsMaterial(null, null, Path.of("/tmp/target.p12"), "target-secret", null, null, "PKCS12", "PKCS12"),
                         List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
         RouteConfig updated = new RouteConfig(
                 "route-a",
                 new ListenerConfig(
@@ -133,7 +133,7 @@ class ControlPlaneServerTest {
                         false,
                         new TlsMaterial(null, null, Path.of("/tmp/target.p12"), "new-target-secret", null, null, "PKCS12", "PKCS12"),
                         List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         RouteConfig merged = ControlPlaneServer.mergeTlsSecrets(original, updated);
 
@@ -153,7 +153,7 @@ class ControlPlaneServerTest {
                 "route-a",
                 new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             store.openSession("route-a", "client", "listener", "target");
@@ -188,7 +188,7 @@ class ControlPlaneServerTest {
                 "route-a",
                 new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             String sessionId = store.openSession("route-a", "client", "listener", "target");
@@ -227,7 +227,7 @@ class ControlPlaneServerTest {
                 "route-a",
                 new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             String sessionId = store.openSession("route-a", "client", "listener", "target");
@@ -274,7 +274,7 @@ class ControlPlaneServerTest {
                 "route-a",
                 new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             String sessionId = store.openSession("route-a", "client", "listener", "target");
@@ -368,7 +368,7 @@ class ControlPlaneServerTest {
                 "route-a",
                 new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             String sessionId = store.openSession("route-a", "client", "listener", "target");
@@ -407,7 +407,7 @@ class ControlPlaneServerTest {
                 "route-a",
                 new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig("example.com", 443, TransportMode.TLS, "example.com", false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             String sessionId = store.openSession("route-a", "client", "listener", "target");
@@ -473,6 +473,7 @@ class ControlPlaneServerTest {
             assertEquals(60, report.windowMinutes());
             assertEquals(4, report.totals().requests());
             assertEquals(1, report.totals().errors());
+            assertEquals(0, report.totals().noResponses());
             assertEquals(1, report.totals().clientErrors());
             assertEquals(0.25, report.totals().errorRate());
 
@@ -492,7 +493,9 @@ class ControlPlaneServerTest {
             assertEquals(1, badRoute.errors());
             assertEquals(1, badRoute.clientErrors());
             assertEquals(0.5, badRoute.errorRate());
-            assertEquals("failing", badRoute.status());
+            assertEquals(0, badRoute.noResponses());
+            // Two requests are too few to call the route failing.
+            assertEquals("degraded", badRoute.status());
 
             assertFalse(report.slowestPaths().isEmpty());
             assertTrue(report.slowestPaths().size() <= OverviewAggregator.SLOWEST_PATH_LIMIT);
@@ -513,9 +516,9 @@ class ControlPlaneServerTest {
         Instant now = Instant.parse("2026-08-21T12:00:00Z");
         List<com.cafeina.tcpmon.session.OverviewExchange> rows = List.of(
                 new com.cafeina.tcpmon.session.OverviewExchange(
-                        "route-a", now.minusSeconds(60), 100, "200", "GET", "/recent"),
+                        "route-a", now.minusSeconds(60), 100, "200", "GET", "/recent", true),
                 new com.cafeina.tcpmon.session.OverviewExchange(
-                        "route-a", now.minusSeconds(300), 900, "200", "GET", "/older"));
+                        "route-a", now.minusSeconds(300), 900, "200", "GET", "/older", true));
 
         OverviewAggregator.OverviewReport wide = OverviewAggregator.summarize(rows, List.of(), 60, now);
         assertEquals(2, wide.totals().requests());
@@ -596,6 +599,210 @@ class ControlPlaneServerTest {
         }
     }
 
+    @Test
+    void togglesRouteInterceptWithoutRebind(@TempDir Path tempDir) throws Exception {
+        // The proxy is null: any attempt to unbind or rebind the listener would fail the request.
+        withControlPlane(tempDir, (api, registry, store) -> {
+            java.net.http.HttpResponse<String> enabled = api.put("/api/routes/route-a/intercept", "{\"enabled\":true}");
+            assertEquals(200, enabled.statusCode());
+            assertTrue(enabled.body().contains("\"id\":\"route-a\""));
+            assertTrue(enabled.body().contains("\"interceptEnabled\":true"));
+            assertTrue(registry.findById("route-a").orElseThrow().interceptEnabled());
+            assertTrue(store.loadRoutes().getFirst().interceptEnabled());
+
+            java.net.http.HttpResponse<String> disabled = api.put("/api/routes/route-a/intercept", "{\"enabled\":false}");
+            assertEquals(200, disabled.statusCode());
+            assertFalse(registry.findById("route-a").orElseThrow().interceptEnabled());
+        });
+    }
+
+    @Test
+    void interceptToggleReturns404ForUnknownRoute(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) ->
+                assertEquals(404, api.put("/api/routes/missing/intercept", "{\"enabled\":true}").statusCode()));
+    }
+
+    @Test
+    void interceptToggleRejectsMissingEnabledField(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            assertEquals(400, api.put("/api/routes/route-a/intercept", "{}").statusCode());
+            assertEquals(400, api.put("/api/routes/route-a/intercept", "{\"enabled\":\"yes\"}").statusCode());
+            assertFalse(registry.findById("route-a").orElseThrow().interceptEnabled());
+        });
+    }
+
+    @Test
+    void dropsPendingPayload(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String sessionId = store.openSession("route-a", "client", "listener", "target");
+            java.util.concurrent.atomic.AtomicBoolean dropped = new java.util.concurrent.atomic.AtomicBoolean();
+            var pending = store.addPending(sessionId, Direction.CLIENT_TO_TARGET,
+                    "GET / HTTP/1.1\r\n\r\n".getBytes(), bytes -> { }, () -> dropped.set(true));
+
+            java.net.http.HttpResponse<String> response = api.post("/api/pending/" + pending.pendingId() + "/drop", "");
+            assertEquals(200, response.statusCode());
+            assertTrue(response.body().contains("\"status\":\"dropped\""));
+            assertTrue(response.body().contains(pending.pendingId()));
+            assertTrue(dropped.get());
+        });
+    }
+
+    @Test
+    void dropReturns404ForUnknownPending(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) ->
+                assertEquals(404, api.post("/api/pending/p-unknown/drop", "").statusCode()));
+    }
+
+    @Test
+    void replayResponseIncludesStatusCodeAndBody(@TempDir Path tempDir) throws Exception {
+        byte[] response = "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        try (java.net.ServerSocket backend = new java.net.ServerSocket(0)) {
+            Thread.ofVirtual().start(() -> {
+                try (java.net.Socket socket = backend.accept()) {
+                    socket.getInputStream().readNBytes(18);
+                    socket.getOutputStream().write(response);
+                    socket.getOutputStream().flush();
+                } catch (Exception ignored) {
+                }
+            });
+            RouteConfig route = new RouteConfig(
+                    "route-a",
+                    new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", backend.getLocalPort(), TransportMode.PLAIN, null, false, false, false, null, List.of(), List.of()),
+                    0, 0, null, null, List.of(), false);
+
+            withControlPlane(tempDir, route, (api, registry, store) -> {
+                String request = java.util.Base64.getEncoder().encodeToString("GET / HTTP/1.1\r\n\r\n".getBytes());
+                java.net.http.HttpResponse<String> replay = api.post("/api/replay",
+                        "{\"routeId\":\"route-a\",\"destination\":\"target\",\"base64\":\"" + request + "\"}");
+
+                assertEquals(200, replay.statusCode());
+                assertTrue(replay.body().contains("\"responseStatusCode\":201"));
+                assertTrue(replay.body().contains("\"responseBase64\":\"" + java.util.Base64.getEncoder().encodeToString(response) + "\""));
+                assertTrue(replay.body().contains("\"responseTruncated\":false"));
+            });
+        }
+    }
+
+    @Test
+    void requestRowsExposeHeldMs(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String heldSession = store.openSession("route-a", "client", "listener", "target");
+            byte[] req = "GET /held HTTP/1.1\r\nHost: example.com\r\n\r\n".getBytes();
+            byte[] res = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes();
+            var pending = store.addPending(heldSession, Direction.CLIENT_TO_TARGET, req, ignored -> { });
+            store.recordPayload(heldSession, Direction.CLIENT_TO_TARGET, req, pending.pendingId(), Map.of());
+            Thread.sleep(25);
+            store.releasePending(pending.pendingId(), null);
+            long deadline = System.currentTimeMillis() + 2000;
+            while (System.currentTimeMillis() < deadline) {
+                var rows = store.listRequestRows();
+                if (!rows.isEmpty() && rows.getFirst().get("heldMs") != null) {
+                    break;
+                }
+                Thread.sleep(10);
+            }
+            store.recordPayload(heldSession, Direction.TARGET_TO_CLIENT, res, null, Map.of());
+            store.closeSession(heldSession, "CLOSED");
+
+            recordExchange(store, "route-a", "GET /plain", "200 OK");
+
+            var response = api.get("/api/requests?routeId=route-a");
+            assertEquals(200, response.statusCode());
+            Map<String, Object> body = JsonSupport.objectMapper().readValue(
+                    response.body(), new com.fasterxml.jackson.core.type.TypeReference<>() { });
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> requests = (List<Map<String, Object>>) body.get("requests");
+            Map<String, Object> heldRow = requests.stream()
+                    .filter(r -> "/held".equals(r.get("requestPath")))
+                    .findFirst().orElseThrow();
+            Map<String, Object> plainRow = requests.stream()
+                    .filter(r -> "/plain".equals(r.get("requestPath")))
+                    .findFirst().orElseThrow();
+
+            org.junit.jupiter.api.Assertions.assertNotNull(heldRow.get("heldMs"));
+            assertTrue(((Number) heldRow.get("heldMs")).longValue() >= 20L);
+            assertTrue(plainRow.containsKey("heldMs"));
+            assertNull(plainRow.get("heldMs"));
+
+            var sessionsResponse = api.get("/api/sessions");
+            assertEquals(200, sessionsResponse.statusCode());
+            Map<String, Object> sessionsBody = JsonSupport.objectMapper().readValue(
+                    sessionsResponse.body(), new com.fasterxml.jackson.core.type.TypeReference<>() { });
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> sessions = (List<Map<String, Object>>) sessionsBody.get("sessions");
+            Map<String, Object> heldSessionSummary = sessions.stream()
+                    .filter(s -> heldSession.equals(s.get("sessionId")))
+                    .findFirst().orElseThrow();
+            org.junit.jupiter.api.Assertions.assertNotNull(heldSessionSummary.get("heldMs"));
+            assertTrue(((Number) heldSessionSummary.get("heldMs")).longValue() >= 20L);
+        });
+    }
+
+    private interface ApiClient {
+        java.net.http.HttpResponse<String> get(String path) throws Exception;
+
+        java.net.http.HttpResponse<String> put(String path, String body) throws Exception;
+
+        java.net.http.HttpResponse<String> post(String path, String body) throws Exception;
+    }
+
+    private interface ControlPlaneScenario {
+        void run(ApiClient api, RouteRegistry registry, SessionStore store) throws Exception;
+    }
+
+    private static void withControlPlane(Path tempDir, ControlPlaneScenario scenario) throws Exception {
+        withControlPlane(tempDir, overviewRoute("route-a", 9000, "example.com"), scenario);
+    }
+
+    private static void withControlPlane(Path tempDir, RouteConfig route, ControlPlaneScenario scenario) throws Exception {
+        int port;
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
+            port = probe.getLocalPort();
+        }
+        ProxyConfig config = overviewConfig(tempDir, port, null);
+
+        try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
+            store.insertRoute(route);
+            RouteRegistry registry = new RouteRegistry(List.of(route), store);
+            ControlPlaneServer server = new ControlPlaneServer(
+                    config, registry, (TcpMonProxy) null, store,
+                    new ReplayService(config, new RouteRegistry(List.of(route), null)));
+            server.start();
+            try {
+                java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
+                String base = "http://127.0.0.1:" + port;
+                ApiClient api = new ApiClient() {
+                    @Override
+                    public java.net.http.HttpResponse<String> get(String path) throws Exception {
+                        return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))
+                                        .GET().build(),
+                                java.net.http.HttpResponse.BodyHandlers.ofString());
+                    }
+
+                    @Override
+                    public java.net.http.HttpResponse<String> put(String path, String body) throws Exception {
+                        return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))
+                                        .header("Content-Type", "application/json")
+                                        .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build(),
+                                java.net.http.HttpResponse.BodyHandlers.ofString());
+                    }
+
+                    @Override
+                    public java.net.http.HttpResponse<String> post(String path, String body) throws Exception {
+                        return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))
+                                        .header("Content-Type", "application/json")
+                                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build(),
+                                java.net.http.HttpResponse.BodyHandlers.ofString());
+                    }
+                };
+                scenario.run(api, registry, store);
+            } finally {
+                server.close();
+            }
+        }
+    }
+
     private static ProxyConfig overviewConfig(Path tempDir, int port, String token) {
         return new ProxyConfig(
                 new UiConfig("127.0.0.1", port, true, token, null),
@@ -610,7 +817,7 @@ class ControlPlaneServerTest {
                 id,
                 new ListenerConfig("127.0.0.1", listenerPort, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
                 new TargetConfig(targetHost, 443, TransportMode.TLS, targetHost, false, true, false, null, List.of(), List.of()),
-                0, 0, null, null, List.of());
+                0, 0, null, null, List.of(), false);
     }
 
     private static void recordExchange(SessionStore store, String routeId, String requestLine, String statusLine) {

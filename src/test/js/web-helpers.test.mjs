@@ -160,6 +160,14 @@ class FakeNode {
     this.attributes[name] = String(value);
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
+  focus() {
+    this.focused = true;
+  }
+
   getAttribute(name) {
     return Object.prototype.hasOwnProperty.call(this.attributes, name)
       ? this.attributes[name]
@@ -291,10 +299,22 @@ function createBrowserLikeContext() {
   const context = {
     console,
     Date,
-    setTimeout,
+    setTimeout: (fn, ms) => {
+      const id = setTimeout(fn, ms);
+      if (id && typeof id.unref === 'function') id.unref();
+      return id;
+    },
     clearTimeout,
+    setInterval: (fn, ms) => {
+      const id = setInterval(fn, ms);
+      if (id && typeof id.unref === 'function') id.unref();
+      return id;
+    },
+    clearInterval,
     URL,
     Blob,
+    atob,
+    TextDecoder,
     navigator: {},
     fetch: () => { throw new Error('fetch not implemented in unit test'); },
     document,
@@ -322,6 +342,7 @@ function loadWebHelpers() {
   loadScript(context, 'overview.js');
   loadScript(context, 'command-palette.js');
   loadScript(context, 'actions.js');
+  loadScript(context, 'workspace-split.js');
   return context;
 }
 
@@ -330,9 +351,9 @@ test('formatDuration renders timing classes and placeholders', () => {
 
   assert.equal(ctx.formatDuration(null), '<span class="muted">—</span>');
   assert.equal(ctx.formatDuration('oops'), '<span class="muted">—</span>');
-  assert.equal(ctx.formatDuration(150), '<span class="timing-fast">150 ms</span>');
-  assert.equal(ctx.formatDuration(750), '<span class="timing-medium">750 ms</span>');
-  assert.equal(ctx.formatDuration(1500), '<span class="timing-slow">1.5 s</span>');
+  assert.equal(ctx.formatDuration(150), '<span class="latency-neutral">150 ms</span>');
+  assert.equal(ctx.formatDuration(750), '<span class="latency-warn">750 ms</span>');
+  assert.equal(ctx.formatDuration(2500), '<span class="latency-danger">2.5 s</span>');
 });
 
 test('formatBytes renders bytes, kilobytes and megabytes', () => {
@@ -549,6 +570,46 @@ test('updateRouteModalSummary renders route draft context', () => {
   assert.equal(summary.children[3].textContent, 'TLS → PLAIN');
 });
 
+test('route modal summary hides endpoint chips until host and port are set', () => {
+  const ctx = loadWebHelpers();
+  ctx.document.getElementById('rm-id').value = 'orders-proxy';
+  ctx.document.getElementById('rm-listener-host').value = '127.0.0.1';
+  ctx.document.getElementById('rm-listener-port').value = '';
+  ctx.document.getElementById('rm-target-host').value = 'api.internal.test';
+  ctx.document.getElementById('rm-target-port').value = '';
+
+  ctx.updateRouteModalSummary();
+  const summary = ctx.document.getElementById('route-modal-summary');
+  const labels = summary.children.map(child => child.textContent);
+  assert.equal(labels.some(label => label.startsWith('Listener')), false);
+  assert.equal(labels.some(label => label.startsWith('Target')), false);
+  assert.equal(labels.some(label => label.includes('\u2026')), false);
+
+  ctx.document.getElementById('rm-listener-port').value = '9001';
+  ctx.updateRouteModalSummary();
+  const withListener = summary.children.map(child => child.textContent);
+  assert.ok(withListener.includes('Listener 127.0.0.1:9001'));
+  assert.equal(withListener.some(label => label.startsWith('Target')), false);
+});
+
+test('overview health pill explains its thresholds', () => {
+  const ctx = loadWebHelpers();
+  const viewModel = ctx.buildOverviewViewModel({
+    windowMinutes: 60,
+    totals: { requests: 5, errors: 2, noResponses: 1, clientErrors: 0 },
+    routes: [{ routeId: 'payments-api', status: 'degraded', requests: 5, errors: 2, noResponses: 1, clientErrors: 0, sparkline: [] }],
+    slowestPaths: []
+  });
+
+  const card = ctx.buildRouteHealthTable(viewModel);
+  const pill = card.querySelector('.overview-status');
+  assert.equal(pill.title, 'Degraded: 5% or more errors');
+  assert.equal(ctx.overviewStatusTitle('failing'), 'Failing: 20% or more errors over at least 20 requests');
+  const errorHeader = card.querySelectorAll('th').find(cell => cell.textContent === 'Error rate');
+  assert.match(errorHeader.title, /requests that got no response/);
+  assert.match(card.querySelector('.overview-table-note').textContent, /A route needs 20 requests before it can be marked Failing\./);
+});
+
 test('renderRequestActions keeps primary actions visible and secondary actions in menu', () => {
   const ctx = loadWebHelpers();
 
@@ -558,8 +619,8 @@ test('renderRequestActions keeps primary actions visible and secondary actions i
 
   assert.equal(visibleButtons.length, 2);
   assert.ok(menu);
-  assert.equal(visibleButtons[0].textContent, 'Recapture via listener');
-  assert.equal(visibleButtons[1].textContent, 'Replay to target');
+  assert.equal(visibleButtons[0].textContent, 'Send via proxy');
+  assert.equal(visibleButtons[1].textContent, 'Send to target');
   assert.equal(findFirst(menu, node => node.textContent === 'Copy as cURL').dataset.action, 'copy-curl-from-session');
   assert.equal(findFirst(menu, node => node.textContent === 'Download JSON').dataset.format, 'json');
   assert.equal(findFirst(menu, node => node.textContent === 'Download XML').dataset.format, 'xml');
@@ -959,9 +1020,9 @@ test('hydrateStaticIcons wires every data-icon button', () => {
   iconOnly.dataset.icon = 'plus';
   iconOnly.setAttribute('aria-label', 'Add route');
 
-  const labelled = ctx.document.getElementById('refresh-routes-btn');
-  labelled.dataset.icon = 'refresh';
-  labelled.dataset.iconLabel = 'Refresh';
+  const labelled = ctx.document.getElementById('body-view-modal-copy-body-btn');
+  labelled.dataset.icon = 'copy';
+  labelled.dataset.iconLabel = 'Copy body';
 
   const untouched = ctx.document.getElementById('route-search');
 
@@ -977,7 +1038,7 @@ test('hydrateStaticIcons wires every data-icon button', () => {
   assert.equal(labelled.children.length, 2);
   assert.equal(labelled.children[0].tagName, 'svg');
   assert.equal(labelled.children[1].className, 'button-label');
-  assert.equal(labelled.children[1].textContent, 'Refresh');
+  assert.equal(labelled.children[1].textContent, 'Copy body');
   assert.equal(labelled.classList.contains('icon-only'), false);
 
   assert.equal(untouched.children.length, 0);
@@ -1131,22 +1192,196 @@ test('sortRequestRows keeps a stable order for equal keys', () => {
   );
 });
 
-test('latencyLevel classifies a duration against the thresholds', () => {
+test('latencyToneForMs returns neutral, warn and danger at thresholds', () => {
   const ctx = loadWebHelpers();
 
-  assert.equal(ctx.latencyLevel(0), 'fast');
-  assert.equal(ctx.latencyLevel(299), 'fast');
-  assert.equal(ctx.latencyLevel(300), 'moderate');
-  assert.equal(ctx.latencyLevel(999), 'moderate');
-  assert.equal(ctx.latencyLevel(1000), 'slow');
-  assert.equal(ctx.latencyLevel(5000), 'slow');
-  assert.equal(ctx.latencyLevel(null), null);
-  assert.equal(ctx.latencyLevel('oops'), null);
+  assert.equal(ctx.latencyToneForMs(0), 'neutral');
+  assert.equal(ctx.latencyToneForMs(499), 'neutral');
+  assert.equal(ctx.latencyToneForMs(500), 'warn');
+  assert.equal(ctx.latencyToneForMs(1999), 'warn');
+  assert.equal(ctx.latencyToneForMs(2000), 'danger');
+  assert.equal(ctx.latencyToneForMs(null), null);
+  assert.equal(ctx.latencyToneForMs('oops'), null);
 
-  assert.equal(ctx.latencyClass(50), 'timing-fast');
-  assert.equal(ctx.latencyClass(500), 'timing-medium');
-  assert.equal(ctx.latencyClass(2000), 'timing-slow');
+  assert.equal(ctx.latencyClass(50), 'latency-neutral');
+  assert.equal(ctx.latencyClass(500), 'latency-warn');
+  assert.equal(ctx.latencyClass(2000), 'latency-danger');
   assert.equal(ctx.latencyClass(null), 'muted');
+  assert.equal(ctx.durationMetricClass(120), '');
+  assert.equal(ctx.durationMetricClass(800), 'stat-warn');
+  assert.equal(ctx.durationMetricClass(3000), 'stat-danger');
+});
+
+test('filtered empty state keeps the filter toolbar', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({
+    requestRows: [],
+    requestFacets: { totalRequests: 4, methods: ['GET'], statusCodes: ['200'] },
+    requestSearchValue: 'nothing-matches',
+    requestMethodFilterValue: '',
+    requestStatusCodeFilterValue: '',
+    searchAllRoutes: false,
+    activeSession: 's-1',
+    activeExchangeIndex: 0
+  });
+
+  ctx.renderRequestTable();
+  const container = ctx.document.getElementById('request-table');
+  const search = container.querySelector('#request-search');
+  assert.ok(search, 'search input stays visible');
+  assert.equal(search.value, 'nothing-matches');
+  assert.ok(container.querySelector('#request-method-filter'));
+  assert.match(container.textContent, /No requests match/);
+
+  assert.equal(ctx.clearSelectionIfFilteredOut(), true);
+  assert.equal(ctx.getState('activeSession'), null);
+  assert.match(ctx.document.getElementById('payloads').textContent, /hidden by the current filters/);
+  assert.doesNotMatch(ctx.document.getElementById('payloads').textContent, /Select a route/);
+});
+
+test('palette options expose role option and active descendant', () => {
+  const ctx = loadWebHelpers();
+  const input = ctx.document.getElementById('command-palette-input');
+  input.value = '';
+
+  ctx.renderPaletteResults();
+  const options = ctx.document.getElementById('command-palette-list').querySelectorAll('.palette-item');
+  assert.ok(options.length > 1);
+  assert.equal(options[0].getAttribute('role'), 'option');
+  assert.equal(options[0].getAttribute('aria-selected'), 'true');
+  assert.equal(options[1].getAttribute('aria-selected'), 'false');
+  assert.equal(input.getAttribute('aria-activedescendant'), options[0].id);
+
+  ctx.movePaletteSelection(1);
+  assert.equal(options[0].getAttribute('aria-selected'), 'false');
+  assert.equal(options[1].getAttribute('aria-selected'), 'true');
+  assert.equal(input.getAttribute('aria-activedescendant'), options[1].id);
+});
+
+test('livePendingEvents ignores payloads that were dropped or released', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', pendingId: 'p-1' },
+    { type: 'PAYLOAD', pendingId: 'p-2' },
+    { type: 'PENDING_DROPPED', details: { pendingId: 'p-1' } }
+  ];
+
+  assert.deepEqual(Array.from(ctx.livePendingEvents({ events, pendingPayloads: [] }), e => e.pendingId), []);
+  assert.deepEqual(Array.from(ctx.livePendingEvents({ events, pendingPayloads: [{ pendingId: 'p-2' }] }), e => e.pendingId), ['p-2']);
+  assert.deepEqual(Array.from(ctx.livePendingEvents({ events }), e => e.pendingId), ['p-2']);
+});
+
+test('intercept panel renders under the exchange header with Forward original as primary', () => {
+  const ctx = loadWebHelpers();
+  const data = {
+    sessionId: 's-1',
+    events: [{ type: 'PAYLOAD', pendingId: 'p-1', direction: 'CLIENT_TO_TARGET', decoded: { startLine: 'GET /held HTTP/1.1' } }],
+    pendingPayloads: [{ pendingId: 'p-1' }]
+  };
+
+  ctx.renderInterceptPanel(data);
+  const container = ctx.document.getElementById('exchange-intercept');
+  const panel = container.querySelector('.intercept-panel');
+  assert.ok(panel, 'panel is mounted in #exchange-intercept');
+  assert.match(panel.textContent, /Held by the proxy\. The client is waiting\./);
+  const forward = panel.querySelector('[data-action="release-pending"]');
+  const edit = panel.querySelector('[data-action="show-edit-pending"]');
+  assert.equal(forward.className, 'primary');
+  assert.equal(edit.className, 'secondary');
+  assert.equal(panel.querySelector('[data-action="drop-pending"]').className, 'danger');
+  assert.ok(container.querySelector('#editor'), 'the edit form opens next to the panel');
+
+  ctx.renderEventsAndEditor(data);
+  assert.equal(ctx.document.getElementById('events-and-editor').querySelector('.intercept-panel'), null);
+
+  ctx.renderInterceptPanel({ ...data, pendingPayloads: [] });
+  assert.equal(container.children.length, 0);
+});
+
+test('renderRequestActions hides replay while the request is held', () => {
+  const ctx = loadWebHelpers();
+  const held = {
+    sessionId: 's-1',
+    routeId: 'route-a',
+    events: [{ type: 'PAYLOAD', pendingId: 'p-1' }],
+    pendingPayloads: [{ pendingId: 'p-1' }]
+  };
+
+  const actions = ctx.renderRequestActions(held, 0);
+  assert.equal(actions.querySelector('[data-action="replay-payload"]'), null);
+  assert.match(actions.textContent, /Replay is available after this request is forwarded or dropped\./);
+
+  const released = ctx.renderRequestActions({ ...held, pendingPayloads: [] }, 0);
+  assert.equal(released.querySelectorAll('[data-action="replay-payload"]').length, 2);
+});
+
+test('findNewestPendingSession returns the most recent session with pending payloads', () => {
+  const ctx = loadWebHelpers();
+  const sessions = [
+    { sessionId: 'old', startedAt: '2026-12-17T01:00:00Z', pendingCount: 1 },
+    { sessionId: 'new', startedAt: '2026-12-17T01:05:00Z', pendingCount: 2 },
+    { sessionId: 'newest-done', startedAt: '2026-12-17T01:09:00Z', pendingCount: 0 }
+  ];
+
+  assert.equal(ctx.findNewestPendingSession(sessions).sessionId, 'new');
+  assert.equal(ctx.findNewestPendingSession([{ sessionId: 'x', pendingCount: 0 }]), null);
+  assert.equal(ctx.findNewestPendingSession([]), null);
+});
+
+test('pending badge jumps to the newest pending request', async () => {
+  const ctx = loadWebHelpers();
+  const badge = ctx.buildRoutePendingBadge(2);
+  assert.equal(badge.tagName, 'button');
+  assert.equal(badge.dataset.action, 'jump-to-pending');
+  assert.match(badge.getAttribute('aria-label'), /Go to pending request/);
+
+  ctx.patchState({
+    activeRoute: 'route-a',
+    allSessions: [
+      { sessionId: 's-old', routeId: 'route-a', startedAt: '2026-12-17T01:00:00Z', pendingCount: 1 },
+      { sessionId: 's-new', routeId: 'route-a', startedAt: '2026-12-17T01:02:00Z', pendingCount: 1 },
+      { sessionId: 's-other', routeId: 'route-b', startedAt: '2026-12-17T01:03:00Z', pendingCount: 1 }
+    ]
+  });
+  const selected = [];
+  ctx.selectSession = async (sessionId, exchangeIndex) => { selected.push([sessionId, exchangeIndex]); };
+  await ctx.jumpToNewestPending();
+  assert.deepEqual(selected, [['s-new', 0]]);
+});
+
+test('humanizeDirection maps CLIENT_TO_TARGET and TARGET_TO_CLIENT', () => {
+  const ctx = loadWebHelpers();
+
+  assert.equal(ctx.humanizeDirection('CLIENT_TO_TARGET'), 'Client \u2192 Target');
+  assert.equal(ctx.humanizeDirection('TARGET_TO_CLIENT'), 'Target \u2192 Client');
+  assert.equal(ctx.humanizeDirection('OTHER'), 'OTHER');
+});
+
+test('pluralize chunk count', () => {
+  const ctx = loadWebHelpers();
+
+  assert.equal(ctx.pluralizeChunks(1), '1 chunk');
+  assert.equal(ctx.pluralizeChunks(3), '3 chunks');
+  assert.equal(ctx.pluralizeChunks(0), '0 chunks');
+});
+
+test('error status persists until dismissed', () => {
+  const ctx = loadWebHelpers();
+
+  assert.equal(ctx.statusDismissDelay('error'), 0);
+  assert.equal(ctx.statusDismissDelay('success'), 5000);
+
+  let dismissed = 0;
+  const banner = ctx.buildStatusBanner({ type: 'error', text: 'Route failed' }, () => { dismissed += 1; });
+  assert.equal(banner.getAttribute('role'), 'alert');
+  const button = banner.children[1];
+  assert.equal(button.getAttribute('aria-label'), 'Dismiss notification');
+  assert.match(button.textContent, /Dismiss/);
+  button.listeners.click();
+  assert.equal(dismissed, 1);
+
+  const ok = ctx.buildStatusBanner({ type: 'success', text: 'Saved' }, null);
+  assert.equal(ok.getAttribute('role'), 'status');
 });
 
 test('buildRequestTableElement applies the compact density class', () => {
@@ -1218,7 +1453,7 @@ test('filterPaletteCommands matches on the command label', () => {
 
   assert.deepEqual(
     Array.from(ctx.filterPaletteCommands(commands, 'payments'), command => command.label),
-    ['Open route: payments-api']
+    ['Open route: payments-api', 'Toggle intercept: payments-api']
   );
   // The match ignores case and surrounding blanks.
   assert.deepEqual(
@@ -1228,4 +1463,506 @@ test('filterPaletteCommands matches on the command label', () => {
   assert.equal(ctx.filterPaletteCommands(commands, '').length, commands.length);
   assert.equal(ctx.filterPaletteCommands(commands, 'no-such-command').length, 0);
   assert.equal(ctx.filterPaletteCommands(null, 'x').length, 0);
+});
+
+test('buildInterceptToggle reflects enabled state', () => {
+  const ctx = loadWebHelpers();
+
+  const off = ctx.buildInterceptToggle('route-a', false);
+  assert.equal(off.dataset.action, 'toggle-route-intercept');
+  assert.equal(off.dataset.routeId, 'route-a');
+  assert.equal(off.dataset.enabled, 'false');
+  assert.equal(off.attributes['aria-pressed'], 'false');
+  assert.equal(off.querySelector('.button-label').textContent, 'Intercept');
+  assert.ok(!String(off.className).includes('is-on'));
+
+  const on = ctx.buildInterceptToggle('route-a', true);
+  assert.equal(on.dataset.enabled, 'true');
+  assert.equal(on.attributes['aria-pressed'], 'true');
+  assert.equal(on.querySelector('.button-label').textContent, 'Intercepting');
+  assert.ok(String(on.className).includes('is-on'));
+
+  assert.equal(ctx.interceptToastText('route-a', true), 'Intercept on for route-a');
+  assert.equal(ctx.interceptToastText('route-a', false), 'Intercept off for route-a');
+
+  const config = { interceptMode: 'NONE', routes: [{ id: 'route-a', interceptEnabled: false }, { id: 'route-b' }] };
+  const updated = ctx.replaceConfigRoute(config, { id: 'route-a', interceptEnabled: true });
+  assert.equal(updated.routes[0].interceptEnabled, true);
+  assert.equal(updated.routes[1].id, 'route-b');
+  assert.equal(config.routes[0].interceptEnabled, false);
+  assert.equal(ctx.isRouteInterceptEnabled('route-a', updated), true);
+  assert.equal(ctx.isRouteInterceptEnabled('route-b', updated), false);
+});
+
+test('buildRouteListItem shows Intercepting badge when enabled', () => {
+  const ctx = loadWebHelpers();
+  const route = { routeId: 'route-a', sessions: [], status: 'closed', requestCount: 0 };
+
+  ctx.patchState({ proxyConfig: { routes: [{ id: 'route-a', interceptEnabled: false }] } });
+  assert.equal(ctx.buildRouteListItem(route, 'route-a').querySelector('.pill.intercepting'), null);
+
+  ctx.patchState({ proxyConfig: { routes: [{ id: 'route-a', interceptEnabled: true }] } });
+  const badge = ctx.buildRouteListItem(route, 'route-a').querySelector('.pill.intercepting');
+  assert.ok(badge);
+  assert.equal(badge.attributes['aria-label'], 'Intercepting');
+  assert.ok(badge.querySelector('svg'));
+});
+
+test('palette includes Toggle intercept command per route', () => {
+  const ctx = loadWebHelpers();
+  const commands = ctx.buildPaletteCommands({
+    proxyConfig: { routes: [{ id: 'route-a', interceptEnabled: true }, { id: 'route-b' }] }
+  });
+  const toggles = commands.filter(command => command.id.startsWith('toggle-intercept:'));
+  assert.deepEqual(Array.from(toggles, command => command.label),
+    ['Toggle intercept: route-a', 'Toggle intercept: route-b']);
+  assert.deepEqual(Array.from(toggles, command => command.hint), ['Intercepting', 'Intercept']);
+  assert.ok(toggles.every(command => typeof command.run === 'function'));
+});
+
+test('clampSplitRatio keeps ratio between 0.3 and 0.7', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.clampSplitRatio(0.5), 0.5);
+  assert.equal(ctx.clampSplitRatio(0.1), 0.3);
+  assert.equal(ctx.clampSplitRatio(0.95), 0.7);
+  assert.equal(ctx.clampSplitRatio('0.6'), 0.6);
+  assert.equal(ctx.clampSplitRatio(0.35000000000000003), 0.35);
+  assert.equal(ctx.clampSplitRatio(null), 0.5);
+  assert.equal(ctx.clampSplitRatio(''), 0.5);
+  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.5);
+});
+
+test('formatReplayOutcome includes destination, status and duration', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.formatReplayOutcome({ destination: 'listener', responseStatusCode: 200, durationMillis: 23 }),
+    'Sent via proxy \u2192 200 in 23 ms'
+  );
+  assert.equal(
+    ctx.formatReplayOutcome({ destination: 'target', responseStatusCode: 503, durationMillis: 140 }),
+    'Sent to target \u2192 503 in 140 ms'
+  );
+});
+
+test('formatReplayOutcome handles null status code', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.formatReplayOutcome({ destination: 'target', responseStatusCode: null, durationMillis: 5 }),
+    'Sent to target \u2192 no HTTP status in 5 ms'
+  );
+});
+
+test('buildReplayResponseView renders status, headers and body', () => {
+  const ctx = loadWebHelpers();
+  const raw = 'HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\r\n{"id":7}';
+  const view = ctx.buildReplayResponseView({
+    destination: 'listener',
+    responseStatusCode: 201,
+    durationMillis: 12,
+    responseBase64: Buffer.from(raw, 'utf8').toString('base64'),
+    responseTruncated: false
+  });
+
+  assert.equal(view.querySelector('.replay-response-title').textContent, 'Response');
+  const badge = view.querySelector('.status-badge');
+  assert.equal(badge.textContent, '201');
+  assert.ok(String(badge.className).includes('status-2xx'));
+  assert.equal(view.querySelector('.replay-response-head').textContent,
+    'HTTP/1.1 201 Created\r\nContent-Type: application/json');
+  assert.equal(view.querySelector('.replay-response-body').textContent, '{\n  "id": 7\n}');
+  assert.equal(view.querySelector('.replay-response-note'), null);
+
+  const truncated = ctx.buildReplayResponseView({
+    destination: 'target', responseStatusCode: null, durationMillis: 1,
+    responseBase64: Buffer.from('PONG', 'utf8').toString('base64'), responseTruncated: true
+  });
+  assert.equal(truncated.querySelector('.status-badge'), null);
+  assert.equal(truncated.querySelector('.replay-response-body').textContent, 'PONG');
+  assert.equal(truncated.querySelector('.replay-response-note').textContent, 'Response truncated at 1 MiB');
+
+  const empty = ctx.buildReplayResponseView({ destination: 'target', responseStatusCode: null, durationMillis: 1, responseBase64: '' });
+  assert.equal(empty.querySelector('.replay-response-empty').textContent, 'No response bytes received.');
+});
+
+test('exchange header shows method, path, status and duration in one line', () => {
+  const ctx = loadWebHelpers();
+  const selection = {
+    empty: false,
+    clientAddress: '127.0.0.1:5000',
+    statusCode: '404',
+    durationMs: 42,
+    startedAt: '2026-12-17T01:00:00Z',
+    requestMethod: 'GET',
+    requestPath: '/orders/7',
+    notes: 'flaky'
+  };
+
+  const closed = ctx.buildExchangeHeader(selection, false);
+  assert.equal(closed.children.length, 1, 'the header has a single row');
+  assert.equal(closed.querySelector('.exchange-header-path').textContent, '/orders/7');
+  assert.equal(closed.querySelector('.method-badge').textContent, 'GET');
+  assert.equal(closed.querySelector('.status-badge').textContent, '404');
+  assert.equal(closed.querySelector('.exchange-header-duration').textContent, '42 ms');
+  assert.doesNotMatch(closed.textContent, /127\.0\.0\.1:5000/);
+  const toggle = closed.querySelector('[data-action="toggle-session-notes"]');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.ok(String(toggle.className).includes('has-note'));
+  assert.equal(closed.querySelector('#session-notes-input'), null);
+
+  const open = ctx.buildExchangeHeader(selection, true);
+  assert.equal(open.querySelector('[data-action="toggle-session-notes"]').attributes['aria-expanded'], 'true');
+  assert.equal(ctx.buildSessionNotesSection('flaky').querySelector('#session-notes-input').value, 'flaky');
+
+  const pending = ctx.buildExchangeHeader({ ...selection, statusCode: '', durationMs: null }, false);
+  assert.match(pending.querySelector('.exchange-header-status').textContent, /Waiting for response/);
+  assert.equal(pending.querySelector('.exchange-header-duration'), null);
+
+  const empty = ctx.buildExchangeHeader({ empty: true, clientAddress: 'Select a request above to inspect its payloads and timing.' });
+  assert.equal(empty.querySelector('.exchange-header-empty').textContent, 'Select a request above to inspect its payloads and timing.');
+});
+
+test('split pane fits the list to its rows until the splitter is dragged', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  const workspace = ctx.document.getElementById('route-workspace');
+  const splitVars = {};
+  workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
+
+  assert.equal(ctx.getStoredSplitRatio(), null);
+  assert.equal(ctx.applySplitRatio(ctx.getStoredSplitRatio(), false), null);
+  assert.ok(workspace.classList.contains('split-auto'));
+
+  assert.equal(ctx.applySplitRatio(0.4), 0.4);
+  assert.equal(workspace.classList.contains('split-auto'), false);
+  assert.equal(splitVars['--split-list'], '0.4fr');
+  assert.equal(ctx.getStoredSplitRatio(), 0.4);
+});
+
+test('arrow keys select the next request row', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildRequestTableElement([
+    requestRow({ sessionId: 's-1', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-2', exchangeIndex: 0 })
+  ], 's-1', 0);
+  ctx.document.getElementById('request-table').replaceChildren(table);
+  const rows = ctx.document.querySelectorAll('tr.session-entry');
+  let prevented = false;
+  const selected = [];
+  const event = { key: 'ArrowDown', target: rows[0], preventDefault: () => { prevented = true; } };
+
+  const handled = ctx.moveListFocus(event, 'tr.session-entry', { select: true, onSelect: row => selected.push(row.dataset.sessionId) });
+
+  assert.equal(handled, true);
+  assert.equal(prevented, true);
+  assert.deepEqual(selected, ['s-2']);
+});
+
+test('platformModifierLabel returns ⌘ on macOS', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.platformModifierLabel('MacIntel'), '\u2318');
+  assert.equal(ctx.platformModifierLabel('macOS'), '\u2318');
+  assert.equal(ctx.platformModifierLabel('Win32'), 'Ctrl');
+  assert.equal(ctx.platformModifierLabel(''), 'Ctrl');
+});
+
+test('palette includes request actions for the selected request', () => {
+  const ctx = loadWebHelpers();
+  const base = {
+    activeRoute: 'route-a',
+    activeSession: 's-1',
+    activeExchangeIndex: 0,
+    lastLoadedSession: { sessionId: 's-1', routeId: 'route-a' },
+    allSessions: [{ sessionId: 's-1', routeId: 'route-a', startedAt: '2026-12-17T01:00:00Z', pendingCount: 1 }]
+  };
+
+  const held = ctx.buildPaletteCommands({ ...base, activePendingIds: ['p-1'] }).map(command => command.label);
+  assert.ok(held.includes('Forward pending request'));
+  assert.ok(held.includes('Drop pending request'));
+  assert.ok(held.includes('Copy as cURL'));
+  assert.ok(held.includes('Go to pending request'));
+  assert.equal(held.includes('Send via proxy'), false);
+
+  const done = ctx.buildPaletteCommands({
+    ...base,
+    activePendingIds: [],
+    allSessions: [{ ...base.allSessions[0], pendingCount: 0 }]
+  }).map(command => command.label);
+  assert.ok(done.includes('Send via proxy'));
+  assert.equal(done.includes('Forward pending request'), false);
+  assert.equal(done.includes('Go to pending request'), false);
+
+  const none = ctx.buildPaletteCommands({}).map(command => command.label);
+  assert.equal(none.includes('Copy as cURL'), false);
+});
+
+test('heldMsFromEvents measures release minus arrival', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', pendingId: 'p-1', timestamp: '2026-12-17T01:00:00.000Z' },
+    { type: 'PENDING_RELEASED', details: { pendingId: 'p-1' }, timestamp: '2026-12-17T01:00:15.600Z' }
+  ];
+  assert.equal(ctx.heldMsFromEvents(events), 15600);
+  assert.equal(ctx.heldMsFromEvents([
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-17T01:00:00.000Z' }
+  ]), 0);
+  assert.equal(ctx.heldMsFromEvents(null), 0);
+});
+
+test('calcTtfb excludes hold time', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', pendingId: 'p-1', timestamp: '2026-12-17T01:00:00.000Z' },
+    { type: 'PENDING_RELEASED', details: { pendingId: 'p-1' }, timestamp: '2026-12-17T01:00:10.000Z' },
+    { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T01:00:10.085Z' }
+  ];
+  assert.equal(ctx.calcTtfb(events), 85);
+});
+
+test('waterfall shows a held segment', () => {
+  const ctx = loadWebHelpers();
+  const html = ctx.renderWaterfall({
+    startedAt: '2026-12-17T01:00:00.000Z',
+    endedAt: '2026-12-17T01:00:10.120Z',
+    events: [
+      { type: 'CLIENT_CONNECTED', timestamp: '2026-12-17T01:00:00.000Z' },
+      { type: 'TARGET_CONNECTED', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', pendingId: 'p-1', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PENDING_RELEASED', details: { pendingId: 'p-1' }, timestamp: '2026-12-17T01:00:10.020Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T01:00:10.120Z' }
+    ]
+  });
+  assert.match(html, /wf-bar-held/);
+  assert.match(html, />Held<\/span>/);
+  assert.match(html, />10\.0 s<\/span>/);
+  assert.match(html, />100 ms<\/span>/);
+  assert.match(html, /wf-row-total[\s\S]*>120 ms<\/span>/);
+});
+
+test('duration cell marks held requests', () => {
+  const ctx = loadWebHelpers();
+  const heldCell = ctx.buildDurationCell(120, 15600);
+  assert.equal(heldCell.querySelector('span').textContent, '120 ms');
+  const marker = heldCell.querySelector('.held-marker');
+  assert.ok(marker, 'expected pause marker for held request');
+  assert.equal(marker.title, 'Held by the proxy for 15.6 s. Not included in the duration.');
+  assert.ok(marker.querySelector('svg'), 'marker contains pause icon');
+
+  const normalCell = ctx.buildDurationCell(120, null);
+  assert.equal(normalCell.querySelector('.held-marker'), null);
+});
+
+test('intercept panel shows how long the request has been held', () => {
+  const ctx = loadWebHelpers();
+  let intervalCallback = null;
+  let clearedId = null;
+  ctx.setInterval = fn => {
+    intervalCallback = fn;
+    return 42;
+  };
+  ctx.clearInterval = id => {
+    clearedId = id;
+  };
+  const tenSecondsAgo = new Date(Date.now() - 12_000).toISOString();
+  ctx.renderInterceptPanel({
+    events: [
+      {
+        type: 'PAYLOAD',
+        direction: 'CLIENT_TO_TARGET',
+        pendingId: 'p-live-1',
+        timestamp: tenSecondsAgo,
+        size: 64,
+        decoded: { startLine: 'GET /held HTTP/1.1' }
+      }
+    ],
+    pendingPayloads: [{ pendingId: 'p-live-1' }]
+  });
+
+  const container = ctx.document.getElementById('exchange-intercept');
+  const timer = container.querySelector('.intercept-held-timer');
+  assert.ok(timer, 'expected held timer in intercept panel');
+  assert.match(timer.textContent, /^Held for 1[23] s$/);
+  assert.ok(intervalCallback, 'expected live interval to be scheduled');
+
+  // Unmounting clears the interval
+  ctx.renderInterceptPanel({ events: [], pendingPayloads: [] });
+  assert.equal(clearedId, 42);
+});
+
+test('formatDurationText uses ms below one second and seconds above', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.formatDurationText(null), '—');
+  assert.equal(ctx.formatDurationText(0), '<1 ms');
+  assert.equal(ctx.formatDurationText(0.4), '<1 ms');
+  assert.equal(ctx.formatDurationText(42), '42 ms');
+  assert.equal(ctx.formatDurationText(999), '999 ms');
+  assert.equal(ctx.formatDurationText(1000), '1.0 s');
+  assert.equal(ctx.formatDurationText(4250), '4.3 s');
+  assert.equal(typeof ctx.formatMetricDuration, 'undefined');
+});
+
+test('exchange header hosts the replay actions', () => {
+  const ctx = loadWebHelpers();
+  const data = {
+    sessionId: 's-1',
+    routeId: 'route-a',
+    events: []
+  };
+  const actionsEl = ctx.renderRequestActions(data, 0);
+  const header = ctx.buildExchangeHeader({
+    empty: false,
+    requestMethod: 'POST',
+    requestPath: '/orders',
+    statusCode: '201',
+    durationMs: 42,
+    notes: ''
+  }, false, actionsEl);
+
+  const actionsContainer = header.querySelector('.exchange-header-actions');
+  assert.ok(actionsContainer, 'expected actions group in exchange header');
+  assert.equal(actionsContainer.querySelectorAll('[data-action="replay-payload"]').length, 2);
+  assert.ok(actionsContainer.querySelector('[data-action="toggle-session-notes"]'));
+
+  const requestCard = ctx.buildPayloadCard('Request', {
+    direction: 'CLIENT_TO_TARGET',
+    size: 16,
+    decoded: { startLine: 'POST /orders HTTP/1.1', headers: [], bodyText: '' }
+  }, 'CLIENT_TO_TARGET', data);
+  assert.equal(requestCard.querySelector('.payload-actions'), null, 'Request card should no longer render replay actions');
+});
+
+test('describeNoResponse explains why there is no response', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'PENDING_DROPPED', details: { pendingId: 'p-1' } }] }),
+    'No response \u00b7 dropped by you'
+  );
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'TARGET_CONNECT_FAILED' }] }),
+    'No response \u00b7 target connection failed'
+  );
+  assert.equal(
+    ctx.describeNoResponse({
+      startedAt: '2026-12-17T01:00:00.000Z',
+      endedAt: '2026-12-17T01:00:04.000Z',
+      status: 'CLOSED',
+      events: []
+    }),
+    'No response \u00b7 connection closed after 4.0 s'
+  );
+  assert.equal(
+    ctx.describeNoResponse({ status: 'OPEN', live: true, events: [] }),
+    'Waiting for response'
+  );
+});
+
+test('slowest paths color the method badges', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildSlowestPathsTable({
+    slowestPaths: [
+      { method: 'POST', path: '/orders', routeId: 'api', p95Ms: 1200, count: 5 },
+      { method: 'DELETE', path: '/orders/1', routeId: 'api', p95Ms: 300, count: 2 }
+    ]
+  });
+  const badges = table.querySelectorAll('.method-badge');
+  assert.equal(badges.length, 2);
+  assert.ok(badges[0].classList.contains('method-post'));
+  assert.ok(badges[1].classList.contains('method-delete'));
+});
+
+test('request builder path defaults to /', () => {
+  const ctx = loadWebHelpers();
+  loadScript(ctx, 'request-builder-modal.js');
+  ctx.setState('proxyConfig', {
+    routes: [{
+      id: 'api',
+      listener: { host: '127.0.0.1', port: 9000 },
+      target: { host: 'localhost', port: 8080 }
+    }]
+  });
+  const select = ctx.document.getElementById('rb-route-select');
+  Object.defineProperty(select, 'options', { get: () => select.children });
+  const method = ctx.document.getElementById('rb-method');
+  Object.defineProperty(method, 'options', { get: () => method.children });
+
+  ctx.openRequestBuilderModal();
+  assert.equal(ctx.document.getElementById('rb-path').value, '/');
+
+  ctx.openRequestBuilderModal({ path: '/custom' });
+  assert.equal(ctx.document.getElementById('rb-path').value, '/custom');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="rb-path"[^>]*value="\/"/);
+});
+
+test('closing a dirty route modal asks for confirmation', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('proxyConfig', { routes: [] });
+  ctx.openAddRouteModal();
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'flex');
+
+  // Unmodified modal closes immediately without confirmation
+  ctx.requestCloseRouteModal();
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'none');
+  assert.notEqual(ctx.document.getElementById('confirm-modal').style.display, 'flex');
+
+  // Dirty modal opens confirmation dialog
+  ctx.openAddRouteModal();
+  ctx.document.getElementById('rm-id').value = 'orders-api';
+  ctx.requestCloseRouteModal();
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'flex');
+  assert.equal(ctx.document.getElementById('confirm-modal').style.display, 'flex');
+  assert.equal(ctx.document.getElementById('confirm-modal-message').textContent, 'Discard changes to this route?');
+  assert.equal(ctx.document.getElementById('confirm-modal-confirm-btn').textContent, 'Discard');
+  assert.equal(ctx.document.getElementById('confirm-modal-cancel-btn').textContent, 'Keep editing');
+
+  // Confirming discards and closes both modals
+  ctx.runConfirmDialogAction();
+  assert.equal(ctx.document.getElementById('confirm-modal').style.display, 'none');
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'none');
+});
+
+test('pendingToastText names the request', () => {
+  const ctx = loadWebHelpers();
+  const session = {
+    requestMethod: 'GET',
+    requestPath: '/held',
+    events: [
+      {
+        type: 'PAYLOAD',
+        pendingId: 'p-1',
+        decoded: { startLine: 'GET /held?foo=bar HTTP/1.1' }
+      }
+    ]
+  };
+  assert.equal(ctx.pendingToastText('forward', 'p-1', session), 'GET /held forwarded');
+  assert.equal(ctx.pendingToastText('drop', 'p-1', session), 'GET /held dropped');
+  assert.equal(ctx.pendingToastText('edit', 'p-1', session), 'GET /held forwarded with edits');
+  assert.equal(ctx.pendingToastText('forward', 'p-99', null), 'p-99 forwarded');
+});
+
+test('request table uses a roving tabindex', () => {
+  const ctx = loadWebHelpers();
+  const rows = [
+    requestRow({ sessionId: 's-1', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-2', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-3', exchangeIndex: 0 })
+  ];
+
+  // When second row is selected, only it has tabIndex 0
+  const selectedTable = ctx.buildRequestTableElement(rows, 's-2', 0);
+  const selectedEntries = selectedTable.querySelectorAll('tr.session-entry');
+  assert.deepEqual(selectedEntries.map(r => r.tabIndex), [-1, 0, -1]);
+
+  // When nothing is selected, only the first row has tabIndex 0
+  const unselectedTable = ctx.buildRequestTableElement(rows, null, 0);
+  const unselectedEntries = unselectedTable.querySelectorAll('tr.session-entry');
+  assert.deepEqual(unselectedEntries.map(r => r.tabIndex), [0, -1, -1]);
+
+  // Updating roving tabindex on focus change moves tabIndex 0 to the focused row
+  ctx.updateRequestTableRovingTabIndex(unselectedEntries[2], unselectedTable);
+  assert.deepEqual(unselectedEntries.map(r => r.tabIndex), [-1, -1, 0]);
 });

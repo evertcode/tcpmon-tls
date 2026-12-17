@@ -61,7 +61,8 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
                     sessionId,
                     Direction.TARGET_TO_CLIENT,
                     payload,
-                    bytes -> inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(bytes)));
+                    bytes -> inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(bytes)),
+                    () -> inboundChannel.close());
             sessionStore.recordPayloadAsync(sessionId, Direction.TARGET_TO_CLIENT, payload, pendingPayload.pendingId(), Map.of("intercepted", true));
         } else {
             sessionStore.recordPayloadAsync(sessionId, Direction.TARGET_TO_CLIENT, payload, null, Map.of("intercepted", false));

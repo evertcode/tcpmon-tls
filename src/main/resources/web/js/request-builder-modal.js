@@ -43,12 +43,13 @@ function openRequestBuilderModal(prefill) {
   requestBuilderModalOpenerEl = document.activeElement;
 
   setMethodSelectValue('rb-method', prefill?.method);
-  document.getElementById('rb-path').value = prefill?.path || '';
+  document.getElementById('rb-path').value = prefill?.path || '/';
   document.getElementById('rb-query').value = prefill?.query || '';
   document.getElementById('rb-version').value = prefill?.version || 'HTTP/1.1';
   populateHeaderPairs('rb-headers-list', prefill?.headers);
   document.getElementById('rb-body').value = prefill?.bodyText || '';
   updateRequestBuilderSummary();
+  showRequestBuilderResponse(null);
   clearFieldInvalid(document.getElementById('rb-method'));
   clearFieldInvalid(document.getElementById('rb-path'));
 
@@ -97,13 +98,26 @@ async function submitRequestBuilder(destination) {
         }
       })
     });
-    setStatus('success', `Replay ${destination} completed: sent ${result.bytesSent} bytes, received ${result.bytesReceived ?? 0} bytes from ${result.target}`);
-    closeRequestBuilderModal();
+    setStatus('success', formatReplayOutcome(result));
+    showRequestBuilderResponse(result);
   } catch (error) {
     setStatus('error', error.message);
   } finally {
     buttons.forEach(btn => { btn.disabled = false; });
   }
+}
+
+function showRequestBuilderResponse(result) {
+  const container = document.getElementById('rb-response');
+  if (!container) return;
+  if (!result) {
+    container.replaceChildren();
+    container.hidden = true;
+    return;
+  }
+  container.replaceChildren(buildReplayResponseView(result));
+  container.hidden = false;
+  container.scrollIntoView?.({ block: 'nearest' });
 }
 
 function closeRequestBuilderModal() {

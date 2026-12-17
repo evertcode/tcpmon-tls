@@ -4,6 +4,14 @@ function renderRequestActions(data, exchangeIndex) {
   }
   const actions = document.createElement('div');
   actions.className = 'payload-actions';
+  if (livePendingEvents(data).length) {
+    // Replaying a copy while the original is still held would send the request twice.
+    const note = document.createElement('p');
+    note.className = 'muted payload-actions-note';
+    note.textContent = 'Replay is available after this request is forwarded or dropped.';
+    actions.appendChild(note);
+    return actions;
+  }
   const replayDataset = {
     routeId: data.routeId,
     sessionId: data.sessionId,
@@ -12,10 +20,10 @@ function renderRequestActions(data, exchangeIndex) {
   actions.append(
     buildPayloadActionButton('primary action-main', 'replay-payload', {
       ...replayDataset, destination: 'listener'
-    }, 'Recapture via listener', 'replay'),
+    }, 'Send via proxy', 'replay'),
     buildPayloadActionButton('secondary action-alt', 'replay-payload', {
       ...replayDataset, destination: 'target'
-    }, 'Replay to target', 'send'),
+    }, 'Send to target', 'send'),
     buildPayloadActionsMenu()
   );
   return actions;
@@ -35,7 +43,7 @@ function buildPayloadActionsMenu() {
     buildPayloadActionButton('payload-menu-item', 'copy-curl-from-session', {}, 'Copy as cURL', 'copy'),
     buildPayloadActionButton('payload-menu-item', 'download-exchange', { format: 'json' }, 'Download JSON', 'download'),
     buildPayloadActionButton('payload-menu-item', 'download-exchange', { format: 'xml' }, 'Download XML', 'download'),
-    buildPayloadActionButton('payload-menu-item', 'edit-and-resend', {}, 'Edit & Resend', 'edit')
+    buildPayloadActionButton('payload-menu-item', 'edit-and-resend', {}, 'Edit & send', 'edit')
   );
 
   menu.append(summary, items);
@@ -172,6 +180,7 @@ async function saveSessionNotes() {
       lastLoadedSession.notes = notes;
     }
     setStatus('success', 'Notes saved');
+    renderRouteHeader();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -384,6 +393,8 @@ function renderHeadersTable(headers, decoded, isRequest) {
 
 function showEdit(pendingId, decodedPayload, base64Value) {
   const editor = document.getElementById('editor');
+  if (!editor) return;
+  editor.dataset.pendingId = pendingId;
   if (decodedPayload?.isHttp) {
     const request = decodedPayload.request || {};
     editor.replaceChildren(buildHttpEditorCard(pendingId, request, decodedPayload));
@@ -392,14 +403,103 @@ function showEdit(pendingId, decodedPayload, base64Value) {
   editor.replaceChildren(buildRawEditorCard(pendingId, base64Value || ''));
 }
 
+function pendingRequestLabel(pendingId, session) {
+  if (!session) return pendingId;
+  const events = Array.isArray(session.events) ? session.events : [];
+  const match = events.find(e => e && e.pendingId === pendingId);
+  const startLine = match?.decoded?.startLine || session.latestRequest?.decoded?.startLine || '';
+  if (startLine) {
+    const parts = startLine.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      const target = parts[1].split('?')[0];
+      return `${parts[0]} ${target}`;
+    }
+  }
+  const method = session.requestMethod || session.latestRequest?.decoded?.request?.method || '';
+  const path = session.requestPath || session.latestRequest?.decoded?.request?.path || '';
+  if (method && path) {
+    return `${method} ${path}`;
+  }
+  return pendingId;
+}
+
+function pendingToastText(action, pendingId, session = null) {
+  const label = pendingRequestLabel(pendingId, session);
+  if (action === 'drop' || action === 'dropped') return `${label} dropped`;
+  if (action === 'edit' || action === 'edited' || action === 'forward-edited') return `${label} forwarded with edits`;
+  return `${label} forwarded`;
+}
+
+function resolveSessionForPending(pendingId) {
+  const loaded = typeof getState === 'function' ? getState('lastLoadedSession') : null;
+  if (loaded && Array.isArray(loaded.events) && loaded.events.some(e => e && e.pendingId === pendingId)) {
+    return loaded;
+  }
+  if (loaded && loaded.sessionId === getState('activeSession')) {
+    return loaded;
+  }
+  const sessions = typeof getState === 'function' ? (getState('allSessions') || []) : [];
+  return sessions.find(s => s && s.sessionId === getState('activeSession')) || null;
+}
+
 async function releasePending(pendingId) {
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + pendingId + '/forward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}'
     });
-    setStatus('success', `Pending payload ${pendingId} forwarded`);
+    setStatus('success', pendingToastText('forward', pendingId, session));
+    refreshAfterPendingResolved();
+  } catch (error) {
+    setStatus('error', error.message);
+  }
+}
+
+async function dropPending(pendingId) {
+  try {
+    const session = resolveSessionForPending(pendingId);
+    await fetchJson('/api/pending/' + encodeURIComponent(pendingId) + '/drop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    setStatus('success', pendingToastText('drop', pendingId, session));
+    refreshAfterPendingResolved();
+  } catch (error) {
+    setStatus('error', error.message);
+  }
+}
+
+/** The server event can lag behind the response, so refresh the Pending count and the panel now. */
+function refreshAfterPendingResolved() {
+  if (typeof scheduleListRefresh === 'function') scheduleListRefresh();
+  const activeSession = getState('activeSession');
+  if (activeSession) loadSessionDetails(activeSession).catch(() => {});
+}
+
+/** Selects the most recent held request on the active route and puts focus on its main action. */
+async function jumpToNewestPending() {
+  const session = findNewestPendingSession(sessionsForActiveRoute());
+  if (!session) {
+    setStatus('info', 'No request is held on this route.');
+    return;
+  }
+  await selectSession(session.sessionId, 0);
+  document.querySelector('#exchange-intercept [data-action="release-pending"]')?.focus();
+}
+
+async function toggleRouteIntercept(routeId, enabled) {
+  try {
+    const updated = await fetchJson('/api/routes/' + encodeURIComponent(routeId) + '/intercept', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+    setState('proxyConfig', replaceConfigRoute(getState('proxyConfig'), updated));
+    setStatus('success', interceptToastText(routeId, Boolean(updated.interceptEnabled)));
+    renderApp({ detail: false });
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -408,12 +508,14 @@ async function releasePending(pendingId) {
 async function submitEdited(pendingId) {
   const content = document.getElementById('payload-editor').value;
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + pendingId + '/forward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ encoding: 'utf8', content })
     });
-    setStatus('success', `Pending payload ${pendingId} forwarded with edits`);
+    setStatus('success', pendingToastText('edit', pendingId, session));
+    refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -421,6 +523,7 @@ async function submitEdited(pendingId) {
 
 async function submitStructuredHttp(pendingId) {
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + pendingId + '/forward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -435,7 +538,8 @@ async function submitStructuredHttp(pendingId) {
         }
       })
     });
-    setStatus('success', `Pending HTTP payload ${pendingId} forwarded with structured edits`);
+    setStatus('success', pendingToastText('edit', pendingId, session));
+    refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -448,7 +552,7 @@ async function replayEvent(sessionId, eventId, destination) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId, eventId, destination })
     });
-    setStatus('success', `Replay ${destination} completed: sent ${result.bytesSent} bytes, received ${result.bytesReceived ?? 0} bytes from ${result.target}`);
+    setStatus('success', formatReplayOutcome(result));
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -461,7 +565,7 @@ async function replayPayload(routeId, sessionId, exchangeIndex, destination) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ routeId, sessionId, exchangeIndex, destination })
     });
-    setStatus('success', `Replay ${destination} completed: sent ${result.bytesSent} bytes, received ${result.bytesReceived ?? 0} bytes from ${result.target}`);
+    setStatus('success', formatReplayOutcome(result));
   } catch (error) {
     setStatus('error', error.message);
   }

@@ -163,8 +163,8 @@ function moveRouteOrderByKeyboard(routeId, moveDown) {
   });
 }
 
-function filteredRoutes() {
-  const query = document.getElementById('route-search').value.trim().toLowerCase();
+function filteredRoutes(applySearch = true) {
+  const query = applySearch ? document.getElementById('route-search').value.trim().toLowerCase() : '';
   const sessionRoutes = groupedRoutes();
   const sessionRouteIds = new Set(sessionRoutes.map(r => r.routeId));
   const config = getState('proxyConfig');
@@ -189,10 +189,31 @@ function filteredRoutes() {
   });
 }
 
+function renderRouteSwitcher(routes, selectedRouteId) {
+  const switcher = document.getElementById('route-switcher');
+  if (!switcher) return;
+  const options = routes.map(route => {
+    const option = document.createElement('option');
+    option.value = route.routeId;
+    option.textContent = route.routeId;
+    option.selected = route.routeId === selectedRouteId;
+    return option;
+  });
+  if (!options.length) {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'No routes yet';
+    options.push(placeholder);
+  }
+  switcher.replaceChildren(...options);
+  switcher.value = selectedRouteId || (routes[0] ? routes[0].routeId : '');
+}
+
 function renderRouteList() {
   const routes = filteredRoutes();
   const selectedRouteId = getState('activeRoute');
   const container = document.getElementById('routes');
+  renderRouteSwitcher(filteredRoutes(false), selectedRouteId);
   container.setAttribute('role', 'list');
   container.setAttribute('aria-label', 'Routes');
   if (!routes.length) {
@@ -245,11 +266,14 @@ async function selectRoute(routeId) {
 
 function renderRouteHeader() {
   const header = document.getElementById('route-header');
+  const exchangeHeader = document.getElementById('exchange-header');
   if (getState('searchAllRoutes')) {
     header.replaceChildren(buildEmptyState(
       'Searching across all routes.',
       'Results include sessions from every configured route. Click a result to open its route and continue from there.'
     ));
+    exchangeHeader?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
     updateTopbarSubtitle();
     return;
   }
@@ -260,6 +284,8 @@ function renderRouteHeader() {
   const requestRows = requestRowsForActiveRoute();
   if (!selectedRouteId) {
     header.replaceChildren();
+    exchangeHeader?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
     updateTopbarSubtitle();
     return;
   }
@@ -268,6 +294,8 @@ function renderRouteHeader() {
     const listenerAddr = configRoute ? configRoute.listener.host + ':' + configRoute.listener.port : '';
     const targetAddr = configRoute ? configRoute.target.host + ':' + configRoute.target.port : '';
     header.replaceChildren(buildRouteHeaderEmptyCard(selectedRouteId, listenerAddr, targetAddr));
+    exchangeHeader?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
     updateTopbarSubtitle();
     return;
   }
@@ -280,6 +308,21 @@ function renderRouteHeader() {
     getState('lastLoadedSession')
   );
   header.replaceChildren(buildRouteHeaderCard(routeHeaderData));
+  const selection = routeHeaderData.activeSelection;
+  const notesOpen = Boolean(getState('notesOpen')) && !selection.empty;
+  const loadedSession = getState('lastLoadedSession');
+  const actionsEl = (!selection.empty && loadedSession && loadedSession.sessionId === selectedSessionId && typeof renderRequestActions === 'function')
+    ? renderRequestActions(loadedSession, getState('activeExchangeIndex') || 0)
+    : null;
+  exchangeHeader?.replaceChildren(buildExchangeHeader(selection, notesOpen, actionsEl));
+  const notesContainer = document.getElementById('exchange-notes');
+  if (notesContainer) {
+    if (notesOpen) {
+      notesContainer.replaceChildren(buildSessionNotesSection(selection.notes));
+    } else {
+      notesContainer.replaceChildren();
+    }
+  }
   updateTopbarSubtitle();
 }
 
@@ -300,7 +343,6 @@ function buildRouteHeaderViewModel(routeId, sessions, requestRows, selectedSessi
     pendingCount,
     avgDurationMs,
     pendingStatClass: pendingCount >= 3 ? 'stat-danger' : pendingCount > 0 ? 'stat-warn' : '',
-    summary: buildRouteActivitySummary(total, liveCount, pendingCount, avgDurationMs),
     activeSelection: buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoadedSession)
   };
 }
@@ -320,17 +362,30 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
   if (!activeSession) {
     return {
       empty: true,
-      clientAddress: 'Select a request below to inspect payloads and timing.',
+      clientAddress: 'Select a request above to inspect its payloads and timing.',
       statusCode: '',
       durationMs: null,
       startedAt: '',
       notes
     };
   }
+  const statusCode = String(activeSession.responseStatusCode || '');
+  const noResponseSource = (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId)
+    ? lastLoadedSession
+    : activeSession;
+  const noResponseText = !statusCode && typeof describeNoResponse === 'function'
+    ? describeNoResponse(noResponseSource)
+    : '';
   return {
     empty: false,
     clientAddress: activeSession.clientAddress || 'Unknown client',
-    statusCode: String(activeSession.responseStatusCode || ''),
+    statusCode,
+    noResponseText,
+    status: activeSession.status || '',
+    live: activeSession.live,
+    endedAt: activeSession.endedAt || '',
+    requestMethod: activeSession.requestMethod || '',
+    requestPath: activeSession.requestPath || '',
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
     startedAt: activeSession.startedAt || '',
     notes
@@ -505,6 +560,14 @@ function buildRouteListItem(route, selectedRouteId) {
 
   const top = document.createElement('div');
   top.className = 'row-top';
+  if (isOpen || isError) {
+    const dot = document.createElement('span');
+    dot.className = `route-status-dot status-${statusClass}`;
+    dot.setAttribute('role', 'img');
+    dot.setAttribute('aria-label', isOpen ? 'Connection open' : 'Last request failed');
+    dot.title = isOpen ? 'Connection open' : 'Last request failed';
+    top.append(dot);
+  }
   top.append(title, reqCount);
 
   const bottom = document.createElement('div');
@@ -542,6 +605,16 @@ function buildRouteListItem(route, selectedRouteId) {
     pendingPill.title = pendingLabel;
     pendingPill.setAttribute('aria-label', pendingLabel);
     side.appendChild(pendingPill);
+  }
+
+  if (isRouteInterceptEnabled(route.routeId)) {
+    const interceptPill = document.createElement('span');
+    interceptPill.className = 'pill intercepting';
+    interceptPill.setAttribute('role', 'img');
+    interceptPill.setAttribute('aria-label', 'Intercepting');
+    interceptPill.title = 'Intercepting: requests on this route pause until you forward or drop them.';
+    interceptPill.appendChild(buildIcon('pause'));
+    side.appendChild(interceptPill);
   }
 
   if (isOpen || isError) {
@@ -625,8 +698,8 @@ function buildRoutePerfLine(avgDuration, errors) {
   const parts = [];
   if (avgDuration != null) {
     const duration = document.createElement('span');
-    duration.className = avgDuration < 200 ? 'timing-fast' : avgDuration < 1000 ? 'timing-medium' : 'timing-slow';
-    duration.textContent = `avg ${avgDuration < 1000 ? avgDuration + ' ms' : (avgDuration / 1000).toFixed(1) + ' s'}`;
+    duration.className = latencyClass(avgDuration);
+    duration.textContent = `avg ${formatDurationText(avgDuration)}`;
     parts.push(duration);
   }
   if (errors > 0) {
@@ -690,8 +763,7 @@ function buildRouteHeaderCard(data) {
       pending: data.pendingCount,
       showExport: true
     }),
-    buildRouteStats(data.total, data.liveCount, data.pendingCount, data.avgDurationMs, data.pendingStatClass, data.summary),
-    buildActiveSelectionPanel(data.activeSelection)
+    buildRouteStats(data.total, data.liveCount, data.pendingCount, data.avgDurationMs, data.pendingStatClass)
   );
   return card;
 }
@@ -701,7 +773,7 @@ function buildRouteHeaderTop(data) {
   top.className = 'route-header-top';
   top.append(
     buildRouteHeaderIdentity(data.routeId, data.listenerAddress, data.targetAddress),
-    buildRouteHeaderActions(data.pending || 0, data.showExport)
+    buildRouteHeaderActions(data.routeId, data.pending || 0, data.showExport)
   );
   return top;
 }
@@ -738,9 +810,10 @@ function buildRouteHeaderIdentity(routeId, listenerAddress, targetAddress) {
   return identity;
 }
 
-function buildRouteHeaderActions(pending, showExport) {
+function buildRouteHeaderActions(routeId, pending, showExport) {
   const actions = document.createElement('div');
   actions.className = 'route-header-actions';
+  actions.appendChild(buildInterceptToggle(routeId, isRouteInterceptEnabled(routeId)));
 
   const statusCluster = document.createElement('div');
   statusCluster.className = 'route-status-cluster';
@@ -763,9 +836,53 @@ function buildRouteHeaderActions(pending, showExport) {
   return actions;
 }
 
+function isRouteInterceptEnabled(routeId, config = getState('proxyConfig')) {
+  const route = config && Array.isArray(config.routes) ? config.routes.find(r => r.id === routeId) : null;
+  return Boolean(route && route.interceptEnabled);
+}
+
+function replaceConfigRoute(config, updatedRoute) {
+  if (!config || !Array.isArray(config.routes) || !updatedRoute) return config;
+  return {
+    ...config,
+    routes: config.routes.map(route => (route.id === updatedRoute.id ? updatedRoute : route))
+  };
+}
+
+function interceptToastText(routeId, enabled) {
+  return `Intercept ${enabled ? 'on' : 'off'} for ${routeId}`;
+}
+
+function buildInterceptToggle(routeId, enabled) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `utility intercept-toggle${enabled ? ' is-on' : ''}`;
+  button.dataset.action = 'toggle-route-intercept';
+  button.dataset.routeId = routeId;
+  button.dataset.enabled = String(enabled);
+  button.setAttribute('aria-pressed', String(enabled));
+  button.title = enabled
+    ? 'Requests on this route pause until you forward or drop them. Click to stop intercepting.'
+    : 'Pause requests on this route so you can inspect, edit, forward or drop them.';
+  setButtonContent(button, enabled ? 'Intercepting' : 'Intercept', 'pause');
+  return button;
+}
+
+/** Newest first, so the badge leads to the request whose client has waited the least. */
+function findNewestPendingSession(sessions) {
+  const pending = (sessions || []).filter(session => Number(session.pendingCount || 0) > 0);
+  if (!pending.length) return null;
+  return pending.reduce((newest, session) =>
+    String(session.startedAt || '') > String(newest.startedAt || '') ? session : newest);
+}
+
 function buildRoutePendingBadge(pending) {
-  const badge = document.createElement('div');
+  const badge = document.createElement('button');
+  badge.type = 'button';
   badge.className = `route-pending-badge${pending >= 3 ? ' high' : ''}`;
+  badge.dataset.action = 'jump-to-pending';
+  badge.setAttribute('aria-label', `Go to pending request (${pending} pending)`);
+  badge.title = 'Go to pending request';
 
   const label = document.createElement('span');
   label.className = 'route-pending-label';
@@ -786,32 +903,16 @@ function buildRouteHeaderEmptyHint(text) {
   return hint;
 }
 
-function buildRouteStats(total, liveCount, pendingCount, avgDurationMs, pendingStatClass, summary = '') {
+function buildRouteStats(total, liveCount, pendingCount, avgDurationMs, pendingStatClass) {
   const stats = document.createElement('div');
   stats.className = 'route-stats';
-  if (summary) {
-    const summaryEl = document.createElement('div');
-    summaryEl.className = 'route-stats-summary';
-    summaryEl.textContent = summary;
-    stats.appendChild(summaryEl);
-  }
   stats.append(
     buildRouteStatBlock(String(total), 'Captured'),
     buildRouteStatBlock(String(liveCount), 'Live'),
     buildRouteStatBlock(String(pendingCount), 'Pending', pendingStatClass),
-    buildRouteStatBlock(formatMetricDuration(avgDurationMs), 'Avg duration', avgDurationMs == null ? '' : durationMetricClass(avgDurationMs))
+    buildRouteStatBlock(formatDurationText(avgDurationMs), 'Avg duration', avgDurationMs == null ? '' : durationMetricClass(avgDurationMs))
   );
   return stats;
-}
-
-function buildRouteActivitySummary(total, liveCount, pendingCount, avgDurationMs) {
-  const parts = [`${total} captured request${total === 1 ? '' : 's'}`];
-  if (liveCount > 0) parts.push(`${liveCount} live session${liveCount === 1 ? '' : 's'}`);
-  if (pendingCount > 0) parts.push(`${pendingCount} intercepted payload${pendingCount === 1 ? '' : 's'}`);
-  if (avgDurationMs != null && !Number.isNaN(Number(avgDurationMs))) {
-    parts.push(`${formatMetricDuration(avgDurationMs)} avg`);
-  }
-  return parts.join(' · ');
 }
 
 function buildRouteStatBlock(value, label, extraClass = '') {
@@ -830,53 +931,88 @@ function buildRouteStatBlock(value, label, extraClass = '') {
   return block;
 }
 
-function formatMetricDuration(ms) {
-  if (ms == null || Number.isNaN(Number(ms))) {
-    return '—';
-  }
-  const value = Number(ms);
-  return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`;
-}
-
 function durationMetricClass(ms) {
   if (ms == null || Number.isNaN(Number(ms))) {
     return '';
   }
-  const value = Number(ms);
-  return value < 200 ? 'stat-good' : value < 1000 ? 'stat-warn' : 'stat-danger';
+  const tone = latencyToneForMs(ms);
+  return tone === 'danger' ? 'stat-danger' : tone === 'warn' ? 'stat-warn' : '';
 }
 
-function buildActiveSelectionPanel(selection) {
+function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   const panel = document.createElement('section');
-  panel.className = `route-selection-panel${selection.empty ? ' empty' : ''}`;
+  panel.className = `exchange-header${selection.empty ? ' empty' : ''}`;
+  panel.setAttribute('aria-label', 'Selected request');
 
   if (selection.empty) {
-    const eyebrow = document.createElement('span');
-    eyebrow.className = 'label';
-    eyebrow.textContent = 'Request context';
     const emptyCopy = document.createElement('div');
-    emptyCopy.className = 'route-selection-empty';
+    emptyCopy.className = 'exchange-header-empty';
     emptyCopy.textContent = selection.clientAddress;
-    panel.append(eyebrow, emptyCopy);
+    panel.appendChild(emptyCopy);
     return panel;
   }
 
-  const grid = document.createElement('div');
-  grid.className = 'route-selection-grid';
-  grid.append(
-    buildSelectionMetaItem('Client', selection.clientAddress, 'mono route-selection-value'),
-    buildSelectionStatusItem(selection.statusCode),
-    buildSelectionMetaItem('Duration', formatMetricDuration(selection.durationMs), `route-selection-value ${durationMetricClass(selection.durationMs)}`),
-    buildSelectionMetaItem('Started', formatTime(selection.startedAt) || '—', 'route-selection-value')
-  );
+  const top = document.createElement('div');
+  top.className = 'exchange-header-top';
 
-  panel.append(grid, buildSessionNotesSection(selection.notes));
+  const request = document.createElement('div');
+  request.className = 'exchange-header-request';
+  if (selection.requestMethod) {
+    const method = document.createElement('span');
+    method.className = `method-badge ${methodBadgeClass(selection.requestMethod)}`;
+    method.textContent = selection.requestMethod;
+    request.appendChild(method);
+  }
+  const path = document.createElement('span');
+  path.className = 'exchange-header-path mono';
+  path.textContent = selection.requestPath || '/';
+  path.title = selection.requestPath || '/';
+  request.appendChild(path);
+
+  const noteButton = document.createElement('button');
+  noteButton.type = 'button';
+  noteButton.className = `utility exchange-note-toggle${selection.notes ? ' has-note' : ''}`;
+  noteButton.dataset.action = 'toggle-session-notes';
+  noteButton.setAttribute('aria-expanded', String(notesOpen));
+  noteButton.setAttribute('aria-controls', 'session-notes');
+  noteButton.title = selection.notes ? 'This request has a note' : 'Add a note to this request';
+  setButtonContent(noteButton, 'Note', 'edit');
+
+  // Client and start time are already on the selected row, so the header keeps one line.
+  const status = document.createElement('span');
+  status.className = 'exchange-header-status';
+  if (selection.statusCode) {
+    const badge = document.createElement('span');
+    badge.className = `status-badge ${statusBadgeClass(selection.statusCode)}`;
+    badge.textContent = selection.statusCode;
+    status.appendChild(badge);
+  } else {
+    status.className += ' muted';
+    status.textContent = selection.noResponseText
+      || (typeof describeNoResponse === 'function' ? describeNoResponse(selection) : 'Waiting for response');
+  }
+  const duration = document.createElement('span');
+  duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
+  duration.textContent = formatDurationText(selection.durationMs);
+  request.append(status);
+  if (selection.durationMs != null) request.append(duration);
+
+  const controls = document.createElement('div');
+  controls.className = 'exchange-header-actions';
+  if (actionsEl) {
+    controls.appendChild(actionsEl);
+  }
+  controls.appendChild(noteButton);
+
+  top.append(request, controls);
+  panel.append(top);
   return panel;
 }
 
 function buildSessionNotesSection(notes) {
   const section = document.createElement('div');
   section.className = 'session-notes';
+  section.id = 'session-notes';
 
   const label = document.createElement('span');
   label.className = 'label';
@@ -897,48 +1033,6 @@ function buildSessionNotesSection(notes) {
 
   section.append(label, textarea, saveBtn);
   return section;
-}
-
-function buildSelectionMetaItem(label, value, valueClass = 'route-selection-value') {
-  const item = document.createElement('div');
-  item.className = 'route-selection-item';
-
-  const key = document.createElement('span');
-  key.className = 'label';
-  key.textContent = label;
-
-  const content = document.createElement('span');
-  content.className = valueClass;
-  content.textContent = value;
-
-  item.append(key, content);
-  return item;
-}
-
-function buildSelectionStatusItem(statusCode) {
-  const item = document.createElement('div');
-  item.className = 'route-selection-item';
-
-  const key = document.createElement('span');
-  key.className = 'label';
-  key.textContent = 'Status';
-
-  const content = document.createElement('span');
-  content.className = 'route-selection-value';
-  if (!statusCode) {
-    content.className += ' muted';
-    content.textContent = '—';
-  } else {
-    const badge = document.createElement('span');
-    const first = statusCode.charAt(0);
-    const cls = first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
-    badge.className = `status-badge ${cls}`;
-    badge.textContent = statusCode;
-    content.appendChild(badge);
-  }
-
-  item.append(key, content);
-  return item;
 }
 
 function buildConfigPanel(config) {

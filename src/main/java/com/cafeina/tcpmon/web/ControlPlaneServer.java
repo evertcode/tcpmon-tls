@@ -64,6 +64,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private static final Logger accessLog = LoggerFactory.getLogger("com.cafeina.tcpmon.access");
     private static final Logger metricsLog = LoggerFactory.getLogger("com.cafeina.tcpmon.metrics");
     private static final Pattern SAFE_HOSTNAME = Pattern.compile("^[a-zA-Z0-9.\\-_:\\[\\]%*]+$");
+    private static final String INTERCEPT_SUFFIX = "/intercept";
     static final String PRESERVE_SECRET = "__PRESERVE_SECRET__";
     private static final String AUTH_COOKIE_NAME = "tcpmon_auth";
     private static final int MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -372,12 +373,21 @@ public final class ControlPlaneServer implements AutoCloseable {
 
     private void handlePending(HttpExchange exchange) throws IOException {
         if (!requireAuth(exchange)) return;
-        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod()) || !exchange.getRequestURI().getPath().endsWith("/forward")) {
+        String path = exchange.getRequestURI().getPath();
+        if ("POST".equalsIgnoreCase(exchange.getRequestMethod()) && path.endsWith("/drop")) {
+            String droppedId = path.substring("/api/pending/".length(), path.length() - "/drop".length());
+            if (!sessionStore.dropPending(droppedId)) {
+                sendJson(exchange, 404, Map.of("error", "pending payload not found"));
+                return;
+            }
+            sendJson(exchange, 200, Map.of("status", "dropped", "pendingId", droppedId));
+            return;
+        }
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod()) || !path.endsWith("/forward")) {
             sendJson(exchange, 405, Map.of("error", "method not allowed"));
             return;
         }
 
-        String path = exchange.getRequestURI().getPath();
         String pendingId = path.substring("/api/pending/".length(), path.length() - "/forward".length());
         try {
             JsonNode body = readJsonBody(exchange);
@@ -533,6 +543,9 @@ public final class ControlPlaneServer implements AutoCloseable {
 
         if ("POST".equals(method) && "/api/routes".equals(path)) {
             handleCreateRoute(exchange);
+        } else if ("PUT".equals(method) && path.startsWith("/api/routes/") && path.endsWith(INTERCEPT_SUFFIX)) {
+            String id = path.substring("/api/routes/".length(), path.length() - INTERCEPT_SUFFIX.length());
+            handleToggleRouteIntercept(exchange, id);
         } else if ("PUT".equals(method) && path.startsWith("/api/routes/")) {
             String id = path.substring("/api/routes/".length());
             handleUpdateRoute(exchange, id);
@@ -637,6 +650,9 @@ public final class ControlPlaneServer implements AutoCloseable {
         try {
             updated = parseRouteFromJson(body, id);
             updated = mergeTlsSecrets(original, updated);
+            if (!body.has("interceptEnabled")) {
+                updated = updated.withInterceptEnabled(original.interceptEnabled());
+            }
         } catch (IllegalArgumentException e) {
             sendJson(exchange, 400, Map.of("error", e.getMessage()));
             return;
@@ -657,6 +673,36 @@ public final class ControlPlaneServer implements AutoCloseable {
 
         log.info("Updated route {}", id);
         sendJson(exchange, 200, buildConfigPayload());
+    }
+
+    private void handleToggleRouteIntercept(HttpExchange exchange, String id) throws IOException {
+        RouteConfig original = registry.findById(id).orElse(null);
+        if (original == null) {
+            sendJson(exchange, 404, Map.of("error", "Route not found: " + id));
+            return;
+        }
+
+        JsonNode body;
+        try {
+            body = readJsonBody(exchange);
+        } catch (RequestTooLargeException e) {
+            sendJson(exchange, 413, Map.of("error", e.getMessage()));
+            return;
+        } catch (Exception e) {
+            sendJson(exchange, 400, Map.of("error", "invalid JSON body"));
+            return;
+        }
+
+        JsonNode enabledNode = body.path("enabled");
+        if (!enabledNode.isBoolean()) {
+            sendJson(exchange, 400, Map.of("error", "enabled must be a boolean"));
+            return;
+        }
+
+        RouteConfig updated = original.withInterceptEnabled(enabledNode.booleanValue());
+        registry.replace(id, updated);
+        log.info("Route intercept {} routeId={}", updated.interceptEnabled() ? "enabled" : "disabled", id);
+        sendJson(exchange, 200, buildRoutePayload(updated));
     }
 
     private void handleDeleteRoute(HttpExchange exchange, String id) throws IOException {
@@ -730,9 +776,10 @@ public final class ControlPlaneServer implements AutoCloseable {
         String interceptMethod = nullIfBlank(body.path("interceptMethod").asText(null));
         String interceptPathContains = nullIfBlank(body.path("interceptPathContains").asText(null));
         List<MockRule> mockRules = parseMockRules(body.path("mockRules"));
+        boolean interceptEnabled = body.path("interceptEnabled").asBoolean(false);
         return new RouteConfig(id, listener, target, requestDelayMs, responseDelayMs,
                 interceptMethod, interceptPathContains,
-                mockRules);
+                mockRules, interceptEnabled);
     }
 
     private static List<MockRule> parseMockRules(JsonNode node) {
@@ -818,53 +865,58 @@ public final class ControlPlaneServer implements AutoCloseable {
         }
     }
 
+    private Map<String, Object> buildRoutePayload(RouteConfig route) {
+        Map<String, Object> routeMap = new LinkedHashMap<>();
+        routeMap.put("id", route.id());
+        routeMap.put("requestDelayMs", route.requestDelayMs());
+        routeMap.put("responseDelayMs", route.responseDelayMs());
+        routeMap.put("interceptMethod", route.interceptMethod());
+        routeMap.put("interceptPathContains", route.interceptPathContains());
+        routeMap.put("interceptEnabled", route.interceptEnabled());
+        List<Map<String, Object>> mockRules = new ArrayList<>();
+        for (MockRule rule : route.mockRules()) {
+            Map<String, Object> ruleMap = new LinkedHashMap<>();
+            ruleMap.put("method", rule.method());
+            ruleMap.put("pathContains", rule.pathContains());
+            ruleMap.put("statusCode", rule.statusCode());
+            ruleMap.put("headers", rule.headers());
+            ruleMap.put("body", rule.body());
+            mockRules.add(ruleMap);
+        }
+        routeMap.put("mockRules", mockRules);
+        Map<String, Object> listener = new LinkedHashMap<>();
+        listener.put("host", route.listener().host());
+        listener.put("port", route.listener().port());
+        listener.put("transport", route.listener().transportMode().name());
+        listener.put("clientAuth", route.listener().clientAuthMode().name());
+        putTlsMaterial(listener, route.listener().tlsMaterial());
+        listener.put("tlsProtocols", route.listener().enabledProtocols());
+        listener.put("tlsCiphers", route.listener().enabledCiphers());
+        Map<String, Object> replayIdentity = new LinkedHashMap<>();
+        putTlsMaterial(replayIdentity, route.listener().replayIdentity());
+        listener.put("replayIdentity", replayIdentity);
+        routeMap.put("listener", listener);
+        Map<String, Object> target = new LinkedHashMap<>();
+        target.put("host", route.target().host());
+        target.put("port", route.target().port());
+        target.put("transport", route.target().transportMode().name());
+        target.put("sniHost", route.target().sniHost());
+        target.put("insecureTrustAll", route.target().insecureTrustAll());
+        target.put("verifyHostname", route.target().verifyHostname());
+        target.put("rewriteHostHeader", route.target().rewriteHostHeader());
+        putTlsMaterial(target, route.target().tlsMaterial());
+        target.put("tlsProtocols", route.target().enabledProtocols());
+        target.put("tlsCiphers", route.target().enabledCiphers());
+        routeMap.put("target", target);
+        return routeMap;
+    }
+
     private Map<String, Object> buildConfigPayload() {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("interceptMode", proxyConfig.interceptMode().name());
         List<Map<String, Object>> routes = new ArrayList<>();
         for (var route : registry.routes()) {
-            Map<String, Object> routeMap = new LinkedHashMap<>();
-            routeMap.put("id", route.id());
-            routeMap.put("requestDelayMs", route.requestDelayMs());
-            routeMap.put("responseDelayMs", route.responseDelayMs());
-            routeMap.put("interceptMethod", route.interceptMethod());
-            routeMap.put("interceptPathContains", route.interceptPathContains());
-            List<Map<String, Object>> mockRules = new ArrayList<>();
-            for (MockRule rule : route.mockRules()) {
-                Map<String, Object> ruleMap = new LinkedHashMap<>();
-                ruleMap.put("method", rule.method());
-                ruleMap.put("pathContains", rule.pathContains());
-                ruleMap.put("statusCode", rule.statusCode());
-                ruleMap.put("headers", rule.headers());
-                ruleMap.put("body", rule.body());
-                mockRules.add(ruleMap);
-            }
-            routeMap.put("mockRules", mockRules);
-            Map<String, Object> listener = new LinkedHashMap<>();
-            listener.put("host", route.listener().host());
-            listener.put("port", route.listener().port());
-            listener.put("transport", route.listener().transportMode().name());
-            listener.put("clientAuth", route.listener().clientAuthMode().name());
-            putTlsMaterial(listener, route.listener().tlsMaterial());
-            listener.put("tlsProtocols", route.listener().enabledProtocols());
-            listener.put("tlsCiphers", route.listener().enabledCiphers());
-            Map<String, Object> replayIdentity = new LinkedHashMap<>();
-            putTlsMaterial(replayIdentity, route.listener().replayIdentity());
-            listener.put("replayIdentity", replayIdentity);
-            routeMap.put("listener", listener);
-            Map<String, Object> target = new LinkedHashMap<>();
-            target.put("host", route.target().host());
-            target.put("port", route.target().port());
-            target.put("transport", route.target().transportMode().name());
-            target.put("sniHost", route.target().sniHost());
-            target.put("insecureTrustAll", route.target().insecureTrustAll());
-            target.put("verifyHostname", route.target().verifyHostname());
-            target.put("rewriteHostHeader", route.target().rewriteHostHeader());
-            putTlsMaterial(target, route.target().tlsMaterial());
-            target.put("tlsProtocols", route.target().enabledProtocols());
-            target.put("tlsCiphers", route.target().enabledCiphers());
-            routeMap.put("target", target);
-            routes.add(routeMap);
+            routes.add(buildRoutePayload(route));
         }
         result.put("routes", routes);
         return result;
@@ -924,7 +976,8 @@ public final class ControlPlaneServer implements AutoCloseable {
                 updated.responseDelayMs(),
                 updated.interceptMethod(),
                 updated.interceptPathContains(),
-                updated.mockRules());
+                updated.mockRules(),
+                updated.interceptEnabled());
     }
 
     static TlsMaterial mergeTlsMaterial(TlsMaterial original, TlsMaterial updated) {
@@ -1226,16 +1279,35 @@ public final class ControlPlaneServer implements AutoCloseable {
         enriched.put("live", live);
         Object startedAt = summary.get("startedAt");
         Object endedAt = summary.get("endedAt");
+        Long totalHeldMs = sumHeldMs(requestRows);
+        Object latestHeld = latestRequest != null ? latestRequest.get("heldMs") : summary.get("heldMs");
+        Long heldMs = latestHeld instanceof Number number ? number.longValue() : totalHeldMs;
+        enriched.put("heldMs", heldMs);
         if (startedAt instanceof Instant start) {
             Instant effectiveEnd = endedAt instanceof Instant end ? end : responseTimestamp(latestRequest);
             if (effectiveEnd != null && !effectiveEnd.isBefore(start)) {
-                enriched.put("durationMs", Duration.between(start, effectiveEnd).toMillis());
+                long rawDuration = Duration.between(start, effectiveEnd).toMillis();
+                long holdToSubtract = totalHeldMs != null ? totalHeldMs : (heldMs != null ? heldMs : 0L);
+                enriched.put("durationMs", holdToSubtract > 0 ? Math.max(0L, rawDuration - holdToSubtract) : rawDuration);
             }
         }
         if (latestRequest != null && latestRequest.get("responseSizeBytes") instanceof Number number) {
             enriched.put("responseSizeBytes", number.longValue());
         }
         return enriched;
+    }
+
+    private static Long sumHeldMs(List<Map<String, Object>> requestRows) {
+        long total = 0L;
+        boolean any = false;
+        for (Map<String, Object> row : requestRows) {
+            Object value = row.get("heldMs");
+            if (value instanceof Number number) {
+                total += Math.max(0L, number.longValue());
+                any = true;
+            }
+        }
+        return any ? total : null;
     }
 
     private static Map<String, Object> latestRequestRow(List<Map<String, Object>> requestRows) {

@@ -39,6 +39,10 @@ public final class ReplayService {
     private final ProxyConfig config;
     private final RouteRegistry registry;
 
+    static final int RESPONSE_BODY_LIMIT_BYTES = 1024 * 1024;
+    private static final java.util.regex.Pattern STATUS_LINE =
+            java.util.regex.Pattern.compile("^HTTP/\\d(?:\\.\\d)?\\s+(\\d{3})(?:\\s|$)");
+
     public ReplayService(ProxyConfig config, RouteRegistry registry) {
         this.config = config;
         this.registry = registry;
@@ -47,6 +51,7 @@ public final class ReplayService {
     public Map<String, Object> replay(byte[] payload, String routeId, ReplayDestination destination) throws Exception {
         CountDownLatch latch = new CountDownLatch(1);
         AtomicInteger bytesReceived = new AtomicInteger();
+        java.io.ByteArrayOutputStream responseBytes = new java.io.ByteArrayOutputStream();
         Instant startedAt = Instant.now();
         RouteConfig route = registry.findById(routeId)
                 .orElseThrow(() -> new IllegalArgumentException("Route not found: " + routeId));
@@ -74,8 +79,17 @@ public final class ReplayService {
 
                             @Override
                             protected void channelRead0(ChannelHandlerContext context, io.netty.buffer.ByteBuf msg) {
-                                bytesReceived.addAndGet(msg.readableBytes());
-                                msg.skipBytes(msg.readableBytes());
+                                int readable = msg.readableBytes();
+                                bytesReceived.addAndGet(readable);
+                                synchronized (responseBytes) {
+                                    int room = RESPONSE_BODY_LIMIT_BYTES - responseBytes.size();
+                                    if (room > 0) {
+                                        byte[] chunk = new byte[Math.min(room, readable)];
+                                        msg.getBytes(msg.readerIndex(), chunk);
+                                        responseBytes.writeBytes(chunk);
+                                    }
+                                }
+                                msg.skipBytes(readable);
                             }
 
                             @Override
@@ -102,13 +116,35 @@ public final class ReplayService {
         log.info("Replay completed routeId={} destination={} target={}:{} bytesSent={} bytesReceived={} durationMs={}",
                 routeId, destination.name().toLowerCase(), endpoint.host(), endpoint.port(),
                 payload.length, bytesReceived.get(), durationMillis);
-        return Map.of(
-                "status", "OK",
-                "bytesSent", payload.length,
-                "bytesReceived", bytesReceived.get(),
-                "durationMillis", durationMillis,
-                "destination", destination.name().toLowerCase(),
-                "target", endpoint.host() + ":" + endpoint.port());
+        byte[] captured;
+        synchronized (responseBytes) {
+            captured = responseBytes.toByteArray();
+        }
+        Map<String, Object> result = new java.util.LinkedHashMap<>();
+        result.put("status", "OK");
+        result.put("bytesSent", payload.length);
+        result.put("bytesReceived", bytesReceived.get());
+        result.put("durationMillis", durationMillis);
+        result.put("destination", destination.name().toLowerCase());
+        result.put("target", endpoint.host() + ":" + endpoint.port());
+        result.put("responseStatusCode", parseStatusCode(captured));
+        result.put("responseBase64", java.util.Base64.getEncoder().encodeToString(captured));
+        result.put("responseTruncated", bytesReceived.get() > captured.length);
+        return result;
+    }
+
+    /** Returns the HTTP status code from the response status line, or null when the response is not HTTP. */
+    static Integer parseStatusCode(byte[] response) {
+        if (response == null || response.length == 0) {
+            return null;
+        }
+        int lineEnd = 0;
+        while (lineEnd < response.length && lineEnd < 256 && response[lineEnd] != '\r' && response[lineEnd] != '\n') {
+            lineEnd++;
+        }
+        String statusLine = new String(response, 0, lineEnd, java.nio.charset.StandardCharsets.ISO_8859_1);
+        java.util.regex.Matcher matcher = STATUS_LINE.matcher(statusLine);
+        return matcher.find() ? Integer.valueOf(matcher.group(1)) : null;
     }
 
     Endpoint resolveEndpoint(RouteConfig route, ReplayDestination destination) {

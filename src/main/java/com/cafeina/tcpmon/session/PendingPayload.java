@@ -11,5 +11,6 @@ public record PendingPayload(
         Direction direction,
         Instant createdAt,
         byte[] originalBytes,
-        Consumer<byte[]> forwarder) {
+        Consumer<byte[]> forwarder,
+        Runnable onDrop) {
 }

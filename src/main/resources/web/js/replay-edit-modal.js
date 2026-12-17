@@ -76,7 +76,7 @@ async function submitReplayEdit(destination) {
         }
       })
     });
-    setStatus('success', `Replay ${destination} completed: sent ${result.bytesSent} bytes, received ${result.bytesReceived ?? 0} bytes from ${result.target}`);
+    setStatus('success', formatReplayOutcome(result));
     closeReplayEditModal();
   } catch (error) {
     setStatus('error', error.message);

@@ -17,9 +17,9 @@ import java.util.Set;
 /**
  * Builds the fleet overview: one health summary for every route in a time window.
  *
- * <p>An error is a 5xx response. That matches the definition the route statistics already use.
- * A 4xx response counts as a client error and is reported apart, because it does not indicate
- * that the target is unhealthy.</p>
+ * <p>An error is a 5xx response, or a finished request that never got a response. A request still
+ * in flight is not an error yet. A 4xx response counts as a client error and is reported apart,
+ * because it does not indicate that the target is unhealthy.</p>
  */
 public final class OverviewAggregator {
 
@@ -37,6 +37,12 @@ public final class OverviewAggregator {
 
     /** A route is failing at or above this error rate. */
     static final double FAILING_ERROR_RATE = 0.20;
+
+    /**
+     * A route needs at least this many requests before it can be marked failing. With fewer, one
+     * bad request is enough to cross the failing rate, so the route is at most degraded.
+     */
+    static final int MIN_REQUESTS_FOR_FAILING = 20;
 
     /** The number of slow paths the report lists. */
     static final int SLOWEST_PATH_LIMIT = 5;
@@ -134,7 +140,8 @@ public final class OverviewAggregator {
             Instant now) {
 
         long requests = rows.size();
-        long errors = countByStatusPrefix(rows, '5');
+        long noResponses = countNoResponses(rows);
+        long errors = countByStatusPrefix(rows, '5') + noResponses;
         long clientErrors = countByStatusPrefix(rows, '4');
         double errorRate = rate(errors, requests);
         List<Integer> durations = sortedDurations(rows);
@@ -146,6 +153,7 @@ public final class OverviewAggregator {
                 statusFor(requests, errorRate),
                 requests,
                 errors,
+                noResponses,
                 clientErrors,
                 errorRate,
                 percentile(durations, 0.50),
@@ -155,12 +163,14 @@ public final class OverviewAggregator {
 
     private static OverviewTotals buildTotals(List<OverviewExchange> rows) {
         long requests = rows.size();
-        long errors = countByStatusPrefix(rows, '5');
+        long noResponses = countNoResponses(rows);
+        long errors = countByStatusPrefix(rows, '5') + noResponses;
         long clientErrors = countByStatusPrefix(rows, '4');
         List<Integer> durations = sortedDurations(rows);
         return new OverviewTotals(
                 requests,
                 errors,
+                noResponses,
                 clientErrors,
                 rate(errors, requests),
                 percentile(durations, 0.50),
@@ -253,6 +263,16 @@ public final class OverviewAggregator {
         return count;
     }
 
+    private static long countNoResponses(List<OverviewExchange> rows) {
+        long count = 0;
+        for (OverviewExchange row : rows) {
+            if (row.finished() && (row.statusCode() == null || row.statusCode().isEmpty())) {
+                count += 1;
+            }
+        }
+        return count;
+    }
+
     private static double rate(long part, long total) {
         if (total <= 0) {
             return 0.0;
@@ -260,11 +280,11 @@ public final class OverviewAggregator {
         return Math.round((double) part / total * 10_000.0) / 10_000.0;
     }
 
-    private static String statusFor(long requests, double errorRate) {
+    static String statusFor(long requests, double errorRate) {
         if (requests == 0) {
             return "idle";
         }
-        if (errorRate >= FAILING_ERROR_RATE) {
+        if (errorRate >= FAILING_ERROR_RATE && requests >= MIN_REQUESTS_FOR_FAILING) {
             return "failing";
         }
         if (errorRate >= DEGRADED_ERROR_RATE) {
@@ -286,6 +306,7 @@ public final class OverviewAggregator {
     public record OverviewTotals(
             long requests,
             long errors,
+            long noResponses,
             long clientErrors,
             double errorRate,
             Integer p50Ms,
@@ -300,6 +321,7 @@ public final class OverviewAggregator {
             String status,
             long requests,
             long errors,
+            long noResponses,
             long clientErrors,
             double errorRate,
             Integer p50Ms,

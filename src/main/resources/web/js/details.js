@@ -20,6 +20,7 @@ async function loadSessionDetails(sessionId) {
   const selectedExchangeIndex = getState('activeExchangeIndex');
   const activeExchange = exchanges[selectedExchangeIndex] || {};
   await hydrateExchangeBodies(data, activeExchange, selectedExchangeIndex);
+  renderInterceptPanel(data);
   renderPayloads(activeExchange, data);
   renderEventsAndEditor(data);
 }
@@ -98,6 +99,55 @@ function buildTlsPanel(data) {
   return details;
 }
 
+let interceptHoldTimerId = null;
+
+function clearInterceptHoldTimer() {
+  if (interceptHoldTimerId !== null) {
+    clearInterval(interceptHoldTimerId);
+    interceptHoldTimerId = null;
+  }
+}
+
+function holdIntervalFromEvents(events) {
+  if (!Array.isArray(events)) return null;
+  const arrivals = new Map();
+  let firstStart = null;
+  let lastEnd = null;
+  let totalMs = 0;
+  for (const event of events) {
+    if (!event || !event.timestamp) continue;
+    const ts = new Date(event.timestamp).getTime();
+    if (Number.isNaN(ts)) continue;
+    if (event.type === 'PAYLOAD' && event.pendingId) {
+      if (!arrivals.has(event.pendingId)) {
+        arrivals.set(event.pendingId, ts);
+      }
+    } else if (event.type === 'PENDING_RELEASED' || event.type === 'PENDING_DROPPED') {
+      const pendingId = (event.details && event.details.pendingId) || event.pendingId;
+      if (pendingId && arrivals.has(pendingId)) {
+        const arrival = arrivals.get(pendingId);
+        const dur = Math.max(0, ts - arrival);
+        totalMs += dur;
+        if (firstStart === null || arrival < firstStart) firstStart = arrival;
+        if (lastEnd === null || ts > lastEnd) lastEnd = ts;
+      }
+    }
+  }
+  return totalMs > 0 ? { start: firstStart, end: lastEnd, durationMs: totalMs } : null;
+}
+
+function heldMsFromEvents(events) {
+  const interval = holdIntervalFromEvents(events);
+  return interval ? interval.durationMs : 0;
+}
+
+function formatHeldElapsed(timestamp, nowMs = Date.now()) {
+  const started = timestamp ? new Date(timestamp).getTime() : NaN;
+  if (Number.isNaN(started)) return 'Held for 0 s';
+  const seconds = Math.max(0, Math.floor((nowMs - started) / 1000));
+  return `Held for ${seconds} s`;
+}
+
 function calcTtfb(events) {
   if (!Array.isArray(events)) return null;
   const firstReq = events.find(e => e.type === 'PAYLOAD' && isClientToTarget(e.direction));
@@ -106,7 +156,8 @@ function calcTtfb(events) {
   const t1 = new Date(firstReq.timestamp).getTime();
   const t2 = new Date(firstRes.timestamp).getTime();
   if (isNaN(t1) || isNaN(t2) || t2 < t1) return null;
-  return t2 - t1;
+  const heldMs = heldMsFromEvents(events);
+  return Math.max(0, (t2 - t1) - heldMs);
 }
 
 function buildTlsColumn(label, tls) {
@@ -162,7 +213,8 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
   heading.textContent = title;
   const meta = document.createElement('div');
   meta.className = 'muted';
-  meta.textContent = `${timestamp} / ${size} bytes${chunkText}`;
+  meta.textContent = `${formatTime(timestamp) || '\u2014'} \u00b7 ${size} bytes${chunkText}`;
+  if (timestamp) meta.title = timestamp;
   left.append(heading, meta);
 
   if (ttfb !== null) {
@@ -170,8 +222,8 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
     ttfbWrap.className = 'payload-header-metric muted';
     ttfbWrap.append('TTFB: ');
     const ttfbValue = document.createElement('span');
-    ttfbValue.className = ttfb < 200 ? 'timing-fast' : ttfb < 1000 ? 'timing-medium' : 'timing-slow';
-    ttfbValue.textContent = `${ttfb} ms`;
+    ttfbValue.className = latencyClass(ttfb);
+    ttfbValue.textContent = formatDurationText(ttfb);
     ttfbWrap.appendChild(ttfbValue);
     left.appendChild(ttfbWrap);
   }
@@ -187,21 +239,48 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
   }
   const pill = document.createElement('span');
   pill.className = 'pill route';
-  pill.textContent = direction;
+  pill.textContent = humanizeDirection(direction);
   right.appendChild(pill);
 
   header.append(left, right);
   return header;
 }
 
-function responseEmptyMessage(data) {
+function describeNoResponse(data) {
   const events = Array.isArray(data?.events) ? data.events : [];
-  const failEvent = events.find(e => e.type === 'TARGET_CONNECT_FAILED' || e.type === 'DROP');
-  if (failEvent) {
-    const reason = failEvent.details?.error || failEvent.details?.reason;
-    return reason ? `No response — ${reason}` : 'No response — the target connection failed.';
+  if (events.some(e => e && (e.type === 'PENDING_DROPPED' || e.type === 'DROP'))) {
+    return 'No response \u00b7 dropped by you';
   }
-  return 'No response payload captured yet.';
+  if (events.some(e => e && e.type === 'TARGET_CONNECT_FAILED')) {
+    return 'No response \u00b7 target connection failed';
+  }
+  const status = String(data?.status || '').toUpperCase();
+  const closedEvent = events.find(e => e && (e.type === 'CLIENT_CLOSED' || e.type === 'TARGET_CLOSED'));
+  const isClosed = Boolean(data?.endedAt)
+    || Boolean(closedEvent)
+    || (Boolean(status) && status !== 'OPEN')
+    || data?.live === false;
+  if (isClosed) {
+    const firstReq = events.find(e => e && e.type === 'PAYLOAD' && isClientToTarget(e.direction));
+    const startRaw = firstReq?.timestamp || data?.startedAt;
+    const endRaw = data?.endedAt || closedEvent?.timestamp;
+    const startMs = startRaw ? new Date(startRaw).getTime() : NaN;
+    const endMs = endRaw ? new Date(endRaw).getTime() : NaN;
+    const heldMs = heldMsFromEvents(events);
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+      const elapsed = Math.max(0, (endMs - startMs) - heldMs);
+      return `No response \u00b7 connection closed after ${formatDurationText(elapsed)}`;
+    }
+    if (data?.durationMs != null && !Number.isNaN(Number(data.durationMs))) {
+      return `No response \u00b7 connection closed after ${formatDurationText(Number(data.durationMs))}`;
+    }
+    return 'No response \u00b7 connection closed';
+  }
+  return 'Waiting for response';
+}
+
+function responseEmptyMessage(data) {
+  return describeNoResponse(data);
 }
 
 function buildPayloadEmptySection(message) {
@@ -597,11 +676,10 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
   const bodyText = formatBody(decoded);
   const hasBody = Boolean(bodyText);
   const bodyTruncated = Boolean(decoded.bodyTruncated);
-  const chunkText = payload.chunkCount ? ` / ${payload.chunkCount} chunks` : '';
+  const chunkText = payload.chunkCount ? ` \u00b7 ${pluralizeChunks(payload.chunkCount)}` : '';
   const isRequest = title === 'Request';
   const sessionId = data?.sessionId || '';
   const exchangeIndex = getState('activeExchangeIndex') || 0;
-  const actions = isRequest ? renderRequestActions(data, exchangeIndex) : null;
   let ttfb = null;
   if (title === 'Response' && data && Array.isArray(data.events)) {
     ttfb = calcTtfb(data.events);
@@ -614,9 +692,6 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded),
     buildPayloadBodySection(bodyText || 'No body captured', hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0)
   );
-  if (actions) {
-    article.appendChild(actions);
-  }
   return article;
 }
 
@@ -634,10 +709,11 @@ function renderWaterfall(data) {
     const evs = events.filter(e => e.type === 'PAYLOAD' && matchDirection(e.direction));
     return evs.length ? new Date(evs[evs.length - 1].timestamp).getTime() : null;
   }
+  function fmtDur(d) {
+    return formatDurationText(d);
+  }
   function fmtMs(ta, tb) {
-    const d = tb - ta;
-    if (d < 1) return '< 1 ms';
-    return d < 1000 ? d + ' ms' : (d / 1000).toFixed(2) + ' s';
+    return formatDurationText(tb - ta);
   }
   const t0 = data.startedAt ? new Date(data.startedAt).getTime() : firstTs('CLIENT_CONNECTED');
   const tClientConn = firstTs('CLIENT_CONNECTED');
@@ -648,6 +724,8 @@ function renderWaterfall(data) {
   const tFirstRes = firstPayloadTs(isTargetToClient);
   const tLastRes = lastPayloadTs(isTargetToClient);
   const tEnd = data.endedAt ? new Date(data.endedAt).getTime() : tLastRes || firstTs('CLIENT_CLOSED');
+  const hold = holdIntervalFromEvents(events);
+  const heldMs = hold ? hold.durationMs : 0;
   if (!t0 || !tEnd || tEnd <= t0) {
     return '<div class="wf-empty">Timing data not available for this session.</div>';
   }
@@ -675,8 +753,13 @@ function renderWaterfall(data) {
     const cls = tTlsOut ? 'wf-bar-tls-out' : 'wf-bar-connect';
     rows.push(wfRow(label, wfBar(pct(connStart), wpct(connStart, connEnd), cls), fmtMs(connStart, connEnd)));
   }
+  if (hold && hold.durationMs > 0) {
+    rows.push(wfRow('Held', wfBar(pct(hold.start), wpct(hold.start, hold.end), 'wf-bar-held'), fmtDur(hold.durationMs)));
+  }
   if (tFirstReq && tFirstRes && tFirstRes > tFirstReq) {
-    rows.push(wfRow('Wait (TTFB)', wfBar(pct(tFirstReq), wpct(tFirstReq, tFirstRes), 'wf-bar-wait'), fmtMs(tFirstReq, tFirstRes)));
+    const waitStart = (hold && hold.end > tFirstReq && hold.end <= tFirstRes) ? hold.end : tFirstReq;
+    const waitMs = Math.max(0, (tFirstRes - tFirstReq) - heldMs);
+    rows.push(wfRow('Wait (TTFB)', wfBar(pct(waitStart), wpct(waitStart, tFirstRes), 'wf-bar-wait'), fmtDur(waitMs)));
   }
   if (tFirstRes && tLastRes && tLastRes > tFirstRes) {
     rows.push(wfRow('Download', wfBar(pct(tFirstRes), wpct(tFirstRes, tLastRes), 'wf-bar-dl'), fmtMs(tFirstRes, tLastRes)));
@@ -684,19 +767,39 @@ function renderWaterfall(data) {
   if (!rows.length) {
     return '<div class="wf-empty">Not enough events to calculate timing breakdown.</div>';
   }
-  const totalRow = wfRow('Total', wfBar('0', '100', 'wf-bar-total'), fmtMs(t0, tEnd), ' wf-row-total');
+  const netTotalMs = Math.max(0, (tEnd - t0) - heldMs);
+  const totalRow = wfRow('Total', wfBar('0', '100', 'wf-bar-total'), fmtDur(netTotalMs), ' wf-row-total');
   return '<div class="waterfall">' + rows.join('') + '<div class="wf-sep"></div>' + totalRow + '</div>';
+}
+
+/**
+ * Payload events keep their pendingId after the payload is forwarded or dropped, so only the
+ * payloads the server still holds can be acted on. Older payloads fall back to lifecycle events.
+ */
+function livePendingEvents(data) {
+  const events = (data && data.events) || [];
+  const candidates = events.filter(event => event.pendingId);
+  if (Array.isArray(data && data.pendingPayloads)) {
+    const held = new Set(data.pendingPayloads.map(payload => payload && payload.pendingId).filter(Boolean));
+    return candidates.filter(event => held.has(event.pendingId));
+  }
+  const resolved = new Set(events
+    .filter(event => event.type === 'PENDING_RELEASED' || event.type === 'PENDING_DROPPED')
+    .map(event => event.details && event.details.pendingId)
+    .filter(Boolean));
+  return candidates.filter(event => !resolved.has(event.pendingId));
 }
 
 function renderEventsAndEditor(data) {
   const eventsExpanded = getState('eventsExpanded');
   const exchanges = data.exchanges || [];
   const events = data.events || [];
-  const pendingEvents = events.filter(event => event.pendingId);
   const startMs = data.startedAt ? new Date(data.startedAt).getTime() : null;
   const endMs = data.endedAt ? new Date(data.endedAt).getTime() : null;
-  const durLabel = (startMs && endMs && endMs > startMs)
-    ? ' \u00b7 ' + (endMs - startMs < 1000 ? (endMs - startMs) + ' ms' : ((endMs - startMs) / 1000).toFixed(2) + ' s')
+  const heldMs = heldMsFromEvents(events);
+  const netDurMs = (startMs && endMs && endMs > startMs) ? Math.max(0, (endMs - startMs) - heldMs) : null;
+  const durLabel = netDurMs != null
+    ? ' \u00b7 ' + formatDurationText(netDurMs)
     : '';
   const container = document.getElementById('events-and-editor');
   const details = document.createElement('details');
@@ -715,28 +818,51 @@ function renderEventsAndEditor(data) {
   const summaryMeta = document.createElement('span');
   summaryMeta.className = 'muted';
   summaryMeta.appendChild(document.createTextNode(`${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`));
-  if (pendingEvents.length) {
-    const badge = document.createElement('span');
-    badge.style.color = 'var(--warn)';
-    badge.style.fontWeight = '700';
-    badge.textContent = ` · ${pendingEvents.length} intercepted`;
-    summaryMeta.appendChild(badge);
-  }
   summary.append(summaryTitle, summaryMeta);
 
   const body = document.createElement('div');
   body.className = 'events-body';
   body.appendChild(buildExchangeButtons(exchanges));
-  if (pendingEvents.length) {
-    body.appendChild(buildInterceptPanel(pendingEvents));
-  }
   body.appendChild(htmlToFragment(renderWaterfall(data)));
 
   details.append(summary, body);
+  container.replaceChildren(details);
+}
 
-  const editor = document.createElement('div');
+/**
+ * A held request blocks a real client, so its actions sit right under the exchange header
+ * instead of at the bottom of the Timing card. The edit form opens in the same place.
+ */
+function renderInterceptPanel(data) {
+  clearInterceptHoldTimer();
+  const container = document.getElementById('exchange-intercept');
+  if (!container) return;
+  const pendingEvents = livePendingEvents(data);
+  setState('activePendingIds', pendingEvents.map(event => event.pendingId));
+  if (!pendingEvents.length) {
+    container.replaceChildren();
+    return;
+  }
+  const heldIds = new Set(pendingEvents.map(event => event.pendingId));
+  const previousEditor = document.getElementById('editor');
+  const keepEditor = previousEditor
+    && previousEditor.dataset.pendingId
+    && heldIds.has(previousEditor.dataset.pendingId)
+    && container.contains(previousEditor);
+  const editor = keepEditor ? previousEditor : document.createElement('div');
   editor.id = 'editor';
-  container.replaceChildren(details, editor);
+  const panel = buildInterceptPanel(pendingEvents);
+  container.replaceChildren(panel, editor);
+  interceptHoldTimerId = setInterval(() => {
+    const timers = container.querySelectorAll('.intercept-held-timer');
+    if (!timers.length) {
+      clearInterceptHoldTimer();
+      return;
+    }
+    for (const timer of timers) {
+      timer.textContent = formatHeldElapsed(timer.dataset.heldSince);
+    }
+  }, 1000);
 }
 
 function buildInterceptPanel(pendingEvents) {
@@ -753,7 +879,7 @@ function buildInterceptPanel(pendingEvents) {
 
   const subtitle = document.createElement('span');
   subtitle.className = 'muted';
-  subtitle.textContent = 'Waiting for your action';
+  subtitle.textContent = 'Held by the proxy. The client is waiting.';
 
   header.append(title, subtitle);
   panel.appendChild(header);
@@ -774,11 +900,7 @@ function renderTimelineItem(event) {
   const detail = cfg.detail
     ? `<div class="tl-detail">${escapeHtml(cfg.detail)}</div>`
     : '';
-  const pendingActions = event.pendingId ? `
-    <div class="timeline-actions">
-      <button class="secondary" data-action="release-pending" data-pending-id="${escapeAttr(event.pendingId)}">Forward original</button>
-      <button class="primary" data-action="show-edit-pending" data-pending-id="${escapeAttr(event.pendingId)}" data-decoded-payload='${escapeAttr(JSON.stringify(event.decoded || null))}' data-base64-value="${escapeAttr(event.details?.base64 || '')}">Edit and forward</button>
-    </div>` : '';
+  const pendingActions = '';
   return `
     <div class="tl-item">
       <div class="tl-dot ${cfg.dotClass}">${cfg.icon}</div>
@@ -806,18 +928,29 @@ function buildInterceptItem(event, preview) {
   previewEl.textContent = preview;
   top.appendChild(previewEl);
 
+  const meta = document.createElement('span');
+  meta.className = 'intercept-item-meta';
+
+  const heldTimer = document.createElement('span');
+  heldTimer.className = 'muted intercept-held-timer';
+  heldTimer.dataset.heldSince = event.timestamp || '';
+  heldTimer.textContent = formatHeldElapsed(event.timestamp);
+  meta.appendChild(heldTimer);
+
   if (event.size) {
     const size = document.createElement('span');
     size.className = 'muted';
     size.textContent = `${event.size} B`;
-    top.appendChild(size);
+    meta.appendChild(size);
   }
+  top.appendChild(meta);
 
   const actions = document.createElement('div');
   actions.className = 'intercept-actions';
   actions.append(
-    buildPendingActionButton('secondary', 'release-pending', event.pendingId, 'Forward original'),
-    buildEditPendingButton(event)
+    buildPendingActionButton('primary', 'release-pending', event.pendingId, 'Forward original'),
+    buildEditPendingButton(event),
+    buildPendingActionButton('danger', 'drop-pending', event.pendingId, 'Drop')
   );
 
   item.append(top, actions);
@@ -834,7 +967,7 @@ function buildPendingActionButton(className, action, pendingId, label) {
 }
 
 function buildEditPendingButton(event) {
-  const button = buildPendingActionButton('primary', 'show-edit-pending', event.pendingId, 'Edit and forward');
+  const button = buildPendingActionButton('secondary', 'show-edit-pending', event.pendingId, 'Edit and forward');
   button.dataset.decodedPayload = JSON.stringify(event.decoded || null);
   button.dataset.base64Value = event.details?.base64 || '';
   return button;
@@ -883,6 +1016,8 @@ function timelineConfig(event) {
       return { icon: '\u25cb', dotClass: 'dot-muted', label: 'Session closed', detail: '' };
     case 'PENDING_RELEASED':
       return { icon: '\u2713', dotClass: 'dot-ok', label: 'Payload released', detail: '' };
+    case 'PENDING_DROPPED':
+      return { icon: '\u00d7', dotClass: 'dot-muted', label: 'Payload dropped', detail: '' };
     default:
       return { icon: '\u00b7', dotClass: 'dot-muted', label: type, detail: '' };
   }
@@ -1086,12 +1221,16 @@ function restoreEventsScroll() {
   });
 }
 
-function renderDetailEmpty(message) {
-  document.getElementById('payloads').replaceChildren(buildEmptyState(message, 'Select a route and captured request to inspect payloads.'));
+function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  clearInterceptHoldTimer();
+  setState('activePendingIds', []);
+  document.getElementById('exchange-intercept')?.replaceChildren();
+  document.getElementById('payloads').replaceChildren(buildEmptyState(message, hint));
   document.getElementById('events-and-editor').replaceChildren();
 }
 
 function renderEmptyState(message) {
+  clearInterceptHoldTimer();
   document.getElementById('status-banner').replaceChildren();
 
   document.getElementById('route-header').replaceChildren(
@@ -1099,6 +1238,9 @@ function renderEmptyState(message) {
   );
 
   document.getElementById('request-table').replaceChildren();
+  document.getElementById('exchange-header')?.replaceChildren();
+  document.getElementById('exchange-notes')?.replaceChildren();
+  document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren();
   document.getElementById('events-and-editor').replaceChildren();
 }

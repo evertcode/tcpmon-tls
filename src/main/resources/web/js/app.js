@@ -18,21 +18,11 @@ function renderBanner() {
     fragments.push(banner);
   }
   if (statusMessage) {
-    const banner = document.createElement('div');
-    banner.className = `banner ${statusMessage.type}`;
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'banner-close';
-    closeBtn.textContent = '✕';
-    closeBtn.setAttribute('aria-label', 'Dismiss notification');
-    closeBtn.addEventListener('click', () => {
+    fragments.push(buildStatusBanner(statusMessage, () => {
       clearBannerTimer();
       setState('statusMessage', null);
       renderBanner();
-    });
-    const text = document.createElement('span');
-    text.textContent = statusMessage.text;
-    banner.append(closeBtn, text);
-    fragments.push(banner);
+    }));
   }
   if (!fragments.length) {
     el.replaceChildren();
@@ -206,26 +196,49 @@ function bindUiEvents() {
   const shortcutsCloseBtn = document.getElementById('shortcuts-modal-close-btn');
   if (shortcutsCloseBtn) shortcutsCloseBtn.addEventListener('click', () => closeShortcutsDialog());
 
-  const refreshRoutesBtn = document.getElementById('refresh-routes-btn');
-  if (refreshRoutesBtn) refreshRoutesBtn.addEventListener('click', () => refreshSessions(true));
+  const routeSwitcher = document.getElementById('route-switcher');
+  if (routeSwitcher) {
+    routeSwitcher.addEventListener('change', () => {
+      if (routeSwitcher.value) selectRoute(routeSwitcher.value);
+    });
+  }
 
   const routeModal = document.getElementById('route-modal');
   if (routeModal) {
     routeModal.addEventListener('click', event => {
       if (event.target === routeModal) {
-        closeRouteModal();
+        requestCloseRouteModal();
       }
     });
   }
 
   const routeModalCloseBtn = document.getElementById('route-modal-close-btn');
-  if (routeModalCloseBtn) routeModalCloseBtn.addEventListener('click', () => closeRouteModal());
+  if (routeModalCloseBtn) routeModalCloseBtn.addEventListener('click', () => requestCloseRouteModal());
 
   const routeModalCancelBtn = document.getElementById('route-modal-cancel-btn');
-  if (routeModalCancelBtn) routeModalCancelBtn.addEventListener('click', () => closeRouteModal());
+  if (routeModalCancelBtn) routeModalCancelBtn.addEventListener('click', () => requestCloseRouteModal());
 
   const routeModalSaveBtn = document.getElementById('route-modal-save-btn');
   if (routeModalSaveBtn) routeModalSaveBtn.addEventListener('click', () => submitRouteForm());
+
+  const confirmModal = document.getElementById('confirm-modal');
+  if (confirmModal) {
+    confirmModal.addEventListener('click', event => {
+      if (event.target === confirmModal) {
+        closeConfirmModal();
+      }
+    });
+  }
+
+  const requestTable = document.getElementById('request-table');
+  if (requestTable) {
+    requestTable.addEventListener('focusin', event => {
+      const row = event.target?.closest?.('tr.session-entry');
+      if (row && typeof updateRequestTableRovingTabIndex === 'function') {
+        updateRequestTableRovingTabIndex(row, requestTable);
+      }
+    });
+  }
 
   const confirmModalCloseBtn = document.getElementById('confirm-modal-close-btn');
   if (confirmModalCloseBtn) confirmModalCloseBtn.addEventListener('click', () => closeConfirmModal());
@@ -409,7 +422,7 @@ function bindUiEvents() {
         break;
       case 'confirm-delete-route':
         event.stopPropagation();
-        await deleteConfirmedRoute();
+        await runConfirmDialogAction();
         break;
       case 'export-har':
         await exportHar();
@@ -430,7 +443,7 @@ function bindUiEvents() {
         renderConfigButton();
         break;
       case 'select-session':
-        await selectSessionRow(actionEl.dataset.sessionId, Number(actionEl.dataset.exchangeIndex || 0), actionEl.dataset.routeId || '');
+        await selectRequestRowAndKeepFocus(actionEl);
         break;
       case 'change-request-page':
         await changeRequestPage(Number(actionEl.dataset.delta || 0));
@@ -456,8 +469,22 @@ function bindUiEvents() {
       case 'save-session-notes':
         await saveSessionNotes();
         break;
+      case 'toggle-session-notes':
+        setState('notesOpen', !getState('notesOpen'));
+        renderRouteHeader();
+        if (getState('notesOpen')) document.getElementById('session-notes-input')?.focus();
+        break;
       case 'release-pending':
         await releasePending(actionEl.dataset.pendingId);
+        break;
+      case 'drop-pending':
+        await dropPending(actionEl.dataset.pendingId);
+        break;
+      case 'toggle-route-intercept':
+        await toggleRouteIntercept(actionEl.dataset.routeId, actionEl.dataset.enabled !== 'true');
+        break;
+      case 'jump-to-pending':
+        await jumpToNewestPending();
         break;
       case 'show-edit-pending':
         showEdit(
@@ -547,7 +574,7 @@ function bindUiEvents() {
         return;
       }
       if (event.key === '/') {
-        const search = document.getElementById('route-search');
+        const search = requestFilterShortcutTarget();
         if (search) {
           event.preventDefault();
           search.focus();
@@ -559,7 +586,7 @@ function bindUiEvents() {
     if (event.key === 'Escape') {
       if (modal) {
         if (modal.id === 'route-modal') {
-          closeRouteModal();
+          requestCloseRouteModal();
         } else if (modal.id === 'confirm-modal') {
           closeConfirmModal();
         } else if (modal.id === 'body-view-modal') {
@@ -595,7 +622,8 @@ function bindUiEvents() {
           moveRouteOrderByKeyboard(row.dataset.routeId, event.key === 'ArrowDown');
         }
       } else {
-        moveListFocus(event, '.route-row-select') || moveListFocus(event, 'tr.session-entry');
+        moveListFocus(event, '.route-row-select')
+          || moveListFocus(event, 'tr.session-entry', { select: true, onSelect: selectRequestRowAndKeepFocus });
       }
     }
   });
@@ -635,17 +663,13 @@ function bindUiEvents() {
   }, true);
 }
 
-function moveListFocus(event, selector) {
-  const current = event.target.closest(selector);
-  if (!current) return false;
-  const items = [...document.querySelectorAll(selector)];
-  const next = items[items.indexOf(current) + (event.key === 'ArrowDown' ? 1 : -1)];
-  event.preventDefault();
-  if (next) {
-    next.focus();
-    next.scrollIntoView({ block: 'nearest' });
+/** The request filter is used far more often than the route search, so `/` goes there first. */
+function requestFilterShortcutTarget() {
+  const requestSearch = document.getElementById('request-search');
+  if (requestSearch && getState('activeView') !== 'overview' && requestSearch.offsetParent !== null) {
+    return requestSearch;
   }
-  return true;
+  return document.getElementById('route-search');
 }
 
 function isTextEntryTarget(target) {
@@ -655,8 +679,9 @@ function isTextEntryTarget(target) {
 }
 
 function getOpenModal() {
-  return [...document.querySelectorAll('.modal-overlay')]
-    .find(modal => modal.style.display !== 'none') || null;
+  const open = [...document.querySelectorAll('.modal-overlay')]
+    .filter(modal => modal.style.display !== 'none');
+  return open.length ? open[open.length - 1] : null;
 }
 
 function trapModalFocus(event, modal) {
@@ -683,7 +708,7 @@ function setStatus(type, text) {
     subtitle: false,
     detail: Boolean(activeSession)
   });
-  const delay = type === 'success' ? 5000 : type === 'error' ? 10000 : 0;
+  const delay = statusDismissDelay(type);
   if (delay > 0) {
     setState('statusMessageDismissTimer', setTimeout(() => {
       setState('statusMessageDismissTimer', null);
@@ -734,6 +759,7 @@ async function connectEventStream() {
   nextEventSource.addEventListener('session-updated', handleSessionChange);
   nextEventSource.addEventListener('session-closed', handleSessionChange);
   nextEventSource.addEventListener('pending-released', handleSessionChange);
+  nextEventSource.addEventListener('pending-dropped', handleSessionChange);
 }
 
 async function handleSessionChange(event) {
@@ -758,7 +784,8 @@ async function handleSessionChange(event) {
     }
     return;
   }
-  if (payload.type === 'pending-released') {
+  if (payload.type === 'pending-released' || payload.type === 'pending-dropped') {
+    scheduleListRefresh();
     if (affectsActiveSession) {
       scheduleDetailRefresh();
     }
@@ -936,6 +963,12 @@ function updateTopbarSubtitle() {
   }
 }
 
+function showInitialLoadingState() {
+  document.getElementById('route-header')?.replaceChildren(buildSkeleton('payload', 2));
+  showRequestTableSkeleton();
+  document.getElementById('payloads')?.replaceChildren(buildSkeleton('payload', 3));
+}
+
 async function initApp() {
   try {
     await refreshSessions(false);
@@ -957,6 +990,10 @@ async function clearRequestFilters() {
   if (!activeRoute && !searchAllRoutes) return;
   await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
   renderRequestTable();
+  if (!getState('activeSession')) {
+    // The filters that hid the selection are gone, so the old explanation no longer applies.
+    renderDetailEmpty('No request selected.', 'Select a request in the list to inspect it.');
+  }
 }
 
 bindUiEvents();
@@ -965,5 +1002,8 @@ initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
 initializeStaticButtonIcons();
+applyPlatformShortcutLabels();
+initWorkspaceSplitter();
 applyActiveView();
+showInitialLoadingState();
 initApp();

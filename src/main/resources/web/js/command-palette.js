@@ -54,6 +54,7 @@ function buildPaletteCommands(state = {}) {
       }
     }
   ];
+  commands.push(...buildRequestPaletteCommands(state));
   for (const route of routes) {
     commands.push({
       id: 'open-route:' + route.id,
@@ -64,6 +65,44 @@ function buildPaletteCommands(state = {}) {
         selectRoute(route.id);
       }
     });
+  }
+  for (const route of routes) {
+    commands.push({
+      id: 'toggle-intercept:' + route.id,
+      label: 'Toggle intercept: ' + route.id,
+      hint: route.interceptEnabled ? 'Intercepting' : 'Intercept',
+      run: () => toggleRouteIntercept(route.id, !route.interceptEnabled)
+    });
+  }
+  return commands;
+}
+
+/** Actions on the selected request, and a shortcut to the request the proxy is holding. */
+function buildRequestPaletteCommands(state = {}) {
+  const commands = [];
+  const pendingIds = Array.isArray(state.activePendingIds) ? state.activePendingIds : [];
+  const sessions = Array.isArray(state.allSessions) ? state.allSessions : [];
+  const routeSessions = sessions.filter(session => (session.routeId || 'default') === state.activeRoute);
+  if (state.activeSession) {
+    if (pendingIds.length) {
+      const pendingId = pendingIds[0];
+      commands.push(
+        { id: 'forward-pending', label: 'Forward pending request', hint: 'Pending', run: () => releasePending(pendingId) },
+        { id: 'drop-pending', label: 'Drop pending request', hint: 'Pending', run: () => dropPending(pendingId) }
+      );
+    } else {
+      const session = state.lastLoadedSession || {};
+      commands.push({
+        id: 'replay-via-proxy',
+        label: 'Send via proxy',
+        hint: 'Request',
+        run: () => replayPayload(session.routeId, session.sessionId, Number(state.activeExchangeIndex || 0), 'listener')
+      });
+    }
+    commands.push({ id: 'copy-curl', label: 'Copy as cURL', hint: 'Request', run: () => copyCurlFromSession() });
+  }
+  if (findNewestPendingSession(routeSessions)) {
+    commands.push({ id: 'go-to-pending', label: 'Go to pending request', hint: 'Pending', run: () => jumpToNewestPending() });
   }
   return commands;
 }
@@ -82,12 +121,17 @@ function renderPaletteResults() {
   const commands = filterPaletteCommands(buildPaletteCommands(window.uiState), input ? input.value : '');
   if (!commands.length) {
     list.replaceChildren(buildEmptyState('No matching command'));
+    setPaletteActiveDescendant(input, null);
     return;
   }
   const items = commands.map((command, index) => {
     const item = document.createElement('button');
     item.className = 'palette-item' + (index === 0 ? ' is-active' : '');
     item.type = 'button';
+    item.id = `palette-option-${index}`;
+    item.tabIndex = -1;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(index === 0));
     item.dataset.action = 'run-palette-command';
     item.dataset.commandId = command.id;
 
@@ -105,6 +149,19 @@ function renderPaletteResults() {
     return item;
   });
   list.replaceChildren(...items);
+  setPaletteActiveDescendant(input, items[0].id);
+}
+
+/** Focus stays in the search input; the active option is announced through aria-activedescendant. */
+function setPaletteActiveDescendant(input, optionId) {
+  if (!input) return;
+  if (optionId) {
+    input.setAttribute('aria-activedescendant', optionId);
+  } else if (typeof input.removeAttribute === 'function') {
+    input.removeAttribute('aria-activedescendant');
+  } else {
+    input.setAttribute('aria-activedescendant', '');
+  }
 }
 
 function runPaletteCommand(commandId) {
@@ -158,9 +215,16 @@ function movePaletteSelection(step) {
   if (!items.length) return;
   const currentIndex = items.findIndex(item => item.classList.contains('is-active'));
   const nextIndex = (currentIndex + step + items.length) % items.length;
-  items.forEach(item => item.classList.remove('is-active'));
+  items.forEach(item => {
+    item.classList.remove('is-active');
+    item.setAttribute('aria-selected', 'false');
+  });
   items[nextIndex].classList.add('is-active');
-  items[nextIndex].scrollIntoView({ block: 'nearest' });
+  items[nextIndex].setAttribute('aria-selected', 'true');
+  setPaletteActiveDescendant(document.getElementById('command-palette-input'), items[nextIndex].id);
+  if (typeof items[nextIndex].scrollIntoView === 'function') {
+    items[nextIndex].scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function runActivePaletteCommand() {

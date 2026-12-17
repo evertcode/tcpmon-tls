@@ -207,33 +207,74 @@ function formatTime(value) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-const LATENCY_MODERATE_MS = 300;
-const LATENCY_SLOW_MS = 1000;
-const LATENCY_LEVEL_CLASS = {
-  fast: 'timing-fast',
-  moderate: 'timing-medium',
-  slow: 'timing-slow'
+const LATENCY_WARN_MS = 500;
+const LATENCY_DANGER_MS = 2000;
+const LATENCY_TONE_CLASS = {
+  neutral: 'latency-neutral',
+  warn: 'latency-warn',
+  danger: 'latency-danger'
 };
 
-function latencyLevel(durationMs) {
-  if (durationMs == null) return null;
+/** Latency is neutral by default and only gets a color once it is slow enough to matter. */
+function latencyToneForMs(durationMs) {
+  if (durationMs == null || durationMs === '') return null;
   const value = Number(durationMs);
   if (Number.isNaN(value)) return null;
-  if (value >= LATENCY_SLOW_MS) return 'slow';
-  if (value >= LATENCY_MODERATE_MS) return 'moderate';
-  return 'fast';
+  if (value >= LATENCY_DANGER_MS) return 'danger';
+  if (value >= LATENCY_WARN_MS) return 'warn';
+  return 'neutral';
 }
 
 function latencyClass(durationMs) {
-  return LATENCY_LEVEL_CLASS[latencyLevel(durationMs)] || 'muted';
+  return LATENCY_TONE_CLASS[latencyToneForMs(durationMs)] || 'muted';
+}
+
+function humanizeDirection(direction) {
+  const labels = { CLIENT_TO_TARGET: 'Client \u2192 Target', TARGET_TO_CLIENT: 'Target \u2192 Client' };
+  return labels[direction] || String(direction || '');
+}
+
+function pluralizeChunks(count) {
+  const value = Number(count) || 0;
+  return value === 1 ? '1 chunk' : `${value} chunks`;
+}
+
+function statusDismissDelay(type) {
+  // Errors stay until the user dismisses them; only confirmations fade on their own.
+  return type === 'success' ? 5000 : 0;
+}
+
+function buildStatusBanner(message, onDismiss) {
+  const banner = document.createElement('div');
+  banner.className = `banner ${message.type}`;
+  banner.setAttribute('role', message.type === 'error' ? 'alert' : 'status');
+  const text = document.createElement('span');
+  text.className = 'banner-text';
+  text.textContent = message.text;
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'utility banner-close';
+  dismiss.setAttribute('aria-label', 'Dismiss notification');
+  setButtonContent(dismiss, 'Dismiss', 'close');
+  if (onDismiss) dismiss.addEventListener('click', onDismiss);
+  banner.append(text, dismiss);
+  return banner;
+}
+
+function formatDurationText(ms) {
+  if (ms == null) return '—';
+  const n = Number(ms);
+  if (Number.isNaN(n)) return '—';
+  if (n < 1) return '<1 ms';
+  if (n < 1000) return `${Math.round(n)} ms`;
+  return `${(n / 1000).toFixed(1)} s`;
 }
 
 function formatDuration(ms) {
   if (ms == null) return '<span class="muted">—</span>';
   const n = Number(ms);
   if (isNaN(n)) return '<span class="muted">—</span>';
-  const label = n < 1000 ? n + ' ms' : (n / 1000).toFixed(1) + ' s';
-  return `<span class="${latencyClass(n)}">${escapeHtml(label)}</span>`;
+  return `<span class="${latencyClass(n)}">${escapeHtml(formatDurationText(n))}</span>`;
 }
 
 function formatBytes(bytes) {
@@ -251,6 +292,95 @@ function statusBadge(code) {
   const first = s.charAt(0);
   const cls = first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
   return `<span class="status-badge ${cls}">${escapeHtml(s)}</span>`;
+}
+
+function statusBadgeClass(code) {
+  const first = String(code ?? '').charAt(0);
+  return first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
+}
+
+function formatReplayOutcome(result) {
+  const verb = result?.destination === 'target' ? 'Sent to target' : 'Sent via proxy';
+  const status = result?.responseStatusCode == null ? 'no HTTP status' : String(result.responseStatusCode);
+  const durationMs = Number(result?.durationMillis ?? 0);
+  return `${verb} \u2192 ${status} in ${formatDurationText(durationMs)}`;
+}
+
+function decodeBase64Text(base64) {
+  if (!base64) return '';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function splitHttpMessage(text) {
+  const separator = text.indexOf('\r\n\r\n') >= 0 ? '\r\n\r\n' : '\n\n';
+  const index = text.indexOf(separator);
+  if (index < 0) return { head: text, body: '' };
+  return { head: text.slice(0, index), body: text.slice(index + separator.length) };
+}
+
+function prettyResponseBody(body) {
+  const trimmed = body.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return body;
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch (error) {
+    return body;
+  }
+}
+
+function buildReplayResponseView(result) {
+  const view = document.createElement('div');
+  view.className = 'replay-response';
+
+  const header = document.createElement('div');
+  header.className = 'replay-response-header';
+  const title = document.createElement('h3');
+  title.className = 'replay-response-title';
+  title.textContent = 'Response';
+  header.appendChild(title);
+  if (result.responseStatusCode != null) {
+    const status = document.createElement('span');
+    status.className = `status-badge ${statusBadgeClass(result.responseStatusCode)}`;
+    status.textContent = String(result.responseStatusCode);
+    header.appendChild(status);
+  }
+  const meta = document.createElement('span');
+  meta.className = 'replay-response-meta muted';
+  meta.textContent = formatReplayOutcome(result);
+  header.appendChild(meta);
+  view.appendChild(header);
+
+  const text = decodeBase64Text(result.responseBase64 || '');
+  if (!text) {
+    const empty = document.createElement('p');
+    empty.className = 'replay-response-empty muted';
+    empty.textContent = 'No response bytes received.';
+    view.appendChild(empty);
+    return view;
+  }
+
+  const { head, body } = result.responseStatusCode != null ? splitHttpMessage(text) : { head: '', body: text };
+  if (head) {
+    const headBlock = document.createElement('pre');
+    headBlock.className = 'replay-response-head mono';
+    headBlock.textContent = head;
+    view.appendChild(headBlock);
+  }
+  const bodyBlock = document.createElement('pre');
+  bodyBlock.className = 'replay-response-body mono';
+  bodyBlock.textContent = body ? prettyResponseBody(body) : 'No body';
+  view.appendChild(bodyBlock);
+
+  if (result.responseTruncated) {
+    const note = document.createElement('p');
+    note.className = 'replay-response-note muted';
+    note.textContent = 'Response truncated at 1 MiB';
+    view.appendChild(note);
+  }
+  return view;
 }
 
 function escapeHtml(value) {
@@ -314,6 +444,7 @@ const ICON_PATHS = {
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
   warning: '<path d="M10.3 3.6 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.6a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   check: '<path d="m20 6-11 11-5-5"/>',
+  pause: '<rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/>',
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   'chevron-up': '<path d="m18 15-6-6-6 6"/>',
   command: '<path d="M15 6a3 3 0 1 1 3 3h-3Zm0 0v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12"/>',
@@ -494,4 +625,41 @@ function clearFieldInvalid(field) {
   const group = field.closest ? field.closest('.form-group') : null;
   const error = group && group.querySelector ? group.querySelector('.field-error') : null;
   if (error) error.remove();
+}
+
+function detectPlatform() {
+  const nav = typeof navigator === 'undefined' ? null : navigator;
+  return (nav && ((nav.userAgentData && nav.userAgentData.platform) || nav.platform)) || '';
+}
+
+/** macOS users read Cmd shortcuts as the command symbol, everyone else as Ctrl. */
+function platformModifierLabel(platform = detectPlatform()) {
+  return /mac|iphone|ipad/i.test(String(platform || '')) ? '\u2318' : 'Ctrl';
+}
+
+function applyPlatformShortcutLabels(root = document) {
+  const label = platformModifierLabel();
+  root.querySelectorAll('[data-shortcut-modifier]').forEach(element => {
+    element.textContent = label;
+  });
+}
+
+/**
+ * Moves focus to the previous or next item matching the selector. With { select: true } the
+ * item is also opened, so the arrow keys walk through requests the way browser DevTools do.
+ */
+function moveListFocus(event, selector, options = { select: false }) {
+  const current = event.target.closest(selector);
+  if (!current) return false;
+  const items = [...document.querySelectorAll(selector)];
+  const next = items[items.indexOf(current) + (event.key === 'ArrowDown' ? 1 : -1)];
+  event.preventDefault();
+  if (!next) return true;
+  if (options && options.select && typeof options.onSelect === 'function') {
+    options.onSelect(next);
+    return true;
+  }
+  next.focus();
+  if (typeof next.scrollIntoView === 'function') next.scrollIntoView({ block: 'nearest' });
+  return true;
 }

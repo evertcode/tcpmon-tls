@@ -1,5 +1,54 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+- **Per-route interception toggle** — each route has an Intercept toggle in its header, in the command palette and at `PUT /api/routes/{id}/intercept`. It pauses that route's requests at runtime even when `--intercept-mode` is `NONE`, and an Intercepting badge marks the route in the sidebar. The setting is stored with the route and survives restarts
+- **Drop an intercepted request** — a paused request can now be discarded with the new Drop action or `POST /api/pending/{id}/drop`. Before, a paused request could only be forwarded, so the client hung until someone did
+
+### UI improvements
+
+- **Error prevention and keyboard polish** — Request Builder now defaults `Path` to `/`, closing the Add/Edit Route modal with unsaved changes asks `"Discard changes to this route?"` (`Discard` / `Keep editing`) via a reusable `showConfirmDialog`, pending forward/edit/drop toasts name the request (e.g. `GET /held forwarded`) instead of an internal pending ID, and the request table uses a roving `tabindex` so Tab enters the table once and arrow keys navigate between rows
+- **Replay actions in the exchange header and consistent wording** — `Send via proxy`, `Send to target` and `More` now live next to `Note` in the pinned exchange header instead of at the bottom of the Request card. Every duration uses one formatter (`<1 ms`, `N ms`, `N.N s`), no-response states share the same cause (`dropped by you`, `target connection failed`, `connection closed after …`, or `Waiting for response`) across the header, Response card and table tooltip, route stats and facets count finished no-response requests as errors to match the Overview, and Overview "Slowest paths" method badges use the standard method colors
+- **Request list and detail on one screen** — the route view is now a resizable split with the request list on top and the selected request below, so the detail no longer starts below the fold. The split size is remembered, and the divider works with the keyboard. On windows of 1180px or less, the route list becomes a route picker instead of pushing the table down
+- **Pinned request header** — the selected request's method, path, status, duration and client stay at the top of the detail while you scroll its payloads. The notes field moved behind a `Note` button, which shows a dot when the request has a note
+- **Replays report their outcome** — sending a request now reports the response status and duration, for example `Sent via proxy → 200 in 23 ms`, instead of byte counts. `POST /api/replay` returns `responseStatusCode`, `responseBase64` and `responseTruncated`
+- **Request Builder keeps the draft** — the builder stays open after sending and shows the response inline, so you can adjust and resend
+- **One name per send action** — `Send via proxy` and `Send to target` replace "Recapture via listener", "Replay to target", "Send to listener" and "Edit & Resend". The redundant sidebar Refresh button is gone; live updates already keep the list current
+- **Held requests come first** — the intercept panel and its edit form moved from the bottom of the Timing card to right under the request header, so a held request can be resolved without scrolling. `Forward original` is now the main action, and the panel says `Held by the proxy. The client is waiting.`
+- **Pending badge goes to the held request** — clicking `Pending` in the route header selects the newest held request and focuses `Forward original`. The count drops as soon as you forward or drop a request, without waiting for the next refresh
+- **No replay while a request is held** — `Send via proxy` and `Send to target` are hidden until the original request is forwarded or dropped, so the same request is not sent twice
+- **More room for the selected request** — the request list now takes only the height of its rows, up to half the screen, until you drag the divider. The route header drops the sentence that repeated its stat chips, the request header fits on one line (method, path, status, duration), and the filter bar stays visible while the list scrolls
+- **Walk requests with the arrow keys** — ↑ and ↓ in the request table now open the previous or next request, as in browser DevTools, and `/` focuses the request filter instead of the route search. The shortcuts dialog shows `⌘` on macOS
+- **Request actions in the command palette** — with a request selected, the palette offers `Forward pending request`, `Drop pending request`, `Send via proxy`, `Copy as cURL` and `Go to pending request`
+- **Labelled sidebar actions** — the New request, Import HAR and Add route buttons show `Request`, `Import` and `Add route` next to their icons
+- **Add Route shows what is required** — Route ID, listener port, target host and target port are marked `Required`, and their placeholders read `e.g. 9001`, `e.g. localhost` and `e.g. 8080` in italics, so an empty field no longer looks filled in. The summary chips show the listener and target only once both host and port are set
+- **The Overview explains its health labels** — each health pill says what triggers it, and a note under the table defines the error rate
+- **Readable type and visible focus** — text follows a four-step scale with an 11px floor, so method badges and fold toggles are no longer 9–10px. The focus ring is opaque and stays visible in both themes
+- **Latency is colored only when it matters** — durations are neutral below 500 ms, amber from 500 ms and red from 2 s, the same in the route list, the request table, the request detail and the overview. Before, four screens used three different thresholds and painted every fast request green
+- **Error notifications stay until dismissed** — an error toast no longer disappears after 10 seconds, has a `Dismiss` button and is announced to screen readers as an alert
+- **Clearer copy in the request detail** — directions read `Client → Target` and `Target → Client`, chunk counts are singular or plural as needed, and payload timestamps use the same format as the request list, with the full ISO time on hover
+- **Safer defaults** — a new route listens on `127.0.0.1` instead of `0.0.0.0`, and the delete confirmation focuses `Cancel` instead of `Delete`
+- **Command palette works with screen readers** — the options are announced as a list, and the highlighted command follows the arrow keys
+- **Less visual noise** — the request table and payload sections no longer draw a card inside a card, and the colored side stripes on route rows, the intercept panel and TLS settings are gone. A route's connection state is now a status dot next to its name
+
+### Bug fixes
+
+- **Intercept hold time no longer inflates latency metrics** — time a request spends paused by the interceptor is now stored separately (`held_ms`, schema v14) and exposed as `heldMs` in request rows and session summaries (`null` when not held). `durationMs`, TTFB, route averages and Overview percentiles exclude the hold, the timing waterfall renders a separate `Held` segment, the request table marks held durations with a pause icon and tooltip, and the intercept panel shows a live `Held for N s` counter
+- **The Overview no longer marks a route Failing over a handful of requests** — a route needs at least 20 requests in the window before it can be marked `failing`; with fewer it is at most `degraded`. Before, one 500 out of two requests turned the route red
+- **Arrow keys work right after clicking a request** — a click moved focus to the page instead of the row, so ↑ and ↓ did nothing until you tabbed back into the table
+- **Clearing the filters clears their message** — the detail kept saying the selected request was hidden by the filters after they were cleared
+- **Contrast fixes** — the `Pending` label in the route header and the `or` separator in the TLS settings no longer fade their text with opacity
+- **Requests that never got a response now count as errors** — a dropped request or a target that never answered used to lower the error rate instead of raising it. `GET /api/overview` reports them as `noResponses`, per route and in the totals, and includes them in `errors`. Requests still in flight are not counted
+
+- **Filters stay visible when nothing matches** — a search or filter that matched no request hid the filter bar, so the only way out was the Clear button. The bar now stays in place, and typing in the search box keeps its focus while the list refreshes
+- **The detail follows the filters** — when a filter hides the selected request, the detail pane is cleared instead of showing a request that is no longer in the list
+- **First load shows placeholders** — the route view rendered blank until the first API response arrived
+- **The POST method label had low contrast** on the selected route (4.19:1); it now uses the stronger accent color
+- **A dropped or forwarded request no longer looks paused** — the intercept panel kept offering Forward and Drop for a payload that was already gone. It now shows only the payloads the proxy still holds, and the timeline records `Payload dropped`
+- **Contrast fixes** — the success and warning colors are darker in the light theme so status and method badges stay readable on the selected row, the dark theme's primary button and error text reach 4.5:1, and input placeholders use the muted text color instead of the browser default
+
 ## [0.6.15] - 2026-08-21
 
 ### Features

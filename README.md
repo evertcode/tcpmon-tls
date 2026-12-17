@@ -15,6 +15,7 @@ Current release: `0.6.15`
 - HTTP `request/response` inspection from a local web UI
 - route-centric control plane with operational route health and active request context
 - interception, structured editing, and forwarding of requests
+- per-route interception toggle — switch a single route to intercept from the UI at runtime, without restarting
 - conditional interception per route — only pause requests matching a method/path filter, everything else forwards automatically
 - mock/stub responses per route — reply with a canned status, headers, and body without ever reaching the target, even if it's unreachable
 - per-route latency simulation — inject a fixed delay on the request and/or response leg to reproduce slow-network conditions
@@ -167,7 +168,7 @@ Both default to `0` (no delay, current behavior). The delay only applies to traf
 
 ### Conditional interception
 
-By default, `--intercept-mode` pauses **every** request/response on **every** route. Each route can narrow that down with an optional method/path filter in the **Conditional Interception** section:
+Requests pause on a route when `--intercept-mode` intercepts requests globally, or when the route's **Intercept** toggle is on (see [Interception](#interception)). Each route can narrow that down with an optional method/path filter in the **Conditional Interception** section:
 
 | Field | Description |
 |---|---|
@@ -345,6 +346,8 @@ Recapturing a request resends it through the route's own local listener so it ge
 
 ## Local UI
 
+The route view is split in two: the captured request list on top and the selected request's detail below, each with its own scroll. Drag the divider (or focus it and use the arrow keys, `Home` and `End`) to resize the split; the size is remembered in the browser. The selected request's method, path, status, duration and client stay pinned at the top of the detail. On narrow windows (1180px or less) the panes stack and the route list becomes a route picker.
+
 The UI shows:
 
 - route list with Add, Edit, and Delete actions
@@ -355,30 +358,48 @@ The UI shows:
 - TTFB indicator in the response card
 - session timing waterfall (TLS inbound, TLS outbound, wait, download, total)
 - exchange diff for keep-alive sessions with multiple HTTP exchanges
-- a free-text notes field per session, for annotating captured traffic
+- a free-text note per session, opened with the `Note` button in the selected request header
 - a `Search all routes` toggle in the request table to search across every route instead of just the active one
 
 ### Available actions
 
 For `CLIENT_TO_TARGET` payloads:
 
-- `Recapture request` — resends the request through the local listener and captures it as a new session
-- `Send direct` — resends the request directly to the configured target
+- `Send via proxy` — resends the request through the local listener, so it is captured again as a new session
+- `Send to target` — resends the request directly to the configured target
+- `Edit & send` — edits the request before sending it via the proxy or to the target
 - `Copy as cURL` — copies the request as a ready-to-run `curl` command
+
+After a send, the notification shows where it went, the response status and the duration, for example `Sent via proxy → 200 in 23 ms`.
 
 For intercepted payloads:
 
 - `Forward original`
 - `Edit and forward`
+- `Drop` — discards the request without forwarding it and closes the client connection
 
 ### Request Builder
 
-The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it either to the target or to the local listener (for recapture). Imported HAR entries prefill the same modal.
+The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it with `Send to target` or `Send via proxy`. The builder stays open after sending and shows the response status, headers and body below the form, so you can tweak the request and send it again. Bodies larger than 1 MiB are truncated in this view. Imported HAR entries prefill the same modal.
+
+`POST /api/replay` returns `responseStatusCode` (or `null` when the response is not HTTP), `responseBase64` (the response bytes, capped at 1 MiB) and `responseTruncated`, in addition to the byte counts and duration.
 
 ### HAR export and import
 
 - `Export HAR` — exports all sessions in the active route as a HAR 1.2 file, importable in Chrome DevTools or Postman
 - `Import HAR` — the sidebar's import button loads a HAR file and opens the Request Builder prefilled with a chosen entry (method, path, query, headers, body); if the file has multiple entries, a picker lets you choose which one to load
+
+### Overview and route health
+
+The `Overview` view shows every route at once for the last 15 minutes, hour or 24 hours. It reads from `GET /api/overview?windowMinutes=60`.
+
+- **Error rate** counts 5xx responses and finished requests that got no response, such as a dropped request or a target that never answered. A request that is still in flight is not counted as an error. 4xx responses are reported apart as `clientErrors`.
+- **Health:**
+  - `healthy`: under 5% errors.
+  - `degraded`: 5% or more errors.
+  - `failing`: 20% or more errors, over at least 20 requests. With fewer requests, a route is at most `degraded`, so one bad request does not mark it as failing.
+  - `idle`: no requests in the window.
+- Each route row and the totals include `requests`, `errors`, `noResponses` (already included in `errors`), `clientErrors`, `errorRate`, `p50Ms` and `p95Ms`.
 
 ### Configuration panel
 
@@ -465,9 +486,25 @@ When a direction is intercepted:
 
 - the payload is not forwarded immediately
 - it stays pending in memory
-- you can forward it as-is or edit it from the UI
+- you can forward it as-is, edit it, or drop it from the UI
 
 `--intercept-mode` is a global switch across all routes. Each route can further narrow it down with a **Conditional Interception** method/path filter (see [Conditional interception](#conditional-interception)) so only requests matching that filter actually pause — everything else on the route forwards automatically.
+
+### Per-route interception
+
+Each route has an **Intercept** toggle in its header. Turning it on pauses requests on that route even when `--intercept-mode` is `NONE`; the route shows an **Intercepting** badge in the sidebar while it is on. The toggle is also available from the command palette (`Toggle intercept: <route>`) and through the API:
+
+```bash
+curl -X PUT http://127.0.0.1:8080/api/routes/orders-api/intercept \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
+```
+
+The setting is stored with the route and survives restarts. It applies immediately, without rebinding the listener, and only covers the request direction.
+
+A paused request can be dropped with `POST /api/pending/{pendingId}/drop`, which discards it and closes the client connection.
+
+Time a request spends held by the interceptor is recorded separately as `heldMs` (in `GET /api/requests` and `GET /api/sessions`, `null` when not held) and subtracted from `durationMs`, TTFB, route averages, and Overview percentiles. In the UI, held requests show a live elapsed counter in the intercept panel, a pause marker in the duration column, and a dedicated **Held** segment in the timing waterfall.
 
 ## Current limitations
 
