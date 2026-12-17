@@ -17,7 +17,7 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T02:48:25Z"
+last_implementation_at: "2026-12-17T03:00:31Z"
 has_completed_all_phases: "false"
 ---
 
@@ -117,16 +117,16 @@ Close the issues from the third Impeccable critique (27/40).
 
 **To-do**
 
-- [ ] Move the replay actions into the exchange header and remove them from the Request card.
-- [ ] Add `formatDurationText`, replace every duration formatter with it and delete `formatMetricDuration`.
-- [ ] Add `describeNoResponse` and use it in the header, the Response card and the table badge title.
-- [ ] Count requests without a response as errors in `listRouteStats` and `requestFacets`.
-- [ ] Color the "Slowest paths" method badges with `methodBadgeClass`.
-- [ ] Add web tests `formatDurationText uses ms below one second and seconds above`, `exchange header hosts the replay actions`, `describeNoResponse explains why there is no response` and `slowest paths color the method badges`.
-- [ ] Add SessionStoreTest case `routeStatsCountRequestsWithoutResponseAsErrors`.
-- [ ] Add a CHANGELOG entry.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and wait for approval before continuing with the next phase.
+- [x] Move the replay actions into the exchange header and remove them from the Request card.
+- [x] Add `formatDurationText`, replace every duration formatter with it and delete `formatMetricDuration`.
+- [x] Add `describeNoResponse` and use it in the header, the Response card and the table badge title.
+- [x] Count requests without a response as errors in `listRouteStats` and `requestFacets`.
+- [x] Color the "Slowest paths" method badges with `methodBadgeClass`.
+- [x] Add web tests `formatDurationText uses ms below one second and seconds above`, `exchange header hosts the replay actions`, `describeNoResponse explains why there is no response` and `slowest paths color the method badges`.
+- [x] Add SessionStoreTest case `routeStatsCountRequestsWithoutResponseAsErrors`.
+- [x] Add a CHANGELOG entry.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and wait for approval before continuing with the next phase.
 
 ### Phase 3: Error prevention and keyboard
 
@@ -153,6 +153,6 @@ Close the issues from the third Impeccable critique (27/40).
 
 ## ⏭️ Next step
 
-Implement Phase 2: Replay in the exchange header and consistent wording.
+Implement Phase 3: Error prevention and keyboard.
 
-Hold time clocked and tamed thanks to [Codely](https://codely.com) AI tooling. ⏱️ 🐢 💨
+Headers aligned and copy tuned thanks to [Codely](https://codely.com) AI tooling. 🎛️ ⏱️ 🐢 💨

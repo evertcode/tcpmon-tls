@@ -656,6 +656,11 @@ function buildStatusCell(request) {
   } else if (request.durationMs == null && request.responseSizeBytes == null) {
     badge.className = 'status-badge status-no-response';
     badge.textContent = 'No response';
+    if (typeof describeNoResponse === 'function') {
+      const loaded = typeof getState === 'function' ? getState('lastLoadedSession') : null;
+      const source = loaded && loaded.sessionId === request.sessionId ? loaded : request;
+      badge.title = describeNoResponse(source);
+    }
   } else {
     return cell;
   }
@@ -670,12 +675,6 @@ function buildStatusCell(request) {
   return cell;
 }
 
-function formatHeldDuration(heldMs) {
-  const value = Number(heldMs);
-  if (heldMs == null || Number.isNaN(value) || value <= 0) return '';
-  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(1)} s`;
-}
-
 function buildDurationCell(ms, heldMs = null) {
   const cell = document.createElement('td');
   const value = Number(ms);
@@ -685,14 +684,14 @@ function buildDurationCell(ms, heldMs = null) {
     span.textContent = '—';
   } else {
     span.className = latencyClass(value);
-    span.textContent = value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`;
+    span.textContent = formatDurationText(value);
   }
   cell.appendChild(span);
   const held = Number(heldMs);
   if (heldMs != null && !Number.isNaN(held) && held > 0) {
     const marker = document.createElement('span');
     marker.className = 'held-marker';
-    const title = `Held by the proxy for ${formatHeldDuration(held)}. Not included in the duration.`;
+    const title = `Held by the proxy for ${formatDurationText(held)}. Not included in the duration.`;
     marker.title = title;
     marker.setAttribute('aria-label', title);
     marker.appendChild(buildIcon('pause'));

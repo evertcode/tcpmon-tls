@@ -316,7 +316,7 @@ function buildSlowestPathsTable(viewModel) {
 
     const methodCell = document.createElement('td');
     const methodBadge = document.createElement('span');
-    methodBadge.className = 'method-badge';
+    methodBadge.className = 'method-badge ' + methodBadgeClass(path.method);
     methodBadge.textContent = path.method;
     methodCell.appendChild(methodBadge);
     row.appendChild(methodCell);
@@ -371,8 +371,8 @@ function renderOverview() {
     buildMetricCard('Requests', String(viewModel.totals.requests)),
     buildMetricCard('Error rate', formatOverviewRate(viewModel.totals.errorRate),
       viewModel.totals.errorRate > 0 ? 'danger' : ''),
-    buildMetricCard('p50 latency', viewModel.totals.p50Ms === null ? '—' : viewModel.totals.p50Ms + ' ms'),
-    buildMetricCard('p95 latency', viewModel.totals.p95Ms === null ? '—' : viewModel.totals.p95Ms + ' ms')
+    buildMetricCard('p50 latency', formatDurationText(viewModel.totals.p50Ms)),
+    buildMetricCard('p95 latency', formatDurationText(viewModel.totals.p95Ms))
   );
   children.push(metrics, buildRouteHealthTable(viewModel), buildSlowestPathsTable(viewModel));
   container.replaceChildren(...children);

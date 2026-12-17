@@ -616,4 +616,43 @@ class SessionStoreTest {
             assertEquals(80L, rows.getFirst().get("durationMs"));
         }
     }
+
+    @Test
+    void routeStatsCountRequestsWithoutResponseAsErrors() throws Exception {
+        Path storeDir = tempDir.resolve("route-stats-no-response");
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            byte[] reqBytes = "GET /ok HTTP/1.1\r\nHost: example.com\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+            byte[] res200 = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes(StandardCharsets.UTF_8);
+            byte[] res502 = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 3\r\n\r\nErr".getBytes(StandardCharsets.UTF_8);
+
+            // 1. Healthy 200
+            String sOk = store.openSession("api", "c", "l", "t");
+            store.recordPayload(sOk, Direction.CLIENT_TO_TARGET, reqBytes, null, Map.of());
+            store.recordPayload(sOk, Direction.TARGET_TO_CLIENT, res200, null, Map.of());
+            store.closeSession(sOk, "CLOSED");
+
+            // 2. 5xx error
+            String s5xx = store.openSession("api", "c", "l", "t");
+            store.recordPayload(s5xx, Direction.CLIENT_TO_TARGET, reqBytes, null, Map.of());
+            store.recordPayload(s5xx, Direction.TARGET_TO_CLIENT, res502, null, Map.of());
+            store.closeSession(s5xx, "CLOSED");
+
+            // 3. Finished request without a response (dropped / target failed) -> counts as error
+            String sNoRes = store.openSession("api", "c", "l", "t");
+            store.recordPayload(sNoRes, Direction.CLIENT_TO_TARGET, reqBytes, null, Map.of());
+            store.closeSession(sNoRes, "CLOSED");
+
+            // 4. In-flight request (open session, no response yet) -> NOT an error
+            String sLive = store.openSession("api", "c", "l", "t");
+            store.recordPayload(sLive, Direction.CLIENT_TO_TARGET, reqBytes, null, Map.of());
+
+            Map<String, Object> stats = store.listRouteStats().get("api");
+            assertEquals(4L, stats.get("requestCount"));
+            assertEquals(2L, stats.get("errorCount"));
+
+            Map<String, Object> facets = store.requestFacets("api");
+            assertEquals(4L, facets.get("totalRequests"));
+            assertEquals(2L, facets.get("errorCount"));
+        }
+    }
 }

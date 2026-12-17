@@ -372,7 +372,10 @@ public final class SessionStore implements AutoCloseable {
                     e.route_id,
                     count(*) as request_count,
                     sum(case when s.status = 'OPEN' and e.status = 'OPEN' then 1 else 0 end) as live_count,
-                    sum(case when e.response_status_code like '5%' then 1 else 0 end) as error_count,
+                    sum(case when e.response_status_code like '5%'
+                              or ((e.response_status_code is null or e.response_status_code = '')
+                                  and (e.ended_at is not null or s.ended_at is not null))
+                             then 1 else 0 end) as error_count,
                     sum(case when e.mocked = 1 then 1 else 0 end) as mocked_count,
                     cast(avg(e.duration_ms) as integer) as avg_duration_ms
                 from session_exchanges e
@@ -600,7 +603,10 @@ public final class SessionStore implements AutoCloseable {
                 "select"
                         + "    count(*) as total_requests,"
                         + "    sum(case when s.status = 'OPEN' and e.status = 'OPEN' then 1 else 0 end) as live_requests,"
-                        + "    sum(case when e.response_status_code like '5%' then 1 else 0 end) as error_count,"
+                        + "    sum(case when e.response_status_code like '5%'"
+                        + "              or ((e.response_status_code is null or e.response_status_code = '')"
+                        + "                  and (e.ended_at is not null or s.ended_at is not null))"
+                        + "             then 1 else 0 end) as error_count,"
                         + "    cast(avg(e.duration_ms) as integer) as avg_duration_ms"
                         + " from session_exchanges e"
                         + " join sessions s on s.session_id = e.session_id"

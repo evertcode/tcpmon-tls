@@ -310,7 +310,11 @@ function renderRouteHeader() {
   header.replaceChildren(buildRouteHeaderCard(routeHeaderData));
   const selection = routeHeaderData.activeSelection;
   const notesOpen = Boolean(getState('notesOpen')) && !selection.empty;
-  exchangeHeader?.replaceChildren(buildExchangeHeader(selection, notesOpen));
+  const loadedSession = getState('lastLoadedSession');
+  const actionsEl = (!selection.empty && loadedSession && loadedSession.sessionId === selectedSessionId && typeof renderRequestActions === 'function')
+    ? renderRequestActions(loadedSession, getState('activeExchangeIndex') || 0)
+    : null;
+  exchangeHeader?.replaceChildren(buildExchangeHeader(selection, notesOpen, actionsEl));
   const notesContainer = document.getElementById('exchange-notes');
   if (notesContainer) {
     if (notesOpen) {
@@ -365,10 +369,21 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
       notes
     };
   }
+  const statusCode = String(activeSession.responseStatusCode || '');
+  const noResponseSource = (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId)
+    ? lastLoadedSession
+    : activeSession;
+  const noResponseText = !statusCode && typeof describeNoResponse === 'function'
+    ? describeNoResponse(noResponseSource)
+    : '';
   return {
     empty: false,
     clientAddress: activeSession.clientAddress || 'Unknown client',
-    statusCode: String(activeSession.responseStatusCode || ''),
+    statusCode,
+    noResponseText,
+    status: activeSession.status || '',
+    live: activeSession.live,
+    endedAt: activeSession.endedAt || '',
     requestMethod: activeSession.requestMethod || '',
     requestPath: activeSession.requestPath || '',
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
@@ -684,7 +699,7 @@ function buildRoutePerfLine(avgDuration, errors) {
   if (avgDuration != null) {
     const duration = document.createElement('span');
     duration.className = latencyClass(avgDuration);
-    duration.textContent = `avg ${avgDuration < 1000 ? avgDuration + ' ms' : (avgDuration / 1000).toFixed(1) + ' s'}`;
+    duration.textContent = `avg ${formatDurationText(avgDuration)}`;
     parts.push(duration);
   }
   if (errors > 0) {
@@ -895,7 +910,7 @@ function buildRouteStats(total, liveCount, pendingCount, avgDurationMs, pendingS
     buildRouteStatBlock(String(total), 'Captured'),
     buildRouteStatBlock(String(liveCount), 'Live'),
     buildRouteStatBlock(String(pendingCount), 'Pending', pendingStatClass),
-    buildRouteStatBlock(formatMetricDuration(avgDurationMs), 'Avg duration', avgDurationMs == null ? '' : durationMetricClass(avgDurationMs))
+    buildRouteStatBlock(formatDurationText(avgDurationMs), 'Avg duration', avgDurationMs == null ? '' : durationMetricClass(avgDurationMs))
   );
   return stats;
 }
@@ -916,14 +931,6 @@ function buildRouteStatBlock(value, label, extraClass = '') {
   return block;
 }
 
-function formatMetricDuration(ms) {
-  if (ms == null || Number.isNaN(Number(ms))) {
-    return '—';
-  }
-  const value = Number(ms);
-  return value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`;
-}
-
 function durationMetricClass(ms) {
   if (ms == null || Number.isNaN(Number(ms))) {
     return '';
@@ -932,7 +939,7 @@ function durationMetricClass(ms) {
   return tone === 'danger' ? 'stat-danger' : tone === 'warn' ? 'stat-warn' : '';
 }
 
-function buildExchangeHeader(selection, notesOpen = false) {
+function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   const panel = document.createElement('section');
   panel.className = `exchange-header${selection.empty ? ' empty' : ''}`;
   panel.setAttribute('aria-label', 'Selected request');
@@ -981,15 +988,23 @@ function buildExchangeHeader(selection, notesOpen = false) {
     status.appendChild(badge);
   } else {
     status.className += ' muted';
-    status.textContent = 'No status';
+    status.textContent = selection.noResponseText
+      || (typeof describeNoResponse === 'function' ? describeNoResponse(selection) : 'Waiting for response');
   }
   const duration = document.createElement('span');
   duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
-  duration.textContent = formatMetricDuration(selection.durationMs);
+  duration.textContent = formatDurationText(selection.durationMs);
   request.append(status);
   if (selection.durationMs != null) request.append(duration);
 
-  top.append(request, noteButton);
+  const controls = document.createElement('div');
+  controls.className = 'exchange-header-actions';
+  if (actionsEl) {
+    controls.appendChild(actionsEl);
+  }
+  controls.appendChild(noteButton);
+
+  top.append(request, controls);
   panel.append(top);
   return panel;
 }

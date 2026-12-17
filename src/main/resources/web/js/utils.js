@@ -261,12 +261,20 @@ function buildStatusBanner(message, onDismiss) {
   return banner;
 }
 
+function formatDurationText(ms) {
+  if (ms == null) return '—';
+  const n = Number(ms);
+  if (Number.isNaN(n)) return '—';
+  if (n < 1) return '<1 ms';
+  if (n < 1000) return `${Math.round(n)} ms`;
+  return `${(n / 1000).toFixed(1)} s`;
+}
+
 function formatDuration(ms) {
   if (ms == null) return '<span class="muted">—</span>';
   const n = Number(ms);
   if (isNaN(n)) return '<span class="muted">—</span>';
-  const label = n < 1000 ? n + ' ms' : (n / 1000).toFixed(1) + ' s';
-  return `<span class="${latencyClass(n)}">${escapeHtml(label)}</span>`;
+  return `<span class="${latencyClass(n)}">${escapeHtml(formatDurationText(n))}</span>`;
 }
 
 function formatBytes(bytes) {
@@ -295,7 +303,7 @@ function formatReplayOutcome(result) {
   const verb = result?.destination === 'target' ? 'Sent to target' : 'Sent via proxy';
   const status = result?.responseStatusCode == null ? 'no HTTP status' : String(result.responseStatusCode);
   const durationMs = Number(result?.durationMillis ?? 0);
-  return `${verb} \u2192 ${status} in ${durationMs} ms`;
+  return `${verb} \u2192 ${status} in ${formatDurationText(durationMs)}`;
 }
 
 function decodeBase64Text(base64) {

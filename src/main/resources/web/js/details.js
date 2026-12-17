@@ -223,7 +223,7 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
     ttfbWrap.append('TTFB: ');
     const ttfbValue = document.createElement('span');
     ttfbValue.className = latencyClass(ttfb);
-    ttfbValue.textContent = `${ttfb} ms`;
+    ttfbValue.textContent = formatDurationText(ttfb);
     ttfbWrap.appendChild(ttfbValue);
     left.appendChild(ttfbWrap);
   }
@@ -246,14 +246,41 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
   return header;
 }
 
-function responseEmptyMessage(data) {
+function describeNoResponse(data) {
   const events = Array.isArray(data?.events) ? data.events : [];
-  const failEvent = events.find(e => e.type === 'TARGET_CONNECT_FAILED' || e.type === 'DROP');
-  if (failEvent) {
-    const reason = failEvent.details?.error || failEvent.details?.reason;
-    return reason ? `No response — ${reason}` : 'No response — the target connection failed.';
+  if (events.some(e => e && (e.type === 'PENDING_DROPPED' || e.type === 'DROP'))) {
+    return 'No response \u00b7 dropped by you';
   }
-  return 'No response payload captured yet.';
+  if (events.some(e => e && e.type === 'TARGET_CONNECT_FAILED')) {
+    return 'No response \u00b7 target connection failed';
+  }
+  const status = String(data?.status || '').toUpperCase();
+  const closedEvent = events.find(e => e && (e.type === 'CLIENT_CLOSED' || e.type === 'TARGET_CLOSED'));
+  const isClosed = Boolean(data?.endedAt)
+    || Boolean(closedEvent)
+    || (Boolean(status) && status !== 'OPEN')
+    || data?.live === false;
+  if (isClosed) {
+    const firstReq = events.find(e => e && e.type === 'PAYLOAD' && isClientToTarget(e.direction));
+    const startRaw = firstReq?.timestamp || data?.startedAt;
+    const endRaw = data?.endedAt || closedEvent?.timestamp;
+    const startMs = startRaw ? new Date(startRaw).getTime() : NaN;
+    const endMs = endRaw ? new Date(endRaw).getTime() : NaN;
+    const heldMs = heldMsFromEvents(events);
+    if (!Number.isNaN(startMs) && !Number.isNaN(endMs) && endMs >= startMs) {
+      const elapsed = Math.max(0, (endMs - startMs) - heldMs);
+      return `No response \u00b7 connection closed after ${formatDurationText(elapsed)}`;
+    }
+    if (data?.durationMs != null && !Number.isNaN(Number(data.durationMs))) {
+      return `No response \u00b7 connection closed after ${formatDurationText(Number(data.durationMs))}`;
+    }
+    return 'No response \u00b7 connection closed';
+  }
+  return 'Waiting for response';
+}
+
+function responseEmptyMessage(data) {
+  return describeNoResponse(data);
 }
 
 function buildPayloadEmptySection(message) {
@@ -653,7 +680,6 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
   const isRequest = title === 'Request';
   const sessionId = data?.sessionId || '';
   const exchangeIndex = getState('activeExchangeIndex') || 0;
-  const actions = isRequest ? renderRequestActions(data, exchangeIndex) : null;
   let ttfb = null;
   if (title === 'Response' && data && Array.isArray(data.events)) {
     ttfb = calcTtfb(data.events);
@@ -666,9 +692,6 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded),
     buildPayloadBodySection(bodyText || 'No body captured', hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0)
   );
-  if (actions) {
-    article.appendChild(actions);
-  }
   return article;
 }
 
@@ -687,11 +710,10 @@ function renderWaterfall(data) {
     return evs.length ? new Date(evs[evs.length - 1].timestamp).getTime() : null;
   }
   function fmtDur(d) {
-    if (d < 1) return '< 1 ms';
-    return d < 1000 ? d + ' ms' : (d / 1000).toFixed(2) + ' s';
+    return formatDurationText(d);
   }
   function fmtMs(ta, tb) {
-    return fmtDur(tb - ta);
+    return formatDurationText(tb - ta);
   }
   const t0 = data.startedAt ? new Date(data.startedAt).getTime() : firstTs('CLIENT_CONNECTED');
   const tClientConn = firstTs('CLIENT_CONNECTED');
@@ -777,7 +799,7 @@ function renderEventsAndEditor(data) {
   const heldMs = heldMsFromEvents(events);
   const netDurMs = (startMs && endMs && endMs > startMs) ? Math.max(0, (endMs - startMs) - heldMs) : null;
   const durLabel = netDurMs != null
-    ? ' \u00b7 ' + (netDurMs < 1000 ? netDurMs + ' ms' : (netDurMs / 1000).toFixed(2) + ' s')
+    ? ' \u00b7 ' + formatDurationText(netDurMs)
     : '';
   const container = document.getElementById('events-and-editor');
   const details = document.createElement('details');

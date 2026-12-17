@@ -1602,7 +1602,7 @@ test('exchange header shows method, path, status and duration in one line', () =
   assert.equal(ctx.buildSessionNotesSection('flaky').querySelector('#session-notes-input').value, 'flaky');
 
   const pending = ctx.buildExchangeHeader({ ...selection, statusCode: '', durationMs: null }, false);
-  assert.match(pending.querySelector('.exchange-header-status').textContent, /No status/);
+  assert.match(pending.querySelector('.exchange-header-status').textContent, /Waiting for response/);
   assert.equal(pending.querySelector('.exchange-header-duration'), null);
 
   const empty = ctx.buildExchangeHeader({ empty: true, clientAddress: 'Select a request above to inspect its payloads and timing.' });
@@ -1725,7 +1725,7 @@ test('waterfall shows a held segment', () => {
   });
   assert.match(html, /wf-bar-held/);
   assert.match(html, />Held<\/span>/);
-  assert.match(html, />10\.00 s<\/span>/);
+  assert.match(html, />10\.0 s<\/span>/);
   assert.match(html, />100 ms<\/span>/);
   assert.match(html, /wf-row-total[\s\S]*>120 ms<\/span>/);
 });
@@ -1778,4 +1778,85 @@ test('intercept panel shows how long the request has been held', () => {
   // Unmounting clears the interval
   ctx.renderInterceptPanel({ events: [], pendingPayloads: [] });
   assert.equal(clearedId, 42);
+});
+
+test('formatDurationText uses ms below one second and seconds above', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.formatDurationText(null), '—');
+  assert.equal(ctx.formatDurationText(0), '<1 ms');
+  assert.equal(ctx.formatDurationText(0.4), '<1 ms');
+  assert.equal(ctx.formatDurationText(42), '42 ms');
+  assert.equal(ctx.formatDurationText(999), '999 ms');
+  assert.equal(ctx.formatDurationText(1000), '1.0 s');
+  assert.equal(ctx.formatDurationText(4250), '4.3 s');
+  assert.equal(typeof ctx.formatMetricDuration, 'undefined');
+});
+
+test('exchange header hosts the replay actions', () => {
+  const ctx = loadWebHelpers();
+  const data = {
+    sessionId: 's-1',
+    routeId: 'route-a',
+    events: []
+  };
+  const actionsEl = ctx.renderRequestActions(data, 0);
+  const header = ctx.buildExchangeHeader({
+    empty: false,
+    requestMethod: 'POST',
+    requestPath: '/orders',
+    statusCode: '201',
+    durationMs: 42,
+    notes: ''
+  }, false, actionsEl);
+
+  const actionsContainer = header.querySelector('.exchange-header-actions');
+  assert.ok(actionsContainer, 'expected actions group in exchange header');
+  assert.equal(actionsContainer.querySelectorAll('[data-action="replay-payload"]').length, 2);
+  assert.ok(actionsContainer.querySelector('[data-action="toggle-session-notes"]'));
+
+  const requestCard = ctx.buildPayloadCard('Request', {
+    direction: 'CLIENT_TO_TARGET',
+    size: 16,
+    decoded: { startLine: 'POST /orders HTTP/1.1', headers: [], bodyText: '' }
+  }, 'CLIENT_TO_TARGET', data);
+  assert.equal(requestCard.querySelector('.payload-actions'), null, 'Request card should no longer render replay actions');
+});
+
+test('describeNoResponse explains why there is no response', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'PENDING_DROPPED', details: { pendingId: 'p-1' } }] }),
+    'No response \u00b7 dropped by you'
+  );
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'TARGET_CONNECT_FAILED' }] }),
+    'No response \u00b7 target connection failed'
+  );
+  assert.equal(
+    ctx.describeNoResponse({
+      startedAt: '2026-12-17T01:00:00.000Z',
+      endedAt: '2026-12-17T01:00:04.000Z',
+      status: 'CLOSED',
+      events: []
+    }),
+    'No response \u00b7 connection closed after 4.0 s'
+  );
+  assert.equal(
+    ctx.describeNoResponse({ status: 'OPEN', live: true, events: [] }),
+    'Waiting for response'
+  );
+});
+
+test('slowest paths color the method badges', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildSlowestPathsTable({
+    slowestPaths: [
+      { method: 'POST', path: '/orders', routeId: 'api', p95Ms: 1200, count: 5 },
+      { method: 'DELETE', path: '/orders/1', routeId: 'api', p95Ms: 300, count: 2 }
+    ]
+  });
+  const badges = table.querySelectorAll('.method-badge');
+  assert.equal(badges.length, 2);
+  assert.ok(badges[0].classList.contains('method-post'));
+  assert.ok(badges[1].classList.contains('method-delete'));
 });

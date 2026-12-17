@@ -9,6 +9,7 @@
 
 ### UI improvements
 
+- **Replay actions in the exchange header and consistent wording** — `Send via proxy`, `Send to target` and `More` now live next to `Note` in the pinned exchange header instead of at the bottom of the Request card. Every duration uses one formatter (`<1 ms`, `N ms`, `N.N s`), no-response states share the same cause (`dropped by you`, `target connection failed`, `connection closed after …`, or `Waiting for response`) across the header, Response card and table tooltip, route stats and facets count finished no-response requests as errors to match the Overview, and Overview "Slowest paths" method badges use the standard method colors
 - **Request list and detail on one screen** — the route view is now a resizable split with the request list on top and the selected request below, so the detail no longer starts below the fold. The split size is remembered, and the divider works with the keyboard. On windows of 1180px or less, the route list becomes a route picker instead of pushing the table down
 - **Pinned request header** — the selected request's method, path, status, duration and client stay at the top of the detail while you scroll its payloads. The notes field moved behind a `Note` button, which shows a dot when the request has a note
 - **Replays report their outcome** — sending a request now reports the response status and duration, for example `Sent via proxy → 200 in 23 ms`, instead of byte counts. `POST /api/replay` returns `responseStatusCode`, `responseBase64` and `responseTruncated`

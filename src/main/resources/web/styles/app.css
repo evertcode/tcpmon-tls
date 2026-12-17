@@ -3014,6 +3014,28 @@ kbd {
   justify-content: space-between;
   gap: var(--space-3);
   min-width: 0;
+  flex-wrap: wrap;
+}
+
+.exchange-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+
+.exchange-header .payload-actions {
+  border-top: none;
+  margin-top: 0;
+  padding: 0;
+  background: transparent;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.exchange-header .payload-actions-note {
+  margin: 0;
+  font-size: var(--text-xs);
 }
 
 .exchange-header-request {
