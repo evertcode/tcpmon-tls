@@ -1562,9 +1562,28 @@ pre {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
 }
 .body-field-hdr label {
   margin: 0;
+}
+.body-field-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.format-feedback {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+.format-feedback.is-error {
+  color: var(--danger);
+}
+.format-feedback.is-ok {
+  color: var(--ok);
+}
+.replay-response-copy {
+  margin-left: auto;
 }
 .empty {
   display: grid;
@@ -2275,6 +2294,16 @@ textarea[aria-invalid="true"] {
   grid-template-columns: 128px minmax(0, 1fr);
   gap: var(--space-2);
 }
+.form-row-http-line {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.form-row-query-version {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 116px;
+  gap: var(--space-2);
+}
 .form-row-mock-rule {
   display: grid;
   grid-template-columns: 100px 128px minmax(0, 1fr);
@@ -2893,6 +2922,8 @@ tr.session-entry:focus-visible {
   .form-row-host-port,
   .form-row-pwd-type,
   .form-row-method-path,
+  .form-row-http-line,
+  .form-row-query-version,
   .form-row-mock-rule,
   .header-pair-row {
     grid-template-columns: 1fr;

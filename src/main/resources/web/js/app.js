@@ -293,15 +293,20 @@ function bindUiEvents() {
   if (authTokenCloseBtn) authTokenCloseBtn.addEventListener('click', () => cancelAuthTokenModal());
   const authTokenCancelBtn = document.getElementById('auth-token-cancel-btn');
   if (authTokenCancelBtn) authTokenCancelBtn.addEventListener('click', () => cancelAuthTokenModal());
-  const authTokenSubmitBtn = document.getElementById('auth-token-submit-btn');
-  if (authTokenSubmitBtn) authTokenSubmitBtn.addEventListener('click', () => submitAuthTokenModal());
+  const authTokenForm = document.getElementById('auth-token-form');
+  if (authTokenForm) {
+    authTokenForm.addEventListener('submit', event => {
+      event.preventDefault();
+      submitAuthTokenModal();
+    });
+  }
   const authTokenInput = document.getElementById('auth-token-input');
   if (authTokenInput) {
-    authTokenInput.addEventListener('keydown', event => {
-      if (event.key === 'Enter') {
-        event.preventDefault();
-        submitAuthTokenModal();
+    authTokenInput.addEventListener('input', () => {
+      if (authTokenInput.getAttribute('aria-invalid') === 'true') {
+        clearFieldInvalid(authTokenInput);
       }
+      if (typeof showAuthTokenModalError === 'function') showAuthTokenModalError('');
     });
   }
 
@@ -321,31 +326,70 @@ function bindUiEvents() {
   if (replayEditModal) {
     replayEditModal.addEventListener('click', event => {
       if (event.target === replayEditModal) {
-        closeReplayEditModal();
+        requestCloseReplayEditModal();
+      }
+    });
+    replayEditModal.addEventListener('keydown', event => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        submitReplayEdit('listener');
       }
     });
   }
 
+  const replayEditForm = document.getElementById('replay-edit-form');
+  if (replayEditForm) {
+    replayEditForm.addEventListener('submit', event => {
+      event.preventDefault();
+      submitReplayEdit('listener');
+    });
+  }
+
   const replayEditModalCloseBtn = document.getElementById('replay-edit-modal-close-btn');
-  if (replayEditModalCloseBtn) replayEditModalCloseBtn.addEventListener('click', () => closeReplayEditModal());
+  if (replayEditModalCloseBtn) replayEditModalCloseBtn.addEventListener('click', () => requestCloseReplayEditModal());
 
   const replayEditCancelBtn = document.getElementById('replay-edit-cancel-btn');
-  if (replayEditCancelBtn) replayEditCancelBtn.addEventListener('click', () => closeReplayEditModal());
+  if (replayEditCancelBtn) replayEditCancelBtn.addEventListener('click', () => requestCloseReplayEditModal());
 
   const requestBuilderModal = document.getElementById('request-builder-modal');
   if (requestBuilderModal) {
     requestBuilderModal.addEventListener('click', event => {
       if (event.target === requestBuilderModal) {
-        closeRequestBuilderModal();
+        requestCloseRequestBuilderModal();
+      }
+    });
+    requestBuilderModal.addEventListener('keydown', event => {
+      if ((event.metaKey || event.ctrlKey) && event.key === 'Enter') {
+        event.preventDefault();
+        submitRequestBuilder('listener');
       }
     });
   }
 
+  const requestBuilderForm = document.getElementById('request-builder-form');
+  if (requestBuilderForm) {
+    requestBuilderForm.addEventListener('submit', event => {
+      event.preventDefault();
+      submitRequestBuilder('listener');
+    });
+  }
+
   const requestBuilderModalCloseBtn = document.getElementById('request-builder-modal-close-btn');
-  if (requestBuilderModalCloseBtn) requestBuilderModalCloseBtn.addEventListener('click', () => closeRequestBuilderModal());
+  if (requestBuilderModalCloseBtn) requestBuilderModalCloseBtn.addEventListener('click', () => requestCloseRequestBuilderModal());
 
   const requestBuilderCancelBtn = document.getElementById('request-builder-cancel-btn');
-  if (requestBuilderCancelBtn) requestBuilderCancelBtn.addEventListener('click', () => closeRequestBuilderModal());
+  if (requestBuilderCancelBtn) requestBuilderCancelBtn.addEventListener('click', () => requestCloseRequestBuilderModal());
+
+  for (const fieldId of ['replay-edit-method', 'replay-edit-path', 'rb-method', 'rb-path']) {
+    const field = document.getElementById(fieldId);
+    if (field) {
+      field.addEventListener('input', () => {
+        if (field.getAttribute('aria-invalid') === 'true') {
+          clearFieldInvalid(field);
+        }
+      });
+    }
+  }
 
   const importHarBtn = document.getElementById('import-har-btn');
   if (importHarBtn) importHarBtn.addEventListener('click', () => openHarImportPicker());
@@ -573,9 +617,11 @@ function bindUiEvents() {
         await openReplayEditModal();
         break;
       case 'submit-replay-edit':
+        if (actionEl.type === 'submit') break;
         await submitReplayEdit(actionEl.dataset.destination);
         break;
       case 'submit-request-builder':
+        if (actionEl.type === 'submit') break;
         await submitRequestBuilder(actionEl.dataset.destination);
         break;
       case 'select-har-entry':
@@ -644,7 +690,7 @@ function bindUiEvents() {
         addHeaderPairRow(actionEl.dataset.target);
         break;
       case 'format-body-field':
-        formatBodyFieldInPlace(actionEl.dataset.target);
+        formatBodyFieldInPlace(actionEl.dataset.target, actionEl.dataset.feedback || '');
         break;
       case 'set-tls-mode':
         setTlsCredentialMode(actionEl.dataset.tlsSection, actionEl.dataset.tlsMode);
@@ -716,9 +762,9 @@ function bindUiEvents() {
         } else if (modal.id === 'body-view-modal') {
           closeBodyViewModal();
         } else if (modal.id === 'replay-edit-modal') {
-          closeReplayEditModal();
+          requestCloseReplayEditModal();
         } else if (modal.id === 'request-builder-modal') {
-          closeRequestBuilderModal();
+          requestCloseRequestBuilderModal();
         } else if (modal.id === 'har-import-modal') {
           closeHarImportModal();
         } else if (modal.id === 'command-palette') {

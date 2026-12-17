@@ -2365,3 +2365,139 @@ test('route modal form markup wraps fields in form novalidate and marks listener
   assert.match(html, /id="route-modal-tab-btn-tls"/);
   assert.equal(html.includes('- or keystore -'), false);
 });
+
+test('auth token modal stays open with inline error on blank or rejected token', async () => {
+  const ctx = loadWebHelpers();
+  loadScript(ctx, 'api.js');
+
+  let attempts = 0;
+  const pending = ctx.requestAuthTokenModal({
+    onSubmit: async token => {
+      attempts += 1;
+      if (token !== 'valid-token') {
+        throw new Error('Invalid API token');
+      }
+    }
+  });
+
+  const modal = ctx.document.getElementById('auth-token-modal');
+  const input = ctx.document.getElementById('auth-token-input');
+  const errorBox = ctx.document.getElementById('auth-token-modal-error');
+
+  input.value = '   ';
+  await ctx.submitAuthTokenModal();
+  assert.equal(modal.style.display, 'flex');
+  assert.equal(errorBox.textContent, 'Enter your control plane API token.');
+  assert.equal(attempts, 0);
+
+  input.value = 'wrong-token';
+  await ctx.submitAuthTokenModal();
+  assert.equal(modal.style.display, 'flex');
+  assert.equal(errorBox.textContent, 'Invalid API token');
+  assert.equal(attempts, 1);
+
+  input.value = 'valid-token';
+  await ctx.submitAuthTokenModal();
+  assert.equal(await pending, 'valid-token');
+  assert.equal(modal.style.display, 'none');
+  assert.equal(attempts, 2);
+});
+
+test('closing a dirty replay edit or request builder modal asks for confirmation', async () => {
+  const ctx = loadWebHelpers();
+  loadScript(ctx, 'request-builder-modal.js');
+  loadScript(ctx, 'replay-edit-modal.js');
+
+  ctx.setState('proxyConfig', {
+    routes: [{ id: 'api', listener: { host: '127.0.0.1', port: 9001, transport: 'PLAIN' }, target: { host: 'localhost', port: 8080, transport: 'PLAIN' } }]
+  });
+  const select = ctx.document.getElementById('rb-route-select');
+  Object.defineProperty(select, 'options', { get: () => select.children });
+  const method = ctx.document.getElementById('rb-method');
+  Object.defineProperty(method, 'options', { get: () => method.children });
+
+  ctx.openRequestBuilderModal();
+  ctx.requestCloseRequestBuilderModal();
+  assert.equal(ctx.document.getElementById('request-builder-modal').style.display, 'none');
+
+  ctx.openRequestBuilderModal();
+  ctx.document.getElementById('rb-body').value = '{"hello":"world"}';
+  ctx.requestCloseRequestBuilderModal();
+  assert.equal(ctx.document.getElementById('confirm-modal').style.display, 'flex');
+  assert.equal(ctx.document.getElementById('confirm-modal-message').textContent, 'Discard unsaved request edits?');
+  await ctx.runConfirmDialogAction();
+  assert.equal(ctx.document.getElementById('confirm-modal').style.display, 'none');
+  assert.equal(ctx.document.getElementById('request-builder-modal').style.display, 'none');
+});
+
+test('replay edit and request builder render validation and api errors inline inside modal', async () => {
+  const ctx = loadWebHelpers();
+  loadScript(ctx, 'request-builder-modal.js');
+  loadScript(ctx, 'replay-edit-modal.js');
+
+  ctx.setState('proxyConfig', {
+    routes: [{ id: 'api', listener: { host: '127.0.0.1', port: 9001, transport: 'PLAIN' }, target: { host: 'localhost', port: 8080, transport: 'PLAIN' } }]
+  });
+  const select = ctx.document.getElementById('rb-route-select');
+  Object.defineProperty(select, 'options', { get: () => select.children });
+  const method = ctx.document.getElementById('rb-method');
+  Object.defineProperty(method, 'options', { get: () => method.children });
+
+  ctx.openRequestBuilderModal();
+  ctx.document.getElementById('rb-path').value = '';
+  await ctx.submitRequestBuilder('listener');
+  assert.equal(
+    ctx.document.getElementById('request-builder-modal-error').textContent,
+    'Review the highlighted fields before sending.'
+  );
+  assert.equal(ctx.document.getElementById('rb-path').getAttribute('aria-invalid'), 'true');
+
+  ctx.document.getElementById('rb-path').value = '/health';
+  ctx.fetchJson = async () => { throw new Error('Connection refused'); };
+  await ctx.submitRequestBuilder('target');
+  assert.equal(ctx.document.getElementById('request-builder-modal-error').textContent, 'Connection refused');
+});
+
+test('formatBodyFieldInPlace reports inline feedback for valid json, invalid json, and plain text', () => {
+  const ctx = loadWebHelpers();
+  const textarea = ctx.document.getElementById('rb-body');
+  const feedback = ctx.document.getElementById('rb-format-feedback');
+
+  textarea.value = '{"a":1}';
+  ctx.formatBodyFieldInPlace('rb-body', 'rb-format-feedback');
+  assert.equal(textarea.value, '{\n  "a": 1\n}');
+  assert.equal(feedback.textContent, 'Formatted JSON');
+  assert.equal(feedback.classList.contains('is-ok'), true);
+
+  textarea.value = '{"broken":';
+  ctx.formatBodyFieldInPlace('rb-body', 'rb-format-feedback');
+  assert.equal(feedback.textContent, 'Invalid JSON');
+  assert.equal(feedback.classList.contains('is-error'), true);
+
+  textarea.value = 'plain text payload';
+  ctx.formatBodyFieldInPlace('rb-body', 'rb-format-feedback');
+  assert.equal(feedback.textContent, 'Nothing to format');
+});
+
+test('buildHeaderPairRow uses svg close icon instead of unicode glyph', () => {
+  const ctx = loadWebHelpers();
+  const row = ctx.buildHeaderPairRow('Accept', 'application/json');
+  const removeBtn = row.querySelector('.header-pair-remove');
+  assert.ok(removeBtn.querySelector('svg'));
+  assert.equal(removeBtn.textContent.includes('✕'), false);
+  assert.equal(removeBtn.getAttribute('aria-label'), 'Remove header');
+});
+
+test('buildReplayResponseView includes copy response action', () => {
+  const ctx = loadWebHelpers();
+  const raw = 'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n{"ok":true}';
+  const view = ctx.buildReplayResponseView({
+    destination: 'listener',
+    responseStatusCode: 200,
+    durationMillis: 12,
+    responseBase64: Buffer.from(raw, 'utf8').toString('base64')
+  });
+  const copyBtn = view.querySelector('.replay-response-copy');
+  assert.ok(copyBtn);
+  assert.equal(copyBtn.textContent, 'Copy response');
+});

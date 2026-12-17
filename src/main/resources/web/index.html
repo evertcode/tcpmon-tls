@@ -489,50 +489,55 @@
       <div class="modal-hdr">
         <div class="modal-hdr-main">
           <strong id="replay-edit-modal-title">Edit &amp; send request</strong>
-        </div>
-        <button id="replay-edit-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
-      </div>
-      <div class="modal-body replay-edit-modal-body">
-        <div id="replay-edit-modal-error" class="modal-error" role="alert"></div>
-        <div class="editor-grid">
           <div id="replay-edit-summary" class="route-modal-summary" aria-live="polite"></div>
-          <div class="form-row">
-            <div class="form-group"><label for="replay-edit-method">Method</label><select id="replay-edit-method">
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-              <option value="PUT">PUT</option>
-              <option value="PATCH">PATCH</option>
-              <option value="DELETE">DELETE</option>
-              <option value="HEAD">HEAD</option>
-              <option value="OPTIONS">OPTIONS</option>
-              <option value="TRACE">TRACE</option>
-              <option value="CONNECT">CONNECT</option>
-            </select></div>
-            <div class="form-group"><label for="replay-edit-path">Path</label><input type="text" id="replay-edit-path" placeholder="/"></div>
-          </div>
-          <div class="form-row">
-            <div class="form-group"><label for="replay-edit-query">Query</label><input type="text" id="replay-edit-query" placeholder="key=value"></div>
-            <div class="form-group"><label for="replay-edit-version">Version</label><input type="text" id="replay-edit-version" placeholder="HTTP/1.1"></div>
-          </div>
-          <div class="form-group">
-            <span class="field-group-label">Headers</span>
-            <div id="replay-edit-headers-list" class="header-pairs-list"></div>
-            <button type="button" class="utility" data-action="add-header-row" data-target="replay-edit-headers-list" data-icon="plus" data-icon-label="Add header"></button>
-          </div>
-          <div class="form-group">
-            <div class="body-field-hdr">
-              <label for="replay-edit-body">Body</label>
-              <button type="button" class="utility" data-action="format-body-field" data-target="replay-edit-body">Format</button>
+        </div>
+        <button type="button" id="replay-edit-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
+      </div>
+      <form id="replay-edit-form" class="modal-form" novalidate>
+        <div class="modal-body replay-edit-modal-body">
+          <div id="replay-edit-modal-error" class="modal-error" role="alert"></div>
+          <div class="editor-grid">
+            <div class="form-row-http-line">
+              <div class="form-group"><label for="replay-edit-method">Method</label><select id="replay-edit-method">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+                <option value="HEAD">HEAD</option>
+                <option value="OPTIONS">OPTIONS</option>
+                <option value="TRACE">TRACE</option>
+                <option value="CONNECT">CONNECT</option>
+              </select></div>
+              <div class="form-group"><label for="replay-edit-path">Path <span class="required-marker">Required</span></label><input type="text" id="replay-edit-path" placeholder="/" autocomplete="off" spellcheck="false" required aria-required="true"></div>
             </div>
-            <textarea id="replay-edit-body" rows="10" placeholder="Body"></textarea>
+            <div class="form-row-query-version">
+              <div class="form-group"><label for="replay-edit-query">Query</label><input type="text" id="replay-edit-query" placeholder="key=value" autocomplete="off" spellcheck="false"></div>
+              <div class="form-group"><label for="replay-edit-version">Version</label><input type="text" id="replay-edit-version" placeholder="HTTP/1.1" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="form-group">
+              <span class="field-group-label">Headers</span>
+              <div id="replay-edit-headers-list" class="header-pairs-list"></div>
+              <button type="button" class="utility" data-action="add-header-row" data-target="replay-edit-headers-list" data-icon="plus" data-icon-label="Add header"></button>
+            </div>
+            <div class="form-group">
+              <div class="body-field-hdr">
+                <label for="replay-edit-body">Body</label>
+                <div class="body-field-tools">
+                  <span id="replay-edit-format-feedback" class="format-feedback" aria-live="polite"></span>
+                  <button type="button" class="utility" data-action="format-body-field" data-target="replay-edit-body" data-feedback="replay-edit-format-feedback">Format</button>
+                </div>
+              </div>
+              <textarea id="replay-edit-body" rows="10" placeholder="Body" spellcheck="false"></textarea>
+            </div>
           </div>
         </div>
-      </div>
-      <div class="modal-actions">
-        <button id="replay-edit-cancel-btn" class="secondary">Cancel</button>
-        <button class="secondary" data-action="submit-replay-edit" data-destination="target">Send to target</button>
-        <button class="primary" data-action="submit-replay-edit" data-destination="listener">Send via proxy</button>
-      </div>
+        <div class="modal-actions">
+          <button type="button" id="replay-edit-cancel-btn" class="secondary">Cancel</button>
+          <button type="button" class="secondary" data-action="submit-replay-edit" data-destination="target">Send to target</button>
+          <button type="submit" class="primary" data-action="submit-replay-edit" data-destination="listener">Send via proxy</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -541,52 +546,60 @@
       <div class="modal-hdr">
         <div class="modal-hdr-main">
           <strong id="request-builder-modal-title">New Request</strong>
-        </div>
-        <button id="request-builder-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
-      </div>
-      <div class="modal-body request-builder-modal-body">
-        <div id="request-builder-modal-error" class="modal-error" role="alert"></div>
-        <div class="editor-grid">
-          <select id="rb-route-select" aria-label="Route"></select>
           <div id="rb-summary" class="route-modal-summary" aria-live="polite"></div>
-          <div class="form-row">
-            <div class="form-group"><label for="rb-method">Method</label><select id="rb-method">
-              <option value="GET">GET</option>
-              <option value="POST">POST</option>
-              <option value="PUT">PUT</option>
-              <option value="PATCH">PATCH</option>
-              <option value="DELETE">DELETE</option>
-              <option value="HEAD">HEAD</option>
-              <option value="OPTIONS">OPTIONS</option>
-              <option value="TRACE">TRACE</option>
-              <option value="CONNECT">CONNECT</option>
-            </select></div>
-            <div class="form-group"><label for="rb-path">Path</label><input type="text" id="rb-path" value="/"></div>
-          </div>
-          <div class="form-row">
-            <div class="form-group"><label for="rb-query">Query</label><input type="text" id="rb-query" placeholder="key=value"></div>
-            <div class="form-group"><label for="rb-version">Version</label><input type="text" id="rb-version" placeholder="HTTP/1.1"></div>
-          </div>
-          <div class="form-group">
-            <span class="field-group-label">Headers</span>
-            <div id="rb-headers-list" class="header-pairs-list"></div>
-            <button type="button" class="utility" data-action="add-header-row" data-target="rb-headers-list" data-icon="plus" data-icon-label="Add header"></button>
-          </div>
-          <div class="form-group">
-            <div class="body-field-hdr">
-              <label for="rb-body">Body</label>
-              <button type="button" class="utility" data-action="format-body-field" data-target="rb-body">Format</button>
-            </div>
-            <textarea id="rb-body" rows="10" placeholder="Body"></textarea>
-          </div>
         </div>
-        <section id="rb-response" class="rb-response" aria-live="polite" hidden></section>
+        <button type="button" id="request-builder-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
-      <div class="modal-actions">
-        <button id="request-builder-cancel-btn" class="secondary">Close</button>
-        <button class="secondary" data-action="submit-request-builder" data-destination="target">Send to target</button>
-        <button class="primary" data-action="submit-request-builder" data-destination="listener">Send via proxy</button>
-      </div>
+      <form id="request-builder-form" class="modal-form" novalidate>
+        <div class="modal-body request-builder-modal-body">
+          <div id="request-builder-modal-error" class="modal-error" role="alert"></div>
+          <div class="editor-grid">
+            <div class="form-group">
+              <label for="rb-route-select">Route</label>
+              <select id="rb-route-select"></select>
+            </div>
+            <div class="form-row-http-line">
+              <div class="form-group"><label for="rb-method">Method</label><select id="rb-method">
+                <option value="GET">GET</option>
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+                <option value="DELETE">DELETE</option>
+                <option value="HEAD">HEAD</option>
+                <option value="OPTIONS">OPTIONS</option>
+                <option value="TRACE">TRACE</option>
+                <option value="CONNECT">CONNECT</option>
+              </select></div>
+              <div class="form-group"><label for="rb-path">Path <span class="required-marker">Required</span></label><input type="text" id="rb-path" value="/" autocomplete="off" spellcheck="false" required aria-required="true"></div>
+            </div>
+            <div class="form-row-query-version">
+              <div class="form-group"><label for="rb-query">Query</label><input type="text" id="rb-query" placeholder="key=value" autocomplete="off" spellcheck="false"></div>
+              <div class="form-group"><label for="rb-version">Version</label><input type="text" id="rb-version" placeholder="HTTP/1.1" autocomplete="off" spellcheck="false"></div>
+            </div>
+            <div class="form-group">
+              <span class="field-group-label">Headers</span>
+              <div id="rb-headers-list" class="header-pairs-list"></div>
+              <button type="button" class="utility" data-action="add-header-row" data-target="rb-headers-list" data-icon="plus" data-icon-label="Add header"></button>
+            </div>
+            <div class="form-group">
+              <div class="body-field-hdr">
+                <label for="rb-body">Body</label>
+                <div class="body-field-tools">
+                  <span id="rb-format-feedback" class="format-feedback" aria-live="polite"></span>
+                  <button type="button" class="utility" data-action="format-body-field" data-target="rb-body" data-feedback="rb-format-feedback">Format</button>
+                </div>
+              </div>
+              <textarea id="rb-body" rows="10" placeholder="Body" spellcheck="false"></textarea>
+            </div>
+          </div>
+          <section id="rb-response" class="rb-response" aria-live="polite" hidden></section>
+        </div>
+        <div class="modal-actions">
+          <button type="button" id="request-builder-cancel-btn" class="secondary">Close</button>
+          <button type="button" class="secondary" data-action="submit-request-builder" data-destination="target">Send to target</button>
+          <button type="submit" class="primary" data-action="submit-request-builder" data-destination="listener">Send via proxy</button>
+        </div>
+      </form>
     </div>
   </div>
 
@@ -641,19 +654,25 @@
     <div class="modal-box confirm-modal-box">
       <div class="modal-hdr">
         <strong id="auth-token-modal-title">Sign in to control plane</strong>
-        <button id="auth-token-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
+        <button type="button" id="auth-token-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
-      <div class="modal-body">
-        <div id="auth-token-modal-error" class="modal-error" role="alert"></div>
-        <div class="form-group">
-          <label for="auth-token-input">API token</label>
-          <input type="password" id="auth-token-input" autocomplete="current-password" placeholder="Enter control plane API token">
+      <form id="auth-token-form" class="modal-form" novalidate>
+        <div class="modal-body">
+          <div id="auth-token-modal-error" class="modal-error" role="alert"></div>
+          <div class="form-group">
+            <label for="auth-token-input">API token</label>
+            <div class="password-input-wrap">
+              <input type="password" id="auth-token-input" autocomplete="current-password" placeholder="Enter control plane API token" required aria-required="true" aria-describedby="auth-token-help">
+              <button type="button" class="utility password-toggle-btn" data-action="toggle-password" data-target="auth-token-input" data-show-label="Show token" data-hide-label="Hide token" aria-label="Show token" aria-pressed="false" data-icon="eye"></button>
+            </div>
+            <span id="auth-token-help" class="field-help">Configured via --web-auth-token or TCPMON_WEB_AUTH_TOKEN.</span>
+          </div>
         </div>
-      </div>
-      <div class="modal-actions">
-        <button id="auth-token-cancel-btn" type="button" class="secondary">Cancel</button>
-        <button id="auth-token-submit-btn" type="button" class="primary">Sign in</button>
-      </div>
+        <div class="modal-actions">
+          <button id="auth-token-cancel-btn" type="button" class="secondary">Cancel</button>
+          <button id="auth-token-submit-btn" type="submit" class="primary">Sign in</button>
+        </div>
+      </form>
     </div>
   </div>
 

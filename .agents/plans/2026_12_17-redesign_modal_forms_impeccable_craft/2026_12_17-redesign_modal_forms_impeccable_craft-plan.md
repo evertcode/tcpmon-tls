@@ -17,8 +17,8 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T16:46:35Z"
-has_completed_all_phases: false
+last_implementation_at: "2026-12-17T16:52:50Z"
+has_completed_all_phases: true
 ---
 
 # Redesign Modal Forms for Operate-Mode Craft
@@ -153,19 +153,19 @@ Complete the modal overhaul across `#replay-edit-modal`, `#request-builder-modal
 
 **To-do actions:**
 
-- [ ] Refactor `#auth-token-modal` in [src/main/resources/web/index.html](src/main/resources/web/index.html) and [src/main/resources/web/js/api.js](src/main/resources/web/js/api.js) into `<form id="auth-token-form" novalidate>` with inline `#auth-token-modal-error`, `.field-help` (`aria-describedby`), password reveal toggle, `"Signing in..."` loading state, and in-modal retry on blank or rejected tokens (`F2`, `F4`, `F23`).
-- [ ] Wrap `#replay-edit-modal` and `#request-builder-modal` in `<form novalidate>`, move their route-flow summaries (`buildRouteFlowSummary()`) into `.modal-hdr-main`, wrap `#rb-route-select` in a labeled `.form-group` (`<label for="rb-route-select">Route</label>`), add `spellcheck="false"` and `autocomplete="off"` to technical fields, and wire `Cmd/Ctrl+Enter` to submit (`F4`, `F6`, `F13`).
-- [ ] Apply HTTP request-line semantic grids (`116px minmax(0, 1fr)` for `Method + Path`, `minmax(0, 1fr) 116px` for `Query + Version`), replace raw Unicode `✕` in `buildHeaderPairRow()` with `buildIcon('close')`, and group header rows cleanly with `.field-group-label` (`F6`, `F10`, `F17`).
-- [ ] Route validation and API errors in [src/main/resources/web/js/replay-edit-modal.js](src/main/resources/web/js/replay-edit-modal.js) and [src/main/resources/web/js/request-builder-modal.js](src/main/resources/web/js/request-builder-modal.js) to their inline `.modal-error` containers, focus the first invalid field, clear `aria-invalid` on `input`, show `"Sending..."` (`aria-busy="true"`) on the active Send button, and open `#replay-edit-modal` immediately with a body-loading state when hydrating truncated bodies (`F1`, `F16`, `F19`).
-- [ ] Add dirty-state snapshots (`requestCloseReplayEditModal`, `requestCloseRequestBuilderModal`) wired to Cancel/Close/Escape/backdrop in [src/main/resources/web/js/app.js](src/main/resources/web/js/app.js) (`F3`).
-- [ ] Update `formatBodyFieldInPlace()` in [src/main/resources/web/js/utils.js](src/main/resources/web/js/utils.js) to emit inline status near the body toolbar, and add a `Copy response` button to `buildReplayResponseView()` (`F22`, `F24`).
-- [ ] Update [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]` summarizing the modal forms redesign and UX/accessibility fixes.
-- [ ] Add and update unit tests in [src/test/js/web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering auth modal retry/loading, composer dirty-state protection, inline errors, `formatBodyFieldInPlace` inline feedback, SVG header-row icon, and response copy action.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Refactor `#auth-token-modal` in [src/main/resources/web/index.html](src/main/resources/web/index.html) and [src/main/resources/web/js/api.js](src/main/resources/web/js/api.js) into `<form id="auth-token-form" novalidate>` with inline `#auth-token-modal-error`, `.field-help` (`aria-describedby`), password reveal toggle, `"Signing in..."` loading state, and in-modal retry on blank or rejected tokens (`F2`, `F4`, `F23`).
+- [x] Wrap `#replay-edit-modal` and `#request-builder-modal` in `<form novalidate>`, move their route-flow summaries (`buildRouteFlowSummary()`) into `.modal-hdr-main`, wrap `#rb-route-select` in a labeled `.form-group` (`<label for="rb-route-select">Route</label>`), add `spellcheck="false"` and `autocomplete="off"` to technical fields, and wire `Cmd/Ctrl+Enter` to submit (`F4`, `F6`, `F13`).
+- [x] Apply HTTP request-line semantic grids (`116px minmax(0, 1fr)` for `Method + Path`, `minmax(0, 1fr) 116px` for `Query + Version`), replace raw Unicode `✕` in `buildHeaderPairRow()` with `buildIcon('close')`, and group header rows cleanly with `.field-group-label` (`F6`, `F10`, `F17`).
+- [x] Route validation and API errors in [src/main/resources/web/js/replay-edit-modal.js](src/main/resources/web/js/replay-edit-modal.js) and [src/main/resources/web/js/request-builder-modal.js](src/main/resources/web/js/request-builder-modal.js) to their inline `.modal-error` containers, focus the first invalid field, clear `aria-invalid` on `input`, show `"Sending..."` (`aria-busy="true"`) on the active Send button, and open `#replay-edit-modal` immediately with a body-loading state when hydrating truncated bodies (`F1`, `F16`, `F19`).
+- [x] Add dirty-state snapshots (`requestCloseReplayEditModal`, `requestCloseRequestBuilderModal`) wired to Cancel/Close/Escape/backdrop in [src/main/resources/web/js/app.js](src/main/resources/web/js/app.js) (`F3`).
+- [x] Update `formatBodyFieldInPlace()` in [src/main/resources/web/js/utils.js](src/main/resources/web/js/utils.js) to emit inline status near the body toolbar, and add a `Copy response` button to `buildReplayResponseView()` (`F22`, `F24`).
+- [x] Update [CHANGELOG.md](CHANGELOG.md) under `## [Unreleased]` summarizing the modal forms redesign and UX/accessibility fixes.
+- [x] Add and update unit tests in [src/test/js/web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering auth modal retry/loading, composer dirty-state protection, inline errors, `formatBodyFieldInPlace` inline feedback, SVG header-row icon, and response copy action.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ## Next step
 
-Implement Phase 3 (`Request Composers & Auth Token Modal Hardening`) to wrap `#replay-edit-modal`, `#request-builder-modal`, and `#auth-token-modal` in `<form novalidate>`, fix the in-modal auth lifecycle, add dirty-state protection, apply HTTP request-line grids, and add inline format feedback and response copy.
+All phases of this plan are complete; review and commit Phase 3 changes.
 
-Route TLS ergonomics locked in with [Codely](https://codely.com) precision. 🔐 < 🧱 < 🐢 💨
+All modal forms shipped with [Codely](https://codely.com) craft. 🚀 < 🔐 < 🧱 < 🐢 💨

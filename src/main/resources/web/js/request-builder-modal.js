@@ -1,4 +1,36 @@
 let requestBuilderModalOpenerEl = null;
+let requestBuilderSnapshot = null;
+
+function showRequestBuilderModalError(message) {
+  const el = document.getElementById('request-builder-modal-error');
+  if (!el) return;
+  el.textContent = message || '';
+  el.style.display = message ? 'block' : 'none';
+}
+
+function clearRequestBuilderFormatFeedback() {
+  const el = document.getElementById('rb-format-feedback');
+  if (!el) return;
+  el.textContent = '';
+  el.classList.remove('is-ok', 'is-error');
+}
+
+function captureRequestBuilderSnapshot() {
+  return JSON.stringify({
+    routeId: document.getElementById('rb-route-select')?.value || '',
+    method: document.getElementById('rb-method')?.value || '',
+    path: document.getElementById('rb-path')?.value || '',
+    query: document.getElementById('rb-query')?.value || '',
+    version: document.getElementById('rb-version')?.value || '',
+    headers: serializeHeaderPairs('rb-headers-list'),
+    body: document.getElementById('rb-body')?.value || ''
+  });
+}
+
+function isRequestBuilderDirty() {
+  if (requestBuilderSnapshot === null) return false;
+  return captureRequestBuilderSnapshot() !== requestBuilderSnapshot;
+}
 
 function populateRequestBuilderRoutes() {
   const select = document.getElementById('rb-route-select');
@@ -21,15 +53,16 @@ function updateRequestBuilderSummary() {
   const config = getState('proxyConfig');
   const route = config ? (config.routes || []).find(r => r.id === select.value) : null;
   if (!route) {
-    buildComposerSummaryPills('rb-summary', '', '', '');
+    buildRouteFlowSummary('rb-summary', {});
     return;
   }
-  buildComposerSummaryPills(
-    'rb-summary',
-    route.id,
-    `${route.listener.host}:${route.listener.port}`,
-    `${route.target.host}:${route.target.port}`
-  );
+  buildRouteFlowSummary('rb-summary', {
+    routeId: route.id,
+    listenerAddr: `${route.listener.host}:${route.listener.port}`,
+    targetAddr: `${route.target.host}:${route.target.port}`,
+    listenerTransport: route.listener.transport || 'PLAIN',
+    targetTransport: route.target.transport || 'PLAIN'
+  });
 }
 
 function openRequestBuilderModal(prefill) {
@@ -50,37 +83,50 @@ function openRequestBuilderModal(prefill) {
   document.getElementById('rb-body').value = prefill?.bodyText || '';
   updateRequestBuilderSummary();
   showRequestBuilderResponse(null);
+  showRequestBuilderModalError('');
+  clearRequestBuilderFormatFeedback();
   clearFieldInvalid(document.getElementById('rb-method'));
   clearFieldInvalid(document.getElementById('rb-path'));
 
   const modal = document.getElementById('request-builder-modal');
   modal.style.display = 'flex';
   modal.removeAttribute('aria-hidden');
+  requestBuilderSnapshot = captureRequestBuilderSnapshot();
   setTimeout(() => select.focus(), 50);
 }
 
-async function submitRequestBuilder(destination) {
+async function submitRequestBuilder(destination = 'listener') {
   const modal = document.getElementById('request-builder-modal');
   const routeId = document.getElementById('rb-route-select').value;
   const methodField = document.getElementById('rb-method');
   const pathField = document.getElementById('rb-path');
+  showRequestBuilderModalError('');
   clearFieldInvalid(methodField);
   clearFieldInvalid(pathField);
-  let hasError = false;
+  const invalidFields = [];
   if (!methodField.value.trim()) {
     setFieldInvalid(methodField, 'Method is required.');
-    hasError = true;
+    invalidFields.push(methodField);
   }
   if (!pathField.value.trim()) {
     setFieldInvalid(pathField, 'Path is required.');
-    hasError = true;
+    invalidFields.push(pathField);
   }
-  if (hasError) {
-    setStatus('error', 'Review the highlighted fields before sending.');
+  if (invalidFields.length) {
+    showRequestBuilderModalError('Review the highlighted fields before sending.');
+    invalidFields[0].focus();
     return;
   }
-  const buttons = modal.querySelectorAll('[data-action="submit-request-builder"]');
-  buttons.forEach(btn => { btn.disabled = true; });
+  const buttons = [...modal.querySelectorAll('[data-action="submit-request-builder"]')];
+  const savedLabels = new Map();
+  buttons.forEach(btn => {
+    savedLabels.set(btn, btn.textContent);
+    btn.disabled = true;
+    if (btn.dataset.destination === destination) {
+      btn.textContent = 'Sending...';
+      btn.setAttribute('aria-busy', 'true');
+    }
+  });
   try {
     const result = await fetchJson('/api/replay', {
       method: 'POST',
@@ -100,10 +146,15 @@ async function submitRequestBuilder(destination) {
     });
     setStatus('success', formatReplayOutcome(result));
     showRequestBuilderResponse(result);
+    requestBuilderSnapshot = captureRequestBuilderSnapshot();
   } catch (error) {
-    setStatus('error', error.message);
+    showRequestBuilderModalError(error?.message || 'Failed to send request.');
   } finally {
-    buttons.forEach(btn => { btn.disabled = false; });
+    buttons.forEach(btn => {
+      btn.disabled = false;
+      btn.removeAttribute('aria-busy');
+      if (savedLabels.has(btn)) btn.textContent = savedLabels.get(btn);
+    });
   }
 }
 
@@ -120,10 +171,32 @@ function showRequestBuilderResponse(result) {
   container.scrollIntoView?.({ block: 'nearest' });
 }
 
+function requestCloseRequestBuilderModal() {
+  if (!isRequestBuilderDirty()) {
+    closeRequestBuilderModal();
+    return;
+  }
+  showConfirmDialog({
+    title: 'Discard changes',
+    message: 'Discard unsaved request edits?',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing',
+    tone: 'danger',
+    iconName: '',
+    onConfirm: () => {
+      closeConfirmModal();
+      closeRequestBuilderModal();
+    }
+  });
+}
+
 function closeRequestBuilderModal() {
   const modal = document.getElementById('request-builder-modal');
   modal.style.display = 'none';
   modal.setAttribute('aria-hidden', 'true');
+  showRequestBuilderModalError('');
+  clearRequestBuilderFormatFeedback();
+  requestBuilderSnapshot = null;
   if (requestBuilderModalOpenerEl && typeof requestBuilderModalOpenerEl.focus === 'function') {
     requestBuilderModalOpenerEl.focus();
   }

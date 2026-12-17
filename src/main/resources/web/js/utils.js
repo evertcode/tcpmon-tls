@@ -87,18 +87,21 @@ function buildHeaderPairRow(name = '', value = '') {
   nameInput.className = 'header-pair-name';
   nameInput.placeholder = 'Name';
   nameInput.setAttribute('aria-label', 'Header name');
+  nameInput.setAttribute('autocomplete', 'off');
+  nameInput.setAttribute('spellcheck', 'false');
   nameInput.value = name;
   const valueInput = document.createElement('input');
   valueInput.type = 'text';
   valueInput.className = 'header-pair-value';
   valueInput.placeholder = 'Value';
   valueInput.setAttribute('aria-label', 'Header value');
+  valueInput.setAttribute('autocomplete', 'off');
+  valueInput.setAttribute('spellcheck', 'false');
   valueInput.value = value;
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';
-  removeBtn.className = 'utility header-pair-remove';
-  removeBtn.setAttribute('aria-label', 'Remove header');
-  removeBtn.textContent = '✕';
+  removeBtn.className = 'utility icon-only header-pair-remove';
+  setButtonContent(removeBtn, '', 'close', { ariaLabel: 'Remove header', title: 'Remove header' });
   removeBtn.addEventListener('click', () => row.remove());
   row.append(nameInput, valueInput, removeBtn);
   return row;
@@ -132,23 +135,43 @@ function serializeHeaderPairs(containerId) {
   return lines.join('\n');
 }
 
-function formatBodyFieldInPlace(textareaId) {
+function setFormatFeedback(feedbackElId, message, tone = '') {
+  const feedback = feedbackElId ? document.getElementById(feedbackElId) : null;
+  if (!feedback) return;
+  feedback.textContent = message || '';
+  feedback.classList.remove('is-ok', 'is-error');
+  if (tone === 'ok') feedback.classList.add('is-ok');
+  if (tone === 'error') feedback.classList.add('is-error');
+}
+
+function formatBodyFieldInPlace(textareaId, feedbackElId = '') {
   const field = document.getElementById(textareaId);
   if (!field) return;
   const value = field.value;
   if (looksLikeJson(value)) {
+    let formatted;
     try {
-      field.value = JSON.stringify(JSON.parse(value), null, 2);
-      field.dispatchEvent(new Event('input', { bubbles: true }));
+      formatted = JSON.stringify(JSON.parse(value), null, 2);
     } catch (error) {
-      setStatus('error', 'Body is not valid JSON');
+      setFormatFeedback(feedbackElId, 'Invalid JSON', 'error');
+      return;
     }
+    field.value = formatted;
+    if (typeof field.dispatchEvent === 'function' && typeof Event === 'function') {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    setFormatFeedback(feedbackElId, 'Formatted JSON', 'ok');
     return;
   }
   if (looksLikeXml(value)) {
     field.value = prettyPrintXml(value);
-    field.dispatchEvent(new Event('input', { bubbles: true }));
+    if (typeof field.dispatchEvent === 'function' && typeof Event === 'function') {
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    setFormatFeedback(feedbackElId, 'Formatted XML', 'ok');
+    return;
   }
+  setFormatFeedback(feedbackElId, 'Nothing to format');
 }
 
 function buildRouteFlowSummary(containerId, {
@@ -421,6 +444,23 @@ function buildReplayResponseView(result) {
     view.appendChild(empty);
     return view;
   }
+
+  const copyBtn = document.createElement('button');
+  copyBtn.type = 'button';
+  copyBtn.className = 'utility replay-response-copy';
+  setButtonContent(copyBtn, 'Copy response', 'copy');
+  copyBtn.addEventListener('click', async () => {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(text);
+      }
+      setButtonContent(copyBtn, 'Copied', 'check');
+      setTimeout(() => setButtonContent(copyBtn, 'Copy response', 'copy'), 1500);
+    } catch (error) {
+      setButtonContent(copyBtn, 'Copy failed', 'copy');
+    }
+  });
+  header.appendChild(copyBtn);
 
   const { head, body } = result.responseStatusCode != null ? splitHttpMessage(text) : { head: '', body: text };
   if (head) {
