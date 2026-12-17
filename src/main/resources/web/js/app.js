@@ -113,7 +113,13 @@ function renderApp(options = {}) {
   if (activeSession) {
     return loadSessionDetails(activeSession);
   }
-  renderDetailEmpty(settings.detailEmptyMessage);
+  const hasFilters = Boolean(
+    getState('requestSearchValue') ||
+    getState('requestMethodFilterValue') ||
+    getState('requestStatusCodeFilterValue')
+  );
+  const workspaceShowsEmptyState = !requestRowsForActiveRoute().length && !hasFilters;
+  renderDetailEmpty(workspaceShowsEmptyState ? '' : settings.detailEmptyMessage);
   return Promise.resolve();
 }
 
@@ -676,6 +682,15 @@ function bindUiEvents() {
         break;
       case 'clear-request-filters':
         await clearRequestFilters();
+        break;
+      case 'exit-search-all-routes':
+        await toggleSearchAllRoutes(false);
+        break;
+      case 'open-add-route':
+        openAddRouteModal();
+        break;
+      case 'open-request-builder':
+        openRequestBuilderModal();
         break;
       case 'copy-current-headers':
         copyCurrentHeaders(parseBooleanAttr(actionEl.dataset.isRequest));

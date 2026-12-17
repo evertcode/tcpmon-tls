@@ -2501,3 +2501,112 @@ test('buildReplayResponseView includes copy response action', () => {
   assert.ok(copyBtn);
   assert.equal(copyBtn.textContent, 'Copy response');
 });
+
+test('index.html mounts #status-banner outside #app-layout so toasts stay visible in Overview mode', () => {
+  const html = fs.readFileSync(path.resolve('src/main/resources/web/index.html'), 'utf8');
+  const statusIdx = html.indexOf('id="status-banner"');
+  const layoutIdx = html.indexOf('id="app-layout"');
+  const mainIdx = html.indexOf('id="main-content"');
+  assert.ok(statusIdx > 0, '#status-banner should exist in index.html');
+  assert.ok(layoutIdx > 0, '#app-layout should exist in index.html');
+  assert.ok(mainIdx > layoutIdx, '#main-content should remain inside #app-layout');
+  assert.ok(statusIdx < layoutIdx, '#status-banner should mount before #app-layout so hiding #app-layout does not hide toasts');
+});
+
+test('app.css uses flex-column shell layout instead of hardcoded 100vh - 65px viewport math', () => {
+  const css = fs.readFileSync(path.resolve('src/main/resources/web/styles/app.css'), 'utf8');
+  assert.equal(css.includes('100vh - 65px'), false, 'app.css should not hardcode calc(100vh - 65px)');
+  assert.match(css, /\.app\s*\{\s*height:\s*100vh;\s*overflow:\s*hidden;/);
+  assert.match(css, /\.app:has\(#app-layout:not\(\[hidden\]\)\)\s+#status-banner\s*\{[^}]*left:\s*calc\(var\(--sidebar-width\)\s*\+\s*12px\)/);
+});
+
+test('renderRouteHeader renders compact cross-route bar instead of large empty state when searchAllRoutes is active', () => {
+  const ctx = loadWebHelpers();
+  ctx.updateTopbarSubtitle = () => {};
+  ctx.patchState({
+    activeRoute: 'payments',
+    searchAllRoutes: true,
+    activeSession: 'sess-1',
+    activeExchangeIndex: 0,
+    requestFacets: { totalRequests: 12 },
+    requestRows: [{
+      sessionId: 'sess-1',
+      exchangeIndex: 0,
+      routeId: 'payments',
+      requestMethod: 'POST',
+      requestPath: '/v1/charges',
+      responseStatusCode: 201,
+      durationMs: 42
+    }],
+    allSessions: [{
+      sessionId: 'sess-1',
+      routeId: 'payments',
+      clientAddress: '127.0.0.1:5000',
+      responseStatusCode: 201,
+      durationMs: 42
+    }]
+  });
+
+  ctx.renderRouteHeader();
+
+  const header = ctx.document.getElementById('route-header');
+  const bar = header.querySelector('.cross-route-header-bar');
+  assert.ok(bar, 'should render compact .cross-route-header-bar');
+  assert.equal(header.querySelector('.empty-state'), null, 'should not render a large .empty-state in #route-header');
+  assert.match(bar.textContent, /Searching all routes/);
+  assert.match(bar.textContent, /Showing 1 of 12 matching requests/);
+  const backBtn = bar.querySelector('[data-action="exit-search-all-routes"]');
+  assert.ok(backBtn);
+  assert.equal(backBtn.textContent, 'Back to route');
+
+  const exchangeHeader = ctx.document.getElementById('exchange-header');
+  assert.ok(exchangeHeader.querySelector('.exchange-header'), 'should keep #exchange-header synced when a cross-route session is selected');
+});
+
+test('idle route and zero-route states avoid triple redundant empty-state boxes and expose actionable CTA', () => {
+  const ctx = loadWebHelpers();
+  ctx.updateTopbarSubtitle = () => {};
+
+  // Zero routes configured
+  ctx.patchState({
+    proxyConfig: { routes: [] },
+    activeRoute: null,
+    activeSession: null,
+    allSessions: [],
+    requestRows: [],
+    requestFacets: { totalRequests: 0 },
+    searchAllRoutes: false
+  });
+  ctx.renderRouteHeader();
+  ctx.renderRequestTable();
+  ctx.renderDetailEmpty('');
+  assert.equal(ctx.document.getElementById('route-header').children.length, 0);
+  const zeroRouteBtn = ctx.document.getElementById('request-table').querySelector('[data-action="open-add-route"]');
+  assert.ok(zeroRouteBtn, 'zero-route empty state should expose Add route CTA');
+  assert.equal(ctx.document.getElementById('request-table').querySelector('#request-search-all-routes'), null);
+  assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a duplicate empty state');
+
+  // Active route configured with 0 sessions
+  ctx.patchState({
+    proxyConfig: {
+      routes: [{
+        id: 'api',
+        listener: { host: '127.0.0.1', port: 9090 },
+        target: { host: '127.0.0.1', port: 8080 }
+      }]
+    },
+    activeRoute: 'api',
+    activeSession: null,
+    allSessions: [],
+    requestRows: [],
+    requestFacets: { totalRequests: 0 }
+  });
+  ctx.renderRouteHeader();
+  ctx.renderRequestTable();
+  ctx.renderDetailEmpty('');
+  assert.equal(ctx.document.getElementById('route-header').querySelector('.route-header-empty-hint'), null);
+  const newReqBtn = ctx.document.getElementById('request-table').querySelector('[data-action="open-request-builder"]');
+  assert.ok(newReqBtn, 'idle route empty state should expose New request CTA');
+  assert.match(ctx.document.getElementById('request-table').textContent, /127\.0\.0\.1:9090/);
+  assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
+});

@@ -69,14 +69,14 @@ Deliver an immediately noticeable structural improvement to `#main-content`: rep
   - `idle route and zero-route states avoid triple redundant empty-state boxes and expose actionable CTA`
 
 #### To-do Actions
-- [ ] Update [index.html](src/main/resources/web/index.html) to move `#status-banner` out of `#main-content` / `#app-layout` into `.app` (as an always-mounted live region) while preserving `.skip-link` targeting `#main-content`.
-- [ ] Refactor [app.css](src/main/resources/web/styles/app.css) shell rules (`.app`, `#app-layout`, `.sidebar`, `.content`, `#status-banner`) to use a flex-column height layout (`min-height: 0; flex: 1`) instead of hardcoded `calc(100vh - 65px)` so `.topbar` wrapping and `#config-panel-container` expansion never clip `#main-content`.
-- [ ] Update [app.js](src/main/resources/web/js/app.js) (`renderBanner`, `setActiveView`, `bindUiEvents`) to ensure `#status-banner` remains visible in Overview mode and wire the `"Back to route"` action (`exit-search-all-routes` or resetting `searchAllRoutes`).
-- [ ] Update [routes.js](src/main/resources/web/js/routes.js) (`renderRouteHeader`, `buildCrossRouteHeaderBar`, `buildRouteHeaderEmptyCard`) to render a compact cross-route summary bar when `searchAllRoutes` is active, keep `#exchange-header` synced when a cross-route session is selected, and remove redundant empty-hint copy when the workspace already displays the idle empty state.
-- [ ] Update [sessions.js](src/main/resources/web/js/sessions.js) and [details.js](src/main/resources/web/js/details.js) to consolidate zero-route and zero-traffic empty states into a single instructive state with direct `"New request"` / `"Add route"` actions instead of repeating three dashed boxes.
-- [ ] Add and update unit/DOM-harness tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering shell CSS, `#status-banner` visibility, compact cross-route bar, and consolidated empty states.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Update [index.html](src/main/resources/web/index.html) to move `#status-banner` out of `#main-content` / `#app-layout` into `.app` (as an always-mounted live region) while preserving `.skip-link` targeting `#main-content`.
+- [x] Refactor [app.css](src/main/resources/web/styles/app.css) shell rules (`.app`, `#app-layout`, `.sidebar`, `.content`, `#status-banner`) to use a flex-column height layout (`min-height: 0; flex: 1`) instead of hardcoded `calc(100vh - 65px)` so `.topbar` wrapping and `#config-panel-container` expansion never clip `#main-content`.
+- [x] Update [app.js](src/main/resources/web/js/app.js) (`renderBanner`, `setActiveView`, `bindUiEvents`) to ensure `#status-banner` remains visible in Overview mode and wire the `"Back to route"` action (`exit-search-all-routes` or resetting `searchAllRoutes`).
+- [x] Update [routes.js](src/main/resources/web/js/routes.js) (`renderRouteHeader`, `buildCrossRouteHeaderBar`, `buildRouteHeaderEmptyCard`) to render a compact cross-route summary bar when `searchAllRoutes` is active, keep `#exchange-header` synced when a cross-route session is selected, and remove redundant empty-hint copy when the workspace already displays the idle empty state.
+- [x] Update [sessions.js](src/main/resources/web/js/sessions.js) and [details.js](src/main/resources/web/js/details.js) to consolidate zero-route and zero-traffic empty states into a single instructive state with direct `"New request"` / `"Add route"` actions instead of repeating three dashed boxes.
+- [x] Add and update unit/DOM-harness tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering shell CSS, `#status-banner` visibility, compact cross-route bar, and consolidated empty states.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 

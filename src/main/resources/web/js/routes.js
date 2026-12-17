@@ -268,12 +268,44 @@ function renderRouteHeader() {
   const header = document.getElementById('route-header');
   const exchangeHeader = document.getElementById('exchange-header');
   if (getState('searchAllRoutes')) {
-    header.replaceChildren(buildEmptyState(
-      'Searching across all routes.',
-      'Results include sessions from every configured route. Click a result to open its route and continue from there.'
-    ));
-    exchangeHeader?.replaceChildren();
-    document.getElementById('exchange-notes')?.replaceChildren();
+    const requestRows = requestRowsForActiveRoute();
+    const facets = getState('requestFacets') || {};
+    const total = facets.totalRequests != null ? Number(facets.totalRequests) : requestRows.length;
+    const filterSummary = typeof activeFilterSummary === 'function' ? activeFilterSummary() : '';
+    header.replaceChildren(buildCrossRouteHeaderBar({
+      shown: requestRows.length,
+      total,
+      filterSummary,
+      canReturn: Boolean(getState('activeRoute'))
+    }));
+    const selectedSessionId = getState('activeSession');
+    const loadedSession = getState('lastLoadedSession');
+    const activeSession = resolveActiveSessionSummary(
+      getState('allSessions') || [],
+      requestRows,
+      selectedSessionId,
+      getState('activeExchangeIndex'),
+      loadedSession
+    );
+    const selection = buildActiveSelectionViewModel(activeSession, selectedSessionId, loadedSession);
+    const notesContainer = document.getElementById('exchange-notes');
+    if (selection.empty) {
+      exchangeHeader?.replaceChildren();
+      notesContainer?.replaceChildren();
+    } else {
+      const notesOpen = Boolean(getState('notesOpen'));
+      const actionsEl = (loadedSession && loadedSession.sessionId === selectedSessionId && typeof renderRequestActions === 'function')
+        ? renderRequestActions(loadedSession, getState('activeExchangeIndex') || 0)
+        : null;
+      exchangeHeader?.replaceChildren(buildExchangeHeader(selection, notesOpen, actionsEl));
+      if (notesContainer) {
+        if (notesOpen) {
+          notesContainer.replaceChildren(buildSessionNotesSection(selection.notes));
+        } else {
+          notesContainer.replaceChildren();
+        }
+      }
+    }
     updateTopbarSubtitle();
     return;
   }
@@ -753,6 +785,46 @@ function renderConfigPanel() {
   el.replaceChildren(buildConfigPanel(config));
 }
 
+function buildCrossRouteHeaderBar(summary = {}) {
+  const bar = document.createElement('section');
+  bar.className = 'route-card route-header-card cross-route-header-bar';
+
+  const copy = document.createElement('div');
+  copy.className = 'cross-route-header-copy';
+
+  const title = document.createElement('strong');
+  title.className = 'route-header-name';
+  title.textContent = 'Searching all routes';
+
+  const meta = document.createElement('span');
+  meta.className = 'cross-route-header-meta muted';
+  const shown = Number(summary.shown || 0);
+  const total = Number(summary.total || 0);
+  const filterPart = summary.filterSummary ? ` for ${summary.filterSummary}` : '';
+  if (total > 0) {
+    meta.textContent = shown < total
+      ? `Showing ${shown} of ${total} matching requests${filterPart}.`
+      : `Showing ${total} ${total === 1 ? 'request' : 'requests'} across all routes${filterPart}.`;
+  } else {
+    meta.textContent = `No matching requests across configured routes${filterPart}.`;
+  }
+  copy.append(title, meta);
+
+  const actions = document.createElement('div');
+  actions.className = 'cross-route-header-actions';
+  if (summary.canReturn !== false) {
+    const backBtn = document.createElement('button');
+    backBtn.type = 'button';
+    backBtn.className = 'utility';
+    backBtn.dataset.action = 'exit-search-all-routes';
+    backBtn.textContent = 'Back to route';
+    actions.appendChild(backBtn);
+  }
+
+  bar.append(copy, actions);
+  return bar;
+}
+
 function buildRouteHeaderEmptyCard(routeId, listenerAddr, targetAddr) {
   const card = document.createElement('section');
   card.className = 'route-card route-header-card route-header-card-empty';
@@ -762,10 +834,7 @@ function buildRouteHeaderEmptyCard(routeId, listenerAddr, targetAddr) {
       listenerAddress: listenerAddr,
       targetAddress: targetAddr,
       showExport: false
-    }),
-    buildRouteHeaderEmptyHint(listenerAddr
-      ? `Waiting for traffic on ${listenerAddr}${targetAddr ? ` -> ${targetAddr}` : ''}.`
-      : 'This route is configured, but the listener address is not available yet.')
+    })
   );
   return card;
 }

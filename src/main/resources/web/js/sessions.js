@@ -250,13 +250,40 @@ function renderRequestTable() {
       return;
     }
     let emptyContent;
-    if (searchAllRoutes) {
-      emptyContent = buildEmptyState('No traffic captured on any route yet.', 'Send a request through one of your routes to see it here.');
-    } else {
-      const listener = routeEndpointLabel(getState('activeRoute'), 'listener');
+    if (!searchAllRoutes && !getState('activeRoute')) {
+      const addRouteBtn = document.createElement('button');
+      addRouteBtn.type = 'button';
+      addRouteBtn.className = 'primary';
+      addRouteBtn.dataset.action = 'open-add-route';
+      addRouteBtn.textContent = 'Add route';
       emptyContent = buildEmptyState(
-        listener ? `No traffic captured on ${listener}.` : 'No traffic captured for this route yet.',
-        activeRouteCaptureHint()
+        'No proxy routes configured yet',
+        'Add a route to start intercepting and inspecting TCP/TLS traffic.',
+        addRouteBtn
+      );
+      container.replaceChildren(emptyContent);
+      return;
+    }
+    const newRequestBtn = document.createElement('button');
+    newRequestBtn.type = 'button';
+    newRequestBtn.className = 'primary';
+    newRequestBtn.dataset.action = 'open-request-builder';
+    newRequestBtn.textContent = 'New request';
+    if (searchAllRoutes) {
+      emptyContent = buildEmptyState(
+        'No traffic captured on any route yet.',
+        'Send a request through one of your routes or open Request Builder to capture traffic.',
+        newRequestBtn
+      );
+    } else {
+      const routeId = getState('activeRoute');
+      const listener = routeEndpointLabel(routeId, 'listener');
+      emptyContent = buildEmptyState(
+        routeId ? `No traffic captured on ${routeId} yet` : 'No traffic captured for this route yet',
+        listener
+          ? `Send a request to ${listener} or open Request Builder to capture traffic.`
+          : 'Send a request through this route or open Request Builder to capture traffic.',
+        newRequestBtn
       );
     }
     container.replaceChildren(toggleRow, emptyContent);

@@ -704,7 +704,7 @@ button.action-edit {
 #status-banner {
   position: fixed;
   top: 76px;
-  left: calc(var(--sidebar-width) + 12px);
+  left: 12px;
   right: 12px;
   z-index: 1200;
   display: flex;
@@ -834,6 +834,28 @@ button.action-edit {
   border: 0;
   border-radius: 0;
   border-bottom: 1px solid var(--border);
+}
+.cross-route-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.cross-route-header-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cross-route-header-meta {
+  font-size: var(--text-sm);
+}
+.cross-route-header-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-shrink: 0;
 }
 .route-header-top {
   display: flex;
@@ -2382,7 +2404,6 @@ textarea[aria-invalid="true"] {
 }
 
 .layout {
-  min-height: calc(100vh - 65px);
   width: 100%;
   overflow-x: clip;
 }
@@ -2394,9 +2415,6 @@ textarea[aria-invalid="true"] {
 }
 
 .sidebar {
-  position: sticky;
-  top: 65px;
-  height: calc(100vh - 65px);
   z-index: 1;
 }
 
@@ -3393,10 +3411,42 @@ kbd {
 }
 
 @media (min-width: 1181px) {
+  .app {
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  .topbar,
+  #config-panel-container {
+    flex: none;
+  }
+
+  .overview {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+  }
+
+  .layout {
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .sidebar {
+    height: 100%;
+    min-height: 0;
+  }
+
+  .app:has(#app-layout:not([hidden])) #status-banner {
+    left: calc(var(--sidebar-width) + 12px);
+  }
+
   .content {
     display: flex;
     flex-direction: column;
-    height: calc(100vh - 65px);
+    height: 100%;
+    min-height: 0;
     overflow: hidden;
   }
 

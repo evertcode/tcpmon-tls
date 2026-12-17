@@ -1238,7 +1238,12 @@ function renderDetailEmpty(message, hint = 'Select a route and captured request 
   clearInterceptHoldTimer();
   setState('activePendingIds', []);
   document.getElementById('exchange-intercept')?.replaceChildren();
-  document.getElementById('payloads').replaceChildren(buildEmptyState(message, hint));
+  const payloadsEl = document.getElementById('payloads');
+  if (message) {
+    payloadsEl.replaceChildren(buildEmptyState(message, hint));
+  } else {
+    payloadsEl.replaceChildren();
+  }
   document.getElementById('events-and-editor').replaceChildren();
 }
 
