@@ -1,0 +1,415 @@
+---
+name: "Next version (0.7.0): hardening, operability, inspection and WebSocket"
+description: "Secure-by-default control plane, bounded storage and proxy resources, health/metrics/export endpoints, richer UI inspection (time range, hex, diff) and WebSocket frame capture for tcpmon-tls 0.7.0."
+created_at: "2026-12-17T00:00:00Z"
+
+created_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.5"
+    reasoning_effort: "low"
+---
+
+# Next version (0.7.0): hardening, operability, inspection and WebSocket
+
+## 🎯 Goal
+
+Ship tcpmon-tls 0.7.0. The control plane should be secure by default and storage and proxy resources should be bounded. The release also adds health, metrics and export/import endpoints, new UI inspection tools (time range filter, hex view, exchange diff) and WebSocket frame capture.
+
+## 👀 Context
+
+No `AGENTS.md` exists. Conventions come from the existing code and [README.md](../../../README.md) ("Development" and "Current limitations" sections).
+
+- **Verification command**: `npm run test:all` (runs `npm run test:web` and `mvn -q test`). Build: `mvn -q package -DskipTests`.
+- **CLI and config**: [TcpMonTlsCommand.java](../../../src/main/java/com/cafeina/tcpmon/TcpMonTlsCommand.java) (picocli flags), [ProxyConfig.java](../../../src/main/java/com/cafeina/tcpmon/ProxyConfig.java), [UiConfig.java](../../../src/main/java/com/cafeina/tcpmon/UiConfig.java) (`host`, `port`, `enabled`, `apiToken`, `tlsMaterial`), [config/ConfigLoader.java](../../../src/main/java/com/cafeina/tcpmon/config/ConfigLoader.java).
+- **Control plane**: [web/ControlPlaneServer.java](../../../src/main/java/com/cafeina/tcpmon/web/ControlPlaneServer.java). It uses the JDK HttpServer with manual routing. `requireAuth()` compares the token with `String.equals`, and SSE runs on `/api/events`. [web/PayloadInspector.java](../../../src/main/java/com/cafeina/tcpmon/web/PayloadInspector.java) handles header and body parsing for the API.
+- **Proxy**: [proxy/TcpMonProxy.java](../../../src/main/java/com/cafeina/tcpmon/proxy/TcpMonProxy.java), [proxy/FrontendHandler.java](../../../src/main/java/com/cafeina/tcpmon/proxy/FrontendHandler.java) and [proxy/BackendHandler.java](../../../src/main/java/com/cafeina/tcpmon/proxy/BackendHandler.java). Today they have no timeouts, no connection limit and no capture cap.
+- **Persistence**: [session/SessionStore.java](../../../src/main/java/com/cafeina/tcpmon/session/SessionStore.java) is SQLite with `SCHEMA_VERSION = 15` and `migrateToVersionN` methods. Its tables are `sessions`, `session_events`, `routes`, `route_targets` and `session_exchanges`. There is no retention policy.
+- **Replay**: [replay/ReplayService.java](../../../src/main/java/com/cafeina/tcpmon/replay/ReplayService.java).
+- **Web UI** (vanilla JS, no build step): [src/main/resources/web/](../../../src/main/resources/web/). The main files are `index.html`, `styles/app.css`, `js/app.js` (SSE, keyboard), `js/sessions.js` (request table, filters), `js/details.js` (payload panels), `js/actions.js` (HAR export, cURL), `js/utils.js` (formatters) and `js/command-palette.js`.
+- **Tests**: [src/test/java/com/cafeina/tcpmon/](../../../src/test/java/com/cafeina/tcpmon/) (JUnit 5) and [src/test/js/web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs) (Node test runner).
+- **Container**: [Dockerfile](../../../Dockerfile) currently runs `--ui-host 0.0.0.0` as root with no HEALTHCHECK, and [docker-compose.yml](../../../docker-compose.yml) publishes port 8080.
+- **Release**: [CHANGELOG.md](../../../CHANGELOG.md), version in [pom.xml](../../../pom.xml). Pushing a tag triggers the GitHub release workflow.
+
+## 🪜 Phases
+
+### Phase 1: Mandatory API token on non-loopback hosts
+
+Close the open admin API exposed by the Docker image. When the control plane binds to a non-loopback host without a token, the app generates a random token and logs it once. The token can also come from an environment variable, and token comparison becomes constant-time.
+
+**Public contracts**
+
+- CLI / config: `TCPMON_UI_TOKEN` environment variable, used when `--ui-token` and the config value are absent.
+- `UiConfig`: new field `boolean apiTokenGenerated`.
+- `ControlPlaneServer.requireAuth(HttpExchange)`: uses `MessageDigest.isEqual`.
+- Log copy: `Control plane exposed on {host}:{port}; generated API token: {token}`.
+- Tests `TcpMonTlsCommandTest`:
+  - `reads ui token from TCPMON_UI_TOKEN when flag is absent`
+  - `cli flag token overrides environment token`
+  - `generates token when ui host is not loopback and no token is set`
+  - `does not generate token for loopback host`
+- Tests `ControlPlaneServerTest`:
+  - `rejects api request with wrong token of same length`
+  - `accepts cookie token after auth session`
+
+**To-do**
+
+- [ ] Add the environment variable fallback and token generation (`SecureRandom`, 32 bytes, base64url) in `TcpMonTlsCommand.toConfig`.
+- [ ] Switch `requireAuth` to constant-time comparison.
+- [ ] Log the generated token once at startup.
+- [ ] Update the README security section and the `docker-compose.yml` comment explaining `TCPMON_UI_TOKEN`.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 2: Origin check for mutating requests and CSP
+
+Block cross-site requests against mutating endpoints and add a Content Security Policy to the UI.
+
+**Public contracts**
+
+- `ControlPlaneServer`: `POST`, `PUT`, `PATCH` and `DELETE` on `/api/*` return `403 {"error":"Cross-origin request rejected"}` when the `Origin` header is present and differs from the control plane origin.
+- Response header on `GET /`: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'`. Move the inline theme bootstrap script in `index.html` to an asset or add its hash to the policy.
+- Tests `ControlPlaneServerTest`:
+  - `rejects mutating request with foreign origin`
+  - `accepts mutating request with same origin`
+  - `accepts mutating request without origin header`
+  - `serves index with content security policy header`
+
+**To-do**
+
+- [ ] Implement the origin check helper and apply it to mutating handlers.
+- [ ] Add the CSP header and make the inline bootstrap script compliant.
+- [ ] Manually check in the browser that the UI loads with no CSP violations.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 3: Sensitive header redaction
+
+Mask credentials in API responses and in the UI. Raw bytes stay in storage so replay keeps working.
+
+**Public contracts**
+
+- Config `ui.redactHeaders` (list). Default: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`. CLI flag `--ui-redact-headers` (comma separated; an empty value disables redaction).
+- `UiConfig`: new field `List<String> redactHeaders`.
+- `PayloadInspector`: new method `Map<String, Object> redact(Map<String, Object> inspected, Set<String> headerNames)`. Applies to session detail, exchange body and request rows responses.
+- UI copy: redacted header value shown as `••• (redacted)`, with tooltip `Hidden by ui.redactHeaders. Replay uses the original value.`
+- Tests `PayloadInspectorTest`:
+  - `redacts configured headers case insensitively`
+  - `keeps non sensitive headers untouched`
+  - `does not redact when list is empty`
+- Tests `ReplayServiceTest`:
+  - `replay uses original authorization header value`
+- Tests `web-helpers.test.mjs`:
+  - `renders redacted header placeholder`
+
+**To-do**
+
+- [ ] Add the config, CLI flag and defaults.
+- [ ] Apply redaction in the `ControlPlaneServer` response paths.
+- [ ] Render the redacted placeholder in `details.js`. Generated cURL keeps the placeholder.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 4: Health endpoint and container hardening
+
+Add an unauthenticated liveness endpoint and run the container as non-root with a HEALTHCHECK.
+
+**Public contracts**
+
+- `GET /api/health` (no auth): `200 {"status":"UP","version":"0.7.0-SNAPSHOT","uptimeSeconds":123}`.
+- `Dockerfile`: non-root `USER tcpmon` that owns `/app/sessions`, plus `HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1`.
+- Tests `ControlPlaneServerTest`:
+  - `health endpoint responds without token`
+  - `health endpoint reports version and uptime`
+
+**To-do**
+
+- [ ] Implement the health handler, exempt from `requireAuth`.
+- [ ] Update the Dockerfile and docker-compose, then build the image locally and confirm the container reports `healthy`.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 5: Session retention policy
+
+Bound `sessions.db` growth by age and session count.
+
+**Public contracts**
+
+- CLI / config: `--retention-max-age` (duration such as `7d` or `12h`; disabled by default), `--retention-max-sessions` (int; disabled by default). New `RetentionConfig(Duration maxAge, Integer maxSessions)` record in `ProxyConfig`.
+- `SessionStore.pruneSessions(Instant olderThan, Integer maxSessions): int`. Removes closed sessions with their events and exchanges and skips sessions that have pending intercepts.
+- `RetentionScheduler`: new class that runs the prune every minute.
+- SSE event `sessions-pruned` with `{ "count": n }`.
+- `GET /api/runtime` adds `retention: { maxAge, maxSessions, lastPrunedAt, lastPrunedCount }`.
+- UI copy in the Overview strip: `Retention: 7d · 10,000 sessions`, or `Retention: off`.
+- Tests `SessionStoreTest`:
+  - `prunes closed sessions older than max age`
+  - `prunes oldest sessions beyond max count`
+  - `does not prune sessions with pending intercepts`
+  - `prune removes events and exchanges in cascade`
+- Tests `TcpMonTlsCommandTest`:
+  - `parses retention durations`
+
+**To-do**
+
+- [ ] Add the config, CLI flags and duration parsing.
+- [ ] Implement `pruneSessions` and `RetentionScheduler`, and wire them in `TcpMonApplication`.
+- [ ] Emit the SSE event. The UI refreshes the list and overview when it arrives.
+- [ ] Show the retention policy in the Overview strip.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 6: Per-session capture cap
+
+Keep forwarding traffic, but stop persisting it once a session exceeds a byte budget.
+
+**Public contracts**
+
+- CLI / config: `--capture-max-bytes` (per session; for example `10MB`; disabled by default).
+- Database schema v16: `sessions.capture_truncated INTEGER NOT NULL DEFAULT 0` (`migrateToVersion16`).
+- `SessionStore.markCaptureTruncated(String sessionId)`. Lifecycle event `capture-truncated` with `{ "capturedBytes": n, "limitBytes": m }`.
+- API: session and request rows expose `captureTruncated: boolean`.
+- UI copy: badge `Capture truncated`, with tooltip `Traffic beyond {limit} was forwarded but not stored.`
+- Tests `SessionStoreTest`:
+  - `migrates schema to version 16`
+  - `marks session capture as truncated`
+- Tests `TcpMonProxyIntegrationTest`:
+  - `forwards full payload but stores only up to capture limit`
+
+**To-do**
+
+- [ ] Add the flag and size parsing.
+- [ ] Track captured bytes per session in `FrontendHandler` and `BackendHandler` and skip `recordPayloadAsync` beyond the cap.
+- [ ] Add the migration, the API field and the UI badge.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 7: Proxy timeouts and connection limit
+
+Protect the proxy against stuck and runaway connections.
+
+**Public contracts**
+
+- CLI / config: `--proxy-idle-timeout` (default `5m`), `--proxy-connect-timeout` (default `10s`), `--proxy-max-connections` (default unlimited). New `ProxyLimitsConfig` record in `ProxyConfig`.
+- Lifecycle events `idle-timeout` and `connection-rejected` (`{ "reason": "max-connections", "limit": n }`).
+- UI copy in the session status: `Closed: idle timeout`, `Rejected: connection limit reached`.
+- Tests `TcpMonProxyIntegrationTest`:
+  - `closes idle connection after idle timeout`
+  - `fails session when upstream connect times out`
+  - `rejects connections beyond max connections`
+
+**To-do**
+
+- [ ] Add `IdleStateHandler` and `CONNECT_TIMEOUT_MILLIS` in `TcpMonProxy`, plus an active-connection counter in `FrontendHandler`.
+- [ ] Record the lifecycle events and render their statuses in the UI.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 8: Prometheus metrics endpoint
+
+Expose proxy metrics for scraping.
+
+**Public contracts**
+
+- `GET /api/metrics` (requires the token when configured): `text/plain; version=0.0.4` with
+  - `tcpmon_connections_active{route}`
+  - `tcpmon_connections_total{route}`
+  - `tcpmon_bytes_total{route,direction}`
+  - `tcpmon_exchanges_total{route,status_class}`
+  - `tcpmon_pending_intercepts`
+  - `tcpmon_sessions_stored`
+- New class `web/MetricsRenderer` with `String render(MetricsSnapshot snapshot)`. New `MetricsSnapshot` record.
+- Tests `MetricsRendererTest`:
+  - `renders gauges and counters in prometheus text format`
+  - `escapes label values`
+  - `renders zero values when no traffic`
+- Tests `ControlPlaneServerTest`:
+  - `metrics endpoint requires token when configured`
+
+**To-do**
+
+- [ ] Collect counters in the proxy handlers. Keep them lock-free with `LongAdder`.
+- [ ] Implement `MetricsRenderer` and the endpoint.
+- [ ] Document a sample Prometheus scrape config in the README.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 9: Server-side session export and import
+
+Move captured sessions (including raw TCP) between tcpmon instances without loss.
+
+**Public contracts**
+
+- `GET /api/export?routeId=&from=&to=`: `application/json` attachment `tcpmon-export-{date}.json` with format `{ "format": "tcpmon-export/v1", "exportedAt", "sessions": [ { session, events: [ { ..., payloadBase64 } ] } ] }`.
+- `POST /api/import` (bundle body, up to 50 MB): `{ "imported": n, "skipped": m }`. Imported sessions get new ids and keep their original `routeId` when that route exists, otherwise `imported`.
+- `SessionStore.exportSessions(String routeId, Instant from, Instant to): ExportBundle` and `SessionStore.importSessions(ExportBundle bundle): ImportResult`. New records `ExportBundle` and `ImportResult`.
+- UI: palette commands and sidebar actions `Export sessions` and `Import sessions`. Toast `Imported {n} sessions ({m} skipped)`.
+- Tests `SessionStoreTest`:
+  - `export then import round trips payload bytes`
+  - `import assigns new session ids`
+  - `import rejects unknown format version`
+- Tests `ControlPlaneServerTest`:
+  - `export endpoint filters by route and time range`
+  - `import endpoint rejects oversized body`
+
+**To-do**
+
+- [ ] Implement the store methods, the endpoints and the per-endpoint body cap.
+- [ ] Add the UI actions and file picker.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 10: Time range filter and export of the filtered view
+
+Narrow the request table to a time window and export exactly what is shown.
+
+**Public contracts**
+
+- `GET /api/requests` and `GET /api/request-facets` accept `from` and `to` (ISO 8601). `SessionStore.listRequestRowsPaginated(...)` and `requestFacets(...)` gain `Instant from, Instant to` parameters.
+- UI copy: toolbar time selector with the options `Last 15 min`, `Last hour`, `Last 24 h`, `All time` and `Custom…`, and the button `Export filtered as HAR`. The selection persists in localStorage, and `Clear filters` resets it.
+- Tests `SessionStoreTest`:
+  - `filters request rows by time range`
+  - `facets respect time range`
+- Tests `web-helpers.test.mjs`:
+  - `builds request query with time range`
+  - `builds har from filtered rows only`
+
+**To-do**
+
+- [ ] Add the query parameters and SQL predicates on `session_exchanges.started_at`.
+- [ ] Add the toolbar control in `sessions.js` and `index.html` and the filtered HAR export in `actions.js`.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 11: Hex view for bodies
+
+Inspect binary and non-HTTP payloads byte by byte.
+
+**Public contracts**
+
+- `utils.js`: `formatHexDump(bytes: Uint8Array, startOffset = 0): string`, rendering 16 bytes per row as offset, hex and ASCII.
+- UI copy: the payload view toggle becomes `Pretty | Raw | Hex`. Binary bodies (non-text content type or invalid UTF-8) open in `Hex` by default. Bodies above 64 KiB show `Showing first 64 KiB` with a `Load all` action.
+- Tests `web-helpers.test.mjs`:
+  - `formats hex dump rows with offset hex and ascii`
+  - `replaces non printable bytes with dots`
+  - `detects binary payloads`
+
+**To-do**
+
+- [ ] Implement `formatHexDump` and binary detection.
+- [ ] Add the Hex mode in `details.js` and the body modal, with monospace styling in `app.css`.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 12: Compare two exchanges
+
+Show what changed between two requests (for example, original vs replay).
+
+**Public contracts**
+
+- `utils.js`: `diffLines(a: string, b: string): Array<{ type: 'equal' | 'added' | 'removed', text: string }>` (LCS based) and `diffHeaders(a, b)`.
+- UI copy: the request table supports multi-select of 2 rows (Cmd/Ctrl+click) and an action `Compare (2)`. The modal title is `Compare exchanges`, with tabs `Request` and `Response`. It uses headers diff plus body diff on pretty-printed JSON or XML. Palette command `Compare selected exchanges`.
+- Tests `web-helpers.test.mjs`:
+  - `diff lines marks added and removed lines`
+  - `diff headers reports changed values`
+  - `diff of identical bodies has only equal lines`
+
+**To-do**
+
+- [ ] Implement the diff helpers.
+- [ ] Add multi-select in `sessions.js` and a compare modal that reuses the shared modal chrome.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 13: WebSocket frame capture (happy path)
+
+Detect WebSocket upgrades and capture complete text and binary frames end to end.
+
+**Public contracts**
+
+- New class `proxy/WebSocketFrameParser` with `List<WebSocketFrame> feed(Direction direction, ByteBuf data)`. New record `WebSocketFrame(Direction direction, int opcode, boolean fin, long length, byte[] payload, Instant timestamp)`. Client payloads are unmasked.
+- Database schema v17: table `websocket_frames(id, session_id, seq, direction, opcode, fin, length, payload, ts)` with an index on `(session_id, seq)`.
+- `SessionStore.recordWebSocketFrame(String sessionId, WebSocketFrame frame)` and `SessionStore.listWebSocketFrames(String sessionId, int limit, Long afterSeq)`.
+- `GET /api/sessions/{id}/ws-frames?afterSeq=&limit=`. SSE event `ws-frame`.
+- UI copy: detail tab `Frames`, with columns `#`, `Direction`, `Type`, `Size` and `Time`, and a preview pane for the selected frame that uses Pretty, Raw or Hex. Session badge `WebSocket`.
+- Tests `WebSocketFrameParserTest`:
+  - `parses unmasked server text frame`
+  - `unmasks client text frame`
+  - `parses binary frame with 16 bit length`
+  - `parses frame with 64 bit length`
+- Tests `SessionStoreTest`:
+  - `migrates schema to version 17`
+- Tests `TcpMonProxyIntegrationTest`:
+  - `captures websocket frames after 101 upgrade`
+
+**To-do**
+
+- [ ] Detect `101 Switching Protocols` with `Upgrade: websocket` and switch the session to frame parsing.
+- [ ] Implement the parser, the persistence, the endpoint and the SSE event.
+- [ ] Add the Frames tab in `details.js`.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 14: WebSocket edge cases
+
+Make frame capture correct for real-world traffic.
+
+**Public contracts**
+
+- `WebSocketFrameParser` handles:
+  - frames split across TCP reads
+  - fragmented messages (continuation frames, reassembled into a message view)
+  - control frames (`ping`, `pong`, `close` with code and reason)
+  - `permessage-deflate` when negotiated in the handshake
+- UI copy: frame types `Text`, `Binary`, `Continuation`, `Ping`, `Pong`, `Close {code} {reason}`. Filter chips `All`, `Data` and `Control`. A `compressed` tag appears on frames that were inflated.
+- Tests `WebSocketFrameParserTest`:
+  - `buffers frame split across reads`
+  - `reassembles fragmented text message`
+  - `parses close frame code and reason`
+  - `parses ping and pong control frames`
+  - `inflates permessage deflate frames`
+  - `rejects control frame longer than 125 bytes as protocol error`
+
+**To-do**
+
+- [ ] Extend the parser state machine and the handshake extension detection.
+- [ ] Add the frame type rendering and filter chips in the UI.
+- [ ] Add the tests listed above.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 15: Release 0.7.0
+
+Document and version the release.
+
+**To-do**
+
+- [ ] Bump `pom.xml` to `0.7.0` (and any version string shown in the UI or health endpoint).
+- [ ] Add a `0.7.0` entry to `CHANGELOG.md` with Features and Fixes for phases 1 to 14.
+- [ ] Update `README.md`:
+  - new CLI flags and environment variables
+  - security defaults
+  - Docker usage with `TCPMON_UI_TOKEN`
+  - retention, limits, metrics and export/import
+  - "Current limitations" (WebSocket is now supported; HTTP/2 and incremental streaming remain)
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed until the user explicitly asks. Tagging (`v0.7.0`) triggers the release workflow.
+
+## ⏭️ Next step
+
+Implement Phase 1 (mandatory API token on non-loopback hosts) with `/implement-plan-phase`.
+
+Hardened, observable and WebSocket-ready, brought to you by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
