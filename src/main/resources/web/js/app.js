@@ -699,6 +699,9 @@ function bindUiEvents() {
       case 'copy-current-headers':
         copyCurrentHeaders(parseBooleanAttr(actionEl.dataset.isRequest));
         break;
+      case 'set-payload-layout':
+        setPayloadLayout(actionEl.dataset.layout);
+        break;
       case 'submit-structured-http':
         await submitStructuredHttp(actionEl.dataset.pendingId);
         break;
@@ -1174,6 +1177,7 @@ initializeTheme();
 initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
+initializePayloadLayout();
 initializeStaticButtonIcons();
 applyPlatformShortcutLabels();
 initWorkspaceSplitter();

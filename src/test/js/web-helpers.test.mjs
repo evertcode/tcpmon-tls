@@ -2808,3 +2808,75 @@ test('app.css defines 4-row .payload-card grid, >= 24px fold targets, 1-column .
   assert.equal(css.includes('.route-selection-panel'), false);
   assert.equal(css.includes('.tl-item'), false);
 });
+
+test('renderPayloads renders Side-by-side and Stacked layout switcher and applies stacked class', () => {
+  const ctx = loadWebHelpers();
+  const exchange = {
+    request: { direction: 'CLIENT_TO_TARGET', size: 12, decoded: { isHttp: true, startLine: 'GET / HTTP/1.1', headers: [], bodyText: '' } },
+    response: { direction: 'TARGET_TO_CLIENT', size: 24, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers: [], bodyText: 'ok' } }
+  };
+  ctx.setState('payloadLayout', 'split');
+  ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
+
+  const payloads = ctx.document.getElementById('payloads');
+  const buttons = payloads.querySelectorAll('.payload-layout-btn');
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].textContent, 'Side-by-side');
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(buttons[1].textContent, 'Stacked');
+  assert.equal(buttons[1].getAttribute('aria-pressed'), 'false');
+  assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), false);
+
+  ctx.setPayloadLayout('stacked');
+  assert.equal(ctx.getState('payloadLayout'), 'stacked');
+  assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), true);
+  assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
+});
+
+test('buildPayloadCard renders compact empty-body state without line-number gutter when body is empty', () => {
+  const ctx = loadWebHelpers();
+  const card = ctx.buildPayloadCard('Response', {
+    direction: 'TARGET_TO_CLIENT',
+    size: 40,
+    decoded: { isHttp: true, startLine: 'HTTP/1.1 204 No Content', headers: [], bodyText: '' }
+  }, 'TARGET_TO_CLIENT', { sessionId: 's-1', events: [] });
+
+  assert.equal(card.classList.contains('payload-card-compact'), true);
+  assert.equal(card.querySelector('.body-viewer'), null);
+  const emptyBody = card.querySelector('.payload-body-empty');
+  assert.ok(emptyBody);
+  assert.equal(emptyBody.textContent, 'No body captured');
+});
+
+test('buildPayloadCard omits HTTP Start line and Headers sections for non-HTTP TCP payloads', () => {
+  const ctx = loadWebHelpers();
+  const card = ctx.buildPayloadCard('Request', {
+    direction: 'CLIENT_TO_TARGET',
+    size: 16,
+    decoded: { isHttp: false, bodyText: 'PING 1234' }
+  }, 'CLIENT_TO_TARGET', { sessionId: 's-1', events: [] });
+
+  assert.equal(card.classList.contains('payload-card-raw'), true);
+  assert.equal(card.querySelector('.payload-details'), null);
+  assert.equal(card.querySelector('pre'), null);
+  assert.match(card.querySelector('.payload-header').textContent, /Raw TCP/);
+  assert.ok(card.querySelector('.body-viewer'));
+});
+
+test('buildPayloadBodySection displays format and transfer/content encoding chips when headers indicate JSON or gzip', () => {
+  const ctx = loadWebHelpers();
+  const body = '{"ok":true}';
+  const decoded = {
+    isHttp: true,
+    bodyText: body,
+    headers: [
+      { name: 'Content-Type', value: 'application/json' },
+      { name: 'Content-Encoding', value: 'gzip' },
+      { name: 'Transfer-Encoding', value: 'chunked' }
+    ]
+  };
+  const section = ctx.buildPayloadBodySection(body, true, false, false, 's-1', 0, decoded, true);
+  const chips = section.querySelectorAll('.payload-meta-chip').map(el => el.textContent);
+  assert.deepEqual(chips, ['JSON', 'gzip \u00b7 chunked']);
+});

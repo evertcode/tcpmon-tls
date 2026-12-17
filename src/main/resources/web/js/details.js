@@ -59,17 +59,76 @@ async function hydratePayloadBody(sessionId, exchangeIndex, payload, direction) 
   }
 }
 
+const PAYLOAD_LAYOUT_STORAGE_KEY = 'tcpmon-payload-layout';
+
+function initializePayloadLayout() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(PAYLOAD_LAYOUT_STORAGE_KEY);
+  } catch (_) {
+    stored = null;
+  }
+  setState('payloadLayout', stored === 'stacked' ? 'stacked' : 'split');
+}
+
+function setPayloadLayout(layout) {
+  const next = layout === 'stacked' ? 'stacked' : 'split';
+  setState('payloadLayout', next);
+  try {
+    localStorage.setItem(PAYLOAD_LAYOUT_STORAGE_KEY, next);
+  } catch (_) {
+    // Ignore storage errors and keep the in-memory layout preference.
+  }
+  const payloads = document.getElementById('payloads');
+  const grid = payloads?.querySelector('.payload-grid');
+  if (grid) {
+    grid.classList.toggle('payload-grid-stacked', next === 'stacked');
+  }
+  payloads?.querySelectorAll('.payload-layout-btn').forEach(btn => {
+    const active = btn.dataset.layout === next;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+function buildPayloadsLayoutBar(activeLayout = 'split') {
+  const bar = document.createElement('div');
+  bar.className = 'payloads-layout-bar';
+
+  const group = document.createElement('div');
+  group.className = 'payload-layout-switch';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', 'Payload layout');
+
+  for (const [value, label] of [['split', 'Side-by-side'], ['stacked', 'Stacked']]) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const isActive = activeLayout === value;
+    btn.className = `payload-layout-btn${isActive ? ' active' : ''}`;
+    btn.dataset.action = 'set-payload-layout';
+    btn.dataset.layout = value;
+    btn.setAttribute('aria-pressed', String(isActive));
+    btn.textContent = label;
+    group.appendChild(btn);
+  }
+
+  bar.appendChild(group);
+  return bar;
+}
+
 function renderPayloads(activeExchange, data) {
   const request = activeExchange.request || data.latestRequest;
   const response = activeExchange.response || data.latestResponse;
   const payloads = document.getElementById('payloads');
+  const layout = getState('payloadLayout') === 'stacked' ? 'stacked' : 'split';
   const children = [];
   const tlsPanel = buildTlsPanel(data);
   if (tlsPanel) {
     children.push(tlsPanel);
   }
+  children.push(buildPayloadsLayoutBar(layout));
   const grid = document.createElement('section');
-  grid.className = 'payload-grid';
+  grid.className = `payload-grid${layout === 'stacked' ? ' payload-grid-stacked' : ''}`;
   grid.append(
     buildPayloadCard('Request', request, 'CLIENT_TO_TARGET', data),
     buildPayloadCard('Response', response, 'TARGET_TO_CLIENT', data)
@@ -214,7 +273,7 @@ function buildTlsRow(key, value) {
   return row;
 }
 
-function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, mocked = false) {
+function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, mocked = false, isHttp = true) {
   const header = document.createElement('div');
   header.className = 'payload-header';
 
@@ -247,10 +306,17 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
     mockedBadge.title = "This response was served by the route's mock, not the target";
     right.appendChild(mockedBadge);
   }
-  const pill = document.createElement('span');
-  pill.className = 'pill route';
-  pill.textContent = humanizeDirection(direction);
-  right.appendChild(pill);
+  if (!isHttp) {
+    const rawBadge = document.createElement('span');
+    rawBadge.className = 'pill route';
+    rawBadge.textContent = 'Raw TCP';
+    right.appendChild(rawBadge);
+  } else {
+    const pill = document.createElement('span');
+    pill.className = 'pill route';
+    pill.textContent = humanizeDirection(direction);
+    right.appendChild(pill);
+  }
 
   header.append(left, right);
   return header;
@@ -601,17 +667,61 @@ function tokenizeXmlLine(text) {
   return tokens;
 }
 
+function detectBodyMetadata(decoded, viewerMode, hasBody) {
+  const formatLabel = !hasBody
+    ? ''
+    : viewerMode === 'json'
+      ? 'JSON'
+      : viewerMode === 'xml'
+        ? 'XML'
+        : 'Text';
+  const headers = Array.isArray(decoded?.headers) ? decoded.headers : [];
+  const encodings = [];
+  for (const h of headers) {
+    const name = String(h?.name || '').toLowerCase();
+    const val = String(h?.value || '').toLowerCase();
+    if (name === 'content-encoding') {
+      for (const token of val.split(',').map(v => v.trim()).filter(Boolean)) {
+        if (token !== 'identity' && !encodings.includes(token)) encodings.push(token);
+      }
+    } else if (name === 'transfer-encoding' && val.includes('chunked') && !encodings.includes('chunked')) {
+      encodings.push('chunked');
+    }
+  }
+  return {
+    formatLabel,
+    encodingLabel: encodings.join(' \u00b7 ')
+  };
+}
+
 function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, hasHeaders = false) {
   const body = document.createElement('div');
   body.className = 'payload-body';
   const viewerMode = detectBodyViewerMode(decoded || {});
+  const meta = detectBodyMetadata(decoded || {}, viewerMode, hasBody);
 
   const head = document.createElement('div');
   head.className = 'payload-body-head';
+
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'payload-body-title';
   const label = document.createElement('span');
   label.className = 'label';
   label.textContent = 'Body';
-  head.appendChild(label);
+  titleWrap.appendChild(label);
+  if (meta.formatLabel) {
+    const formatChip = document.createElement('span');
+    formatChip.className = 'payload-meta-chip';
+    formatChip.textContent = meta.formatLabel;
+    titleWrap.appendChild(formatChip);
+  }
+  if (meta.encodingLabel) {
+    const encChip = document.createElement('span');
+    encChip.className = 'payload-meta-chip';
+    encChip.textContent = meta.encodingLabel;
+    titleWrap.appendChild(encChip);
+  }
+  head.appendChild(titleWrap);
 
   const toolbar = document.createElement('div');
   toolbar.className = 'payload-body-toolbar';
@@ -626,6 +736,14 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
   }
   if (toolbar.children.length) {
     head.appendChild(toolbar);
+  }
+
+  if (!hasBody && !bodyTruncated) {
+    const empty = document.createElement('div');
+    empty.className = 'payload-body-empty muted';
+    empty.textContent = 'No body captured';
+    body.append(head, empty);
+    return body;
   }
 
   const viewer = buildBodyViewer(bodyText, viewerMode, isRequest ? 'Request body' : 'Response body');
@@ -679,6 +797,7 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
   const article = document.createElement('article');
   article.className = 'payload-card';
   if (!payload) {
+    article.classList.add('payload-card-compact');
     const emptyMessage = title === 'Response'
       ? responseEmptyMessage(data)
       : `No ${title.toLowerCase()} payload captured yet.`;
@@ -689,6 +808,7 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     return article;
   }
   const decoded = payload.decoded || {};
+  const isHttp = decoded.isHttp !== false;
   const headers = Array.isArray(decoded.headers) ? decoded.headers : [];
   const bodyText = formatBody(decoded);
   const hasBody = Boolean(bodyText);
@@ -699,13 +819,24 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
   const exchangeIndex = getState('activeExchangeIndex') || 0;
   const responseTtfb = data && Array.isArray(data.events) ? calcTtfb(data.events) : null;
   const ttfb = title === 'Response' ? responseTtfb : null;
+  if (!hasBody && !bodyTruncated) {
+    article.classList.add('payload-card-compact');
+  }
+  if (!isHttp) {
+    article.classList.add('payload-card-raw');
+    article.append(
+      buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), false),
+      buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false)
+    );
+    return article;
+  }
   article.append(
-    buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked)),
+    buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), true),
     buildStartLineSection(decoded.startLine || 'No HTTP start line', { showTtfbSpacer: isRequest && responseTtfb != null })
   );
   article.append(
     buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded),
-    buildPayloadBodySection(bodyText || 'No body captured', hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0)
+    buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0)
   );
   return article;
 }

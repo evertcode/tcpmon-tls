@@ -47,6 +47,7 @@ window.uiState = {
   requestSortKey: null,
   requestSortDirection: 'desc',
   tableDensity: 'comfortable',
+  payloadLayout: 'split',
   paletteOpen: false,
   payloadHeadersExpanded: {
     Request: true,

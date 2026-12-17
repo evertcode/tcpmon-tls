@@ -9,6 +9,16 @@ created_by:
     name: "Gemini 4 Neon"
     version: "4"
     reasoning_effort: "medium"
+
+implemented_by:
+  tool: "Antigravity"
+  model:
+    name: "Gemini 4 Neon"
+    version: "4"
+    reasoning_effort: "medium"
+
+last_implementation_at: "2026-12-17T18:01:00Z"
+has_completed_all_phases: "false"
 ---
 
 # Improve Request and Response Panels UI/UX
@@ -66,13 +76,13 @@ Improve the macro reading experience of `#payloads` right away: add a persisted 
   - `buildPayloadBodySection displays format and transfer/content encoding chips when headers indicate JSON or gzip`
 
 #### To-do Actions
-- [ ] Add `payloadLayout: 'split'` to `window.uiState` in [state.js](src/main/resources/web/js/state.js) and add `initializePayloadLayout()` / `setPayloadLayout(layout)` backed by `localStorage['tcpmon-payload-layout']` in [details.js](src/main/resources/web/js/details.js), wired in [app.js](src/main/resources/web/js/app.js).
-- [ ] Add a compact `buildPayloadsLayoutBar()` (`Side-by-side` | `Stacked` segmented toggle with `aria-pressed`) in [details.js](src/main/resources/web/js/details.js) rendered above `.payload-grid`, and apply `.payload-grid-stacked` (`grid-template-columns: 1fr`) in [app.css](src/main/resources/web/styles/app.css).
-- [ ] Update `.payload-card` and `.body-viewer-scroll` in [app.css](src/main/resources/web/styles/app.css) so empty/bodyless cards (`.payload-card-compact`) do not force `min-height: 420px`, and fix `@media (max-width: 760px)` so `.payload-body-toolbar button` wraps horizontally instead of stacking at `width: 100%`.
-- [ ] Update `buildPayloadCard()` and `buildPayloadBodySection()` in [details.js](src/main/resources/web/js/details.js) to: render a clean `.payload-body-empty` state when `!hasBody` (instead of a 1-line `.body-viewer`), omit `Start line` and `Headers` sections when `decoded.isHttp === false` (marking the card with a `Raw TCP` pill), and show format/encoding chips (`detectBodyMetadata(decoded)`).
-- [ ] Add unit tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering layout toggle, empty-body state, non-HTTP payload rendering, and format/encoding chips.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `payloadLayout: 'split'` to `window.uiState` in [state.js](src/main/resources/web/js/state.js) and add `initializePayloadLayout()` / `setPayloadLayout(layout)` backed by `localStorage['tcpmon-payload-layout']` in [details.js](src/main/resources/web/js/details.js), wired in [app.js](src/main/resources/web/js/app.js).
+- [x] Add a compact `buildPayloadsLayoutBar()` (`Side-by-side` | `Stacked` segmented toggle with `aria-pressed`) in [details.js](src/main/resources/web/js/details.js) rendered above `.payload-grid`, and apply `.payload-grid-stacked` (`grid-template-columns: 1fr`) in [app.css](src/main/resources/web/styles/app.css).
+- [x] Update `.payload-card` and `.body-viewer-scroll` in [app.css](src/main/resources/web/styles/app.css) so empty/bodyless cards (`.payload-card-compact`) do not force `min-height: 420px`, and fix `@media (max-width: 760px)` so `.payload-body-toolbar button` wraps horizontally instead of stacking at `width: 100%`.
+- [x] Update `buildPayloadCard()` and `buildPayloadBodySection()` in [details.js](src/main/resources/web/js/details.js) to: render a clean `.payload-body-empty` state when `!hasBody` (instead of a 1-line `.body-viewer`), omit `Start line` and `Headers` sections when `decoded.isHttp === false` (marking the card with a `Raw TCP` pill), and show format/encoding chips (`detectBodyMetadata(decoded)`).
+- [x] Add unit tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering layout toggle, empty-body state, non-HTTP payload rendering, and format/encoding chips.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -144,6 +154,6 @@ Bring full DevTools inspection controls to both inline `.body-viewer` instances 
 
 ## Next step
 
-Implement Phase 1 to add the `Side-by-side` / `Stacked` payload layout toggle, adaptive empty-card height, clean empty-body and non-HTTP TCP rendering, and format/encoding chips.
+Implement Phase 2 to add header count badges, header-scoped `Copy headers`, inline header filtering for 6+ headers, readable header-name wrapping, and per-row copy buttons with inline feedback.
 
-Payload inspection engineered for velocity by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Payload layout sharpened for DevTools velocity by 🧩 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
