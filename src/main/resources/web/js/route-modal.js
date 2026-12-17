@@ -255,8 +255,8 @@ function updateRouteModalSummary() {
   if (!summary) return;
 
   const routeId = routeModalFieldValue('rm-id');
-  const listener = buildRouteEndpointSummary('rm-listener-host', 'rm-listener-port', '0.0.0.0', '...');
-  const target = buildRouteEndpointSummary('rm-target-host', 'rm-target-port', 'target host', '...');
+  const listener = buildRouteEndpointSummary('rm-listener-host', 'rm-listener-port', '127.0.0.1', '\u2026');
+  const target = buildRouteEndpointSummary('rm-target-host', 'rm-target-port', '\u2026', '\u2026');
   const listenerTransport = routeModalFieldValue('rm-listener-transport', 'PLAIN');
   const targetTransport = routeModalFieldValue('rm-target-transport', 'PLAIN');
 
@@ -297,7 +297,7 @@ function openAddRouteModal() {
   document.getElementById('route-modal-title').textContent = 'Add Route';
   document.getElementById('rm-id').value = '';
   document.getElementById('rm-id').disabled = false;
-  document.getElementById('rm-listener-host').value = '0.0.0.0';
+  document.getElementById('rm-listener-host').value = '127.0.0.1';
   document.getElementById('rm-listener-port').value = '';
   document.getElementById('rm-listener-transport').value = 'PLAIN';
   document.getElementById('listener-tls-fields').style.display = 'none';
@@ -364,7 +364,7 @@ function openAddRouteModal() {
 
 function populateRouteForm(route, options = {}) {
   const preserveSecrets = options.preserveSecrets !== false;
-  document.getElementById('rm-listener-host').value = route.listener.host || '0.0.0.0';
+  document.getElementById('rm-listener-host').value = route.listener.host || '127.0.0.1';
   document.getElementById('rm-listener-port').value = options.clearListenerPort ? '' : (route.listener.port || '');
   const listenerTransport = route.listener.transport || 'PLAIN';
   document.getElementById('rm-listener-transport').value = listenerTransport;
@@ -558,7 +558,7 @@ function buildRoutePayload() {
   const payload = {
     id: document.getElementById('rm-id').value.trim(),
     listener: {
-      host: document.getElementById('rm-listener-host').value.trim() || '0.0.0.0',
+      host: document.getElementById('rm-listener-host').value.trim() || '127.0.0.1',
       port: parseInt(document.getElementById('rm-listener-port').value, 10),
       transport: listenerTransport
     },
@@ -785,7 +785,7 @@ async function confirmDeleteRoute(routeId) {
   const modal = document.getElementById('confirm-modal');
   modal.style.display = 'flex';
   modal.removeAttribute('aria-hidden');
-  setTimeout(() => confirmBtn.focus(), 50);
+  setTimeout(() => document.getElementById('confirm-modal-cancel-btn')?.focus(), 50);
 }
 
 function closeConfirmModal() {

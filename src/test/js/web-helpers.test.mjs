@@ -333,9 +333,9 @@ test('formatDuration renders timing classes and placeholders', () => {
 
   assert.equal(ctx.formatDuration(null), '<span class="muted">—</span>');
   assert.equal(ctx.formatDuration('oops'), '<span class="muted">—</span>');
-  assert.equal(ctx.formatDuration(150), '<span class="timing-fast">150 ms</span>');
-  assert.equal(ctx.formatDuration(750), '<span class="timing-medium">750 ms</span>');
-  assert.equal(ctx.formatDuration(1500), '<span class="timing-slow">1.5 s</span>');
+  assert.equal(ctx.formatDuration(150), '<span class="latency-neutral">150 ms</span>');
+  assert.equal(ctx.formatDuration(750), '<span class="latency-warn">750 ms</span>');
+  assert.equal(ctx.formatDuration(2500), '<span class="latency-danger">2.5 s</span>');
 });
 
 test('formatBytes renders bytes, kilobytes and megabytes', () => {
@@ -1134,22 +1134,118 @@ test('sortRequestRows keeps a stable order for equal keys', () => {
   );
 });
 
-test('latencyLevel classifies a duration against the thresholds', () => {
+test('latencyToneForMs returns neutral, warn and danger at thresholds', () => {
   const ctx = loadWebHelpers();
 
-  assert.equal(ctx.latencyLevel(0), 'fast');
-  assert.equal(ctx.latencyLevel(299), 'fast');
-  assert.equal(ctx.latencyLevel(300), 'moderate');
-  assert.equal(ctx.latencyLevel(999), 'moderate');
-  assert.equal(ctx.latencyLevel(1000), 'slow');
-  assert.equal(ctx.latencyLevel(5000), 'slow');
-  assert.equal(ctx.latencyLevel(null), null);
-  assert.equal(ctx.latencyLevel('oops'), null);
+  assert.equal(ctx.latencyToneForMs(0), 'neutral');
+  assert.equal(ctx.latencyToneForMs(499), 'neutral');
+  assert.equal(ctx.latencyToneForMs(500), 'warn');
+  assert.equal(ctx.latencyToneForMs(1999), 'warn');
+  assert.equal(ctx.latencyToneForMs(2000), 'danger');
+  assert.equal(ctx.latencyToneForMs(null), null);
+  assert.equal(ctx.latencyToneForMs('oops'), null);
 
-  assert.equal(ctx.latencyClass(50), 'timing-fast');
-  assert.equal(ctx.latencyClass(500), 'timing-medium');
-  assert.equal(ctx.latencyClass(2000), 'timing-slow');
+  assert.equal(ctx.latencyClass(50), 'latency-neutral');
+  assert.equal(ctx.latencyClass(500), 'latency-warn');
+  assert.equal(ctx.latencyClass(2000), 'latency-danger');
   assert.equal(ctx.latencyClass(null), 'muted');
+  assert.equal(ctx.durationMetricClass(120), '');
+  assert.equal(ctx.durationMetricClass(800), 'stat-warn');
+  assert.equal(ctx.durationMetricClass(3000), 'stat-danger');
+});
+
+test('filtered empty state keeps the filter toolbar', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({
+    requestRows: [],
+    requestFacets: { totalRequests: 4, methods: ['GET'], statusCodes: ['200'] },
+    requestSearchValue: 'nothing-matches',
+    requestMethodFilterValue: '',
+    requestStatusCodeFilterValue: '',
+    searchAllRoutes: false,
+    activeSession: 's-1',
+    activeExchangeIndex: 0
+  });
+
+  ctx.renderRequestTable();
+  const container = ctx.document.getElementById('request-table');
+  const search = container.querySelector('#request-search');
+  assert.ok(search, 'search input stays visible');
+  assert.equal(search.value, 'nothing-matches');
+  assert.ok(container.querySelector('#request-method-filter'));
+  assert.match(container.textContent, /No requests match/);
+
+  assert.equal(ctx.clearSelectionIfFilteredOut(), true);
+  assert.equal(ctx.getState('activeSession'), null);
+  assert.match(ctx.document.getElementById('payloads').textContent, /hidden by the current filters/);
+  assert.doesNotMatch(ctx.document.getElementById('payloads').textContent, /Select a route/);
+});
+
+test('palette options expose role option and active descendant', () => {
+  const ctx = loadWebHelpers();
+  const input = ctx.document.getElementById('command-palette-input');
+  input.value = '';
+
+  ctx.renderPaletteResults();
+  const options = ctx.document.getElementById('command-palette-list').querySelectorAll('.palette-item');
+  assert.ok(options.length > 1);
+  assert.equal(options[0].getAttribute('role'), 'option');
+  assert.equal(options[0].getAttribute('aria-selected'), 'true');
+  assert.equal(options[1].getAttribute('aria-selected'), 'false');
+  assert.equal(input.getAttribute('aria-activedescendant'), options[0].id);
+
+  ctx.movePaletteSelection(1);
+  assert.equal(options[0].getAttribute('aria-selected'), 'false');
+  assert.equal(options[1].getAttribute('aria-selected'), 'true');
+  assert.equal(input.getAttribute('aria-activedescendant'), options[1].id);
+});
+
+test('livePendingEvents ignores payloads that were dropped or released', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', pendingId: 'p-1' },
+    { type: 'PAYLOAD', pendingId: 'p-2' },
+    { type: 'PENDING_DROPPED', details: { pendingId: 'p-1' } }
+  ];
+
+  assert.deepEqual(Array.from(ctx.livePendingEvents({ events, pendingPayloads: [] }), e => e.pendingId), []);
+  assert.deepEqual(Array.from(ctx.livePendingEvents({ events, pendingPayloads: [{ pendingId: 'p-2' }] }), e => e.pendingId), ['p-2']);
+  assert.deepEqual(Array.from(ctx.livePendingEvents({ events }), e => e.pendingId), ['p-2']);
+});
+
+test('humanizeDirection maps CLIENT_TO_TARGET and TARGET_TO_CLIENT', () => {
+  const ctx = loadWebHelpers();
+
+  assert.equal(ctx.humanizeDirection('CLIENT_TO_TARGET'), 'Client \u2192 Target');
+  assert.equal(ctx.humanizeDirection('TARGET_TO_CLIENT'), 'Target \u2192 Client');
+  assert.equal(ctx.humanizeDirection('OTHER'), 'OTHER');
+});
+
+test('pluralize chunk count', () => {
+  const ctx = loadWebHelpers();
+
+  assert.equal(ctx.pluralizeChunks(1), '1 chunk');
+  assert.equal(ctx.pluralizeChunks(3), '3 chunks');
+  assert.equal(ctx.pluralizeChunks(0), '0 chunks');
+});
+
+test('error status persists until dismissed', () => {
+  const ctx = loadWebHelpers();
+
+  assert.equal(ctx.statusDismissDelay('error'), 0);
+  assert.equal(ctx.statusDismissDelay('success'), 5000);
+
+  let dismissed = 0;
+  const banner = ctx.buildStatusBanner({ type: 'error', text: 'Route failed' }, () => { dismissed += 1; });
+  assert.equal(banner.getAttribute('role'), 'alert');
+  const button = banner.children[1];
+  assert.equal(button.getAttribute('aria-label'), 'Dismiss notification');
+  assert.match(button.textContent, /Dismiss/);
+  button.listeners.click();
+  assert.equal(dismissed, 1);
+
+  const ok = ctx.buildStatusBanner({ type: 'success', text: 'Saved' }, null);
+  assert.equal(ok.getAttribute('role'), 'status');
 });
 
 test('buildRequestTableElement applies the compact density class', () => {

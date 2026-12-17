@@ -18,21 +18,11 @@ function renderBanner() {
     fragments.push(banner);
   }
   if (statusMessage) {
-    const banner = document.createElement('div');
-    banner.className = `banner ${statusMessage.type}`;
-    const closeBtn = document.createElement('button');
-    closeBtn.className = 'banner-close';
-    closeBtn.textContent = '✕';
-    closeBtn.setAttribute('aria-label', 'Dismiss notification');
-    closeBtn.addEventListener('click', () => {
+    fragments.push(buildStatusBanner(statusMessage, () => {
       clearBannerTimer();
       setState('statusMessage', null);
       renderBanner();
-    });
-    const text = document.createElement('span');
-    text.textContent = statusMessage.text;
-    banner.append(closeBtn, text);
-    fragments.push(banner);
+    }));
   }
   if (!fragments.length) {
     el.replaceChildren();
@@ -698,7 +688,7 @@ function setStatus(type, text) {
     subtitle: false,
     detail: Boolean(activeSession)
   });
-  const delay = type === 'success' ? 5000 : type === 'error' ? 10000 : 0;
+  const delay = statusDismissDelay(type);
   if (delay > 0) {
     setState('statusMessageDismissTimer', setTimeout(() => {
       setState('statusMessageDismissTimer', null);
@@ -953,6 +943,12 @@ function updateTopbarSubtitle() {
   }
 }
 
+function showInitialLoadingState() {
+  document.getElementById('route-header')?.replaceChildren(buildSkeleton('payload', 2));
+  showRequestTableSkeleton();
+  document.getElementById('payloads')?.replaceChildren(buildSkeleton('payload', 3));
+}
+
 async function initApp() {
   try {
     await refreshSessions(false);
@@ -984,4 +980,5 @@ initializeTableDensity();
 initializeStaticButtonIcons();
 initWorkspaceSplitter();
 applyActiveView();
+showInitialLoadingState();
 initApp();

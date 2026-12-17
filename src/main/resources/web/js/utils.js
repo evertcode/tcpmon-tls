@@ -207,25 +207,58 @@ function formatTime(value) {
   return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 }
 
-const LATENCY_MODERATE_MS = 300;
-const LATENCY_SLOW_MS = 1000;
-const LATENCY_LEVEL_CLASS = {
-  fast: 'timing-fast',
-  moderate: 'timing-medium',
-  slow: 'timing-slow'
+const LATENCY_WARN_MS = 500;
+const LATENCY_DANGER_MS = 2000;
+const LATENCY_TONE_CLASS = {
+  neutral: 'latency-neutral',
+  warn: 'latency-warn',
+  danger: 'latency-danger'
 };
 
-function latencyLevel(durationMs) {
-  if (durationMs == null) return null;
+/** Latency is neutral by default and only gets a color once it is slow enough to matter. */
+function latencyToneForMs(durationMs) {
+  if (durationMs == null || durationMs === '') return null;
   const value = Number(durationMs);
   if (Number.isNaN(value)) return null;
-  if (value >= LATENCY_SLOW_MS) return 'slow';
-  if (value >= LATENCY_MODERATE_MS) return 'moderate';
-  return 'fast';
+  if (value >= LATENCY_DANGER_MS) return 'danger';
+  if (value >= LATENCY_WARN_MS) return 'warn';
+  return 'neutral';
 }
 
 function latencyClass(durationMs) {
-  return LATENCY_LEVEL_CLASS[latencyLevel(durationMs)] || 'muted';
+  return LATENCY_TONE_CLASS[latencyToneForMs(durationMs)] || 'muted';
+}
+
+function humanizeDirection(direction) {
+  const labels = { CLIENT_TO_TARGET: 'Client \u2192 Target', TARGET_TO_CLIENT: 'Target \u2192 Client' };
+  return labels[direction] || String(direction || '');
+}
+
+function pluralizeChunks(count) {
+  const value = Number(count) || 0;
+  return value === 1 ? '1 chunk' : `${value} chunks`;
+}
+
+function statusDismissDelay(type) {
+  // Errors stay until the user dismisses them; only confirmations fade on their own.
+  return type === 'success' ? 5000 : 0;
+}
+
+function buildStatusBanner(message, onDismiss) {
+  const banner = document.createElement('div');
+  banner.className = `banner ${message.type}`;
+  banner.setAttribute('role', message.type === 'error' ? 'alert' : 'status');
+  const text = document.createElement('span');
+  text.className = 'banner-text';
+  text.textContent = message.text;
+  const dismiss = document.createElement('button');
+  dismiss.type = 'button';
+  dismiss.className = 'utility banner-close';
+  dismiss.setAttribute('aria-label', 'Dismiss notification');
+  setButtonContent(dismiss, 'Dismiss', 'close');
+  if (onDismiss) dismiss.addEventListener('click', onDismiss);
+  banner.append(text, dismiss);
+  return banner;
 }
 
 function formatDuration(ms) {

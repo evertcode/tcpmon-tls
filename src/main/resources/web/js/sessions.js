@@ -167,6 +167,49 @@ function buildAllRoutesToggleRow(checked) {
   return row;
 }
 
+function buildRequestToolbar(searchVal, hasActiveFilters) {
+  const toolbar = document.createElement('div');
+  toolbar.className = 'request-toolbar';
+
+  const searchInput = document.createElement('input');
+  searchInput.id = 'request-search';
+  searchInput.type = 'search';
+  searchInput.value = searchVal || '';
+  searchInput.placeholder = 'Filter path, host, header, or client';
+  searchInput.setAttribute('aria-label', 'Filter requests');
+  toolbar.appendChild(searchInput);
+
+  const methodFilter = buildSelectElement('request-method-filter', renderMethodOptions());
+  methodFilter.setAttribute('aria-label', 'Method');
+  const statusCodeFilter = buildSelectElement('request-status-code-filter', renderStatusCodeOptions());
+  statusCodeFilter.setAttribute('aria-label', 'Response status');
+  const pageSizeFilter = buildSelectElement('request-page-size', renderPageSizeOptions());
+  pageSizeFilter.setAttribute('aria-label', 'Page size');
+  const densityFilter = buildSelectElement('request-density', renderDensityOptions());
+  densityFilter.setAttribute('aria-label', 'Row density');
+  toolbar.append(methodFilter, statusCodeFilter, pageSizeFilter, densityFilter);
+
+  if (hasActiveFilters) {
+    const clearBtn = document.createElement('button');
+    clearBtn.className = 'utility';
+    clearBtn.textContent = 'Clear filters';
+    clearBtn.dataset.action = 'clear-request-filters';
+    toolbar.appendChild(clearBtn);
+  }
+  return toolbar;
+}
+
+/** Re-rendering replaces the search input, so carry focus and caret over to the new one. */
+function restoreRequestSearchFocus(hadFocus, caret) {
+  if (!hadFocus) return;
+  const input = document.getElementById('request-search');
+  if (!input || typeof input.focus !== 'function') return;
+  input.focus();
+  if (typeof input.setSelectionRange === 'function' && caret != null) {
+    input.setSelectionRange(caret, caret);
+  }
+}
+
 function renderRequestTable() {
   const requestRows = requestRowsForActiveRoute();
   const container = document.getElementById('request-table');
@@ -176,23 +219,37 @@ function renderRequestTable() {
   const hasActiveFilters = Boolean(searchVal || methodVal || statusVal);
   const searchAllRoutes = getState('searchAllRoutes');
   const toggleRow = buildAllRoutesToggleRow(searchAllRoutes);
+  const focused = document.activeElement;
+  const searchHadFocus = Boolean(focused && focused.id === 'request-search');
+  const caret = searchHadFocus ? focused.selectionStart : null;
 
   if (!requestRows.length) {
     const facets = getState('requestFacets');
     const total = facets ? Number(facets.totalRequests || 0) : 0;
-    let emptyContent;
-    if (total > 0) {
+    if (total > 0 || hasActiveFilters) {
+      // Filters are what produced the empty result, so keep them on screen to adjust.
       const clearBtn = document.createElement('button');
       clearBtn.className = 'utility';
       clearBtn.textContent = 'Clear filters';
       clearBtn.dataset.action = 'clear-request-filters';
       const filterSummary = activeFilterSummary();
-      emptyContent = buildEmptyState(
-        filterSummary ? `No requests match ${filterSummary}.` : 'No requests match the current filters.',
-        'Clear filters or broaden the search query.',
-        clearBtn
+      const card = document.createElement('section');
+      card.className = 'table-card';
+      card.append(
+        buildRequestToolbar(searchVal, hasActiveFilters),
+        buildEmptyState(
+          filterSummary ? `No requests match ${filterSummary}.` : 'No requests match the current filters.',
+          'Broaden the search, or use Clear filters above.',
+          // The toolbar already carries Clear filters whenever a filter is active.
+          hasActiveFilters ? undefined : clearBtn
+        )
       );
-    } else if (searchAllRoutes) {
+      container.replaceChildren(toggleRow, card);
+      restoreRequestSearchFocus(searchHadFocus, caret);
+      return;
+    }
+    let emptyContent;
+    if (searchAllRoutes) {
       emptyContent = buildEmptyState('No traffic captured on any route yet.', 'Send a request through one of your routes to see it here.');
     } else {
       const listener = routeEndpointLabel(getState('activeRoute'), 'listener');
@@ -206,35 +263,25 @@ function renderRequestTable() {
   }
   const card = document.createElement('section');
   card.className = 'table-card';
-
-  const toolbar = document.createElement('div');
-  toolbar.className = 'request-toolbar';
-
-  const searchInput = document.createElement('input');
-  searchInput.id = 'request-search';
-  searchInput.type = 'search';
-  searchInput.value = searchVal;
-  searchInput.placeholder = 'Filter path, host, header, or client';
-  toolbar.appendChild(searchInput);
-
-  const methodFilter = buildSelectElement('request-method-filter', renderMethodOptions());
-  const statusCodeFilter = buildSelectElement('request-status-code-filter', renderStatusCodeOptions());
-  const pageSizeFilter = buildSelectElement('request-page-size', renderPageSizeOptions());
-  const densityFilter = buildSelectElement('request-density', renderDensityOptions());
-  densityFilter.setAttribute('aria-label', 'Row density');
-  toolbar.append(methodFilter, statusCodeFilter, pageSizeFilter, densityFilter);
-
-  if (hasActiveFilters) {
-    const clearBtn = document.createElement('button');
-    clearBtn.className = 'utility danger';
-    clearBtn.textContent = 'Clear filters';
-    clearBtn.dataset.action = 'clear-request-filters';
-    toolbar.appendChild(clearBtn);
-  }
-
-  card.appendChild(toolbar);
+  card.appendChild(buildRequestToolbar(searchVal, hasActiveFilters));
   card.appendChild(renderRequestTableContent(requestRows, searchAllRoutes));
   container.replaceChildren(toggleRow, card);
+  restoreRequestSearchFocus(searchHadFocus, caret);
+}
+
+/** When a filter hides the selected exchange, the detail pane must not keep showing it. */
+function clearSelectionIfFilteredOut() {
+  const activeSession = getState('activeSession');
+  if (!activeSession) return false;
+  const activeExchangeIndex = Number(getState('activeExchangeIndex') || 0);
+  const stillVisible = requestRowsForActiveRoute().some(row =>
+    row.sessionId === activeSession && Number(row.exchangeIndex || 0) === activeExchangeIndex);
+  if (stillVisible) return false;
+  patchState({ activeSession: null, activeExchangeIndex: 0 });
+  document.getElementById('exchange-header')?.replaceChildren();
+  document.getElementById('exchange-notes')?.replaceChildren();
+  renderDetailEmpty('The selected request is hidden by the current filters.', 'Pick a request from the filtered list, or clear the filters to bring it back.');
+  return true;
 }
 
 function buildSelectElement(id, options) {
@@ -361,6 +408,7 @@ async function resetRequestPageAndRender() {
   if (!activeRoute && !searchAllRoutes) return;
   await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
   renderRequestTable();
+  clearSelectionIfFilteredOut();
 }
 
 function debounceRequestSearch() {
@@ -376,6 +424,7 @@ function debounceRequestSearch() {
     if (!activeRoute && !searchAllRoutes) return;
     await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
     renderRequestTable();
+    clearSelectionIfFilteredOut();
   }, 300));
 }
 

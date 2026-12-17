@@ -14,6 +14,22 @@
 - **Replays report their outcome** — sending a request now reports the response status and duration, for example `Sent via proxy → 200 in 23 ms`, instead of byte counts. `POST /api/replay` returns `responseStatusCode`, `responseBase64` and `responseTruncated`
 - **Request Builder keeps the draft** — the builder stays open after sending and shows the response inline, so you can adjust and resend
 - **One name per send action** — `Send via proxy` and `Send to target` replace "Recapture via listener", "Replay to target", "Send to listener" and "Edit & Resend". The redundant sidebar Refresh button is gone; live updates already keep the list current
+- **Readable type and visible focus** — text follows a four-step scale with an 11px floor, so method badges and fold toggles are no longer 9–10px. The focus ring is opaque and stays visible in both themes
+- **Latency is colored only when it matters** — durations are neutral below 500 ms, amber from 500 ms and red from 2 s, the same in the route list, the request table, the request detail and the overview. Before, four screens used three different thresholds and painted every fast request green
+- **Error notifications stay until dismissed** — an error toast no longer disappears after 10 seconds, has a `Dismiss` button and is announced to screen readers as an alert
+- **Clearer copy in the request detail** — directions read `Client → Target` and `Target → Client`, chunk counts are singular or plural as needed, and payload timestamps use the same format as the request list, with the full ISO time on hover
+- **Safer defaults** — a new route listens on `127.0.0.1` instead of `0.0.0.0`, and the delete confirmation focuses `Cancel` instead of `Delete`
+- **Command palette works with screen readers** — the options are announced as a list, and the highlighted command follows the arrow keys
+- **Less visual noise** — the request table and payload sections no longer draw a card inside a card, and the colored side stripes on route rows, the intercept panel and TLS settings are gone. A route's connection state is now a status dot next to its name
+
+### Bug fixes
+
+- **Filters stay visible when nothing matches** — a search or filter that matched no request hid the filter bar, so the only way out was the Clear button. The bar now stays in place, and typing in the search box keeps its focus while the list refreshes
+- **The detail follows the filters** — when a filter hides the selected request, the detail pane is cleared instead of showing a request that is no longer in the list
+- **First load shows placeholders** — the route view rendered blank until the first API response arrived
+- **The POST method label had low contrast** on the selected route (4.19:1); it now uses the stronger accent color
+- **A dropped or forwarded request no longer looks paused** — the intercept panel kept offering Forward and Drop for a payload that was already gone. It now shows only the payloads the proxy still holds, and the timeline records `Payload dropped`
+- **Contrast fixes** — the success and warning colors are darker in the light theme so status and method badges stay readable on the selected row, the dark theme's primary button and error text reach 4.5:1, and input placeholders use the muted text color instead of the browser default
 
 ## [0.6.15] - 2026-08-21
 

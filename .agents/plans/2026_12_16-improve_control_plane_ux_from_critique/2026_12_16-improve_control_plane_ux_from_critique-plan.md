@@ -17,8 +17,8 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-17T01:25:00Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-17T01:45:00Z"
+has_completed_all_phases: "true"
 ---
 
 # Improve the control plane UX from the Impeccable critique
@@ -236,27 +236,27 @@ Make traffic data the visual focus, make keyboard focus clearly visible, and fix
 
 #### To-do
 
-- [ ] Consolidate the duplicated `app.css` rules touched by this phase, then apply the type scale, the body font size and the opaque focus ring in light and dark themes.
-- [ ] Fix the detector findings:
+- [x] Consolidate the duplicated `app.css` rules touched by this phase, then apply the type scale, the body font size and the opaque focus ring in light and dark themes.
+- [x] Fix the detector findings:
   - the low-contrast POST method tag on the active route
   - the 10px method badges
   - the nested-card double borders (`.request-table-scroll` inside `.table-card`, and `.payload-details` inside `.payload-card`)
-- [ ] Add `latencyToneForMs` and apply the latency tones in the route list, the request table and the overview.
-- [ ] Fix broken states:
+- [x] Add `latencyToneForMs` and apply the latency tones in the route list, the request table and the overview.
+- [x] Fix broken states:
   - keep the filter toolbar on the no-match empty state ([sessions.js](../../../src/main/resources/web/js/sessions.js) ~180)
   - clear the detail when its row is filtered out
   - show a skeleton on first load
-- [ ] Make error toasts persistent with a "Dismiss" button and `role="alert"`, and focus "Cancel" in the delete confirm.
-- [ ] Change the default listener host to `127.0.0.1`, fix the route summary chip copy, humanize direction labels and chunk counts, and unify timestamps.
-- [ ] Add the command palette ARIA roles (`role="option"`, `aria-activedescendant`).
-- [ ] Add the `web-helpers.test.mjs` tests listed above.
-- [ ] Add `### UI improvements` and `### Bug fixes` entries to [CHANGELOG.md](../../../CHANGELOG.md).
-- [ ] Rebuild the jar, re-run `/impeccable critique` on the control plane, and run `impeccable detect --json src/main/resources/web`. Report the new score against the 22/40 baseline.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Make error toasts persistent with a "Dismiss" button and `role="alert"`, and focus "Cancel" in the delete confirm.
+- [x] Change the default listener host to `127.0.0.1`, fix the route summary chip copy, humanize direction labels and chunk counts, and unify timestamps.
+- [x] Add the command palette ARIA roles (`role="option"`, `aria-activedescendant`).
+- [x] Add the `web-helpers.test.mjs` tests listed above.
+- [x] Add `### UI improvements` and `### Bug fixes` entries to [CHANGELOG.md](../../../CHANGELOG.md).
+- [x] Rebuild the jar, re-run `/impeccable critique` on the control plane, and run `impeccable detect --json src/main/resources/web`. Report the new score against the 22/40 baseline.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ## ⏭️ Next step
 
-Implement Phase 3: fix typography, focus visibility, accessibility and the broken UI states, then re-run the Impeccable critique against the 22/40 baseline.
+All phases are complete. Review the Phase 3 changes, commit them, and open a pull request for `feature/improve-control-plane-ux-from-critique`.
 
-Paused, dropped, and now split in two so nothing hides below the fold: 🐢 💨 ⏸️ 🪟 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Paused, dropped, split in two, and finally readable up close: 🐢 💨 ⏸️ 🪟 🔎 (Turbotuga™, [Codely](https://codely.com)'s mascot).

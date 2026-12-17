@@ -546,6 +546,14 @@ function buildRouteListItem(route, selectedRouteId) {
 
   const top = document.createElement('div');
   top.className = 'row-top';
+  if (isOpen || isError) {
+    const dot = document.createElement('span');
+    dot.className = `route-status-dot status-${statusClass}`;
+    dot.setAttribute('role', 'img');
+    dot.setAttribute('aria-label', isOpen ? 'Connection open' : 'Last request failed');
+    dot.title = isOpen ? 'Connection open' : 'Last request failed';
+    top.append(dot);
+  }
   top.append(title, reqCount);
 
   const bottom = document.createElement('div');
@@ -676,7 +684,7 @@ function buildRoutePerfLine(avgDuration, errors) {
   const parts = [];
   if (avgDuration != null) {
     const duration = document.createElement('span');
-    duration.className = avgDuration < 200 ? 'timing-fast' : avgDuration < 1000 ? 'timing-medium' : 'timing-slow';
+    duration.className = latencyClass(avgDuration);
     duration.textContent = `avg ${avgDuration < 1000 ? avgDuration + ' ms' : (avgDuration / 1000).toFixed(1) + ' s'}`;
     parts.push(duration);
   }
@@ -925,8 +933,8 @@ function durationMetricClass(ms) {
   if (ms == null || Number.isNaN(Number(ms))) {
     return '';
   }
-  const value = Number(ms);
-  return value < 200 ? 'stat-good' : value < 1000 ? 'stat-warn' : 'stat-danger';
+  const tone = latencyToneForMs(ms);
+  return tone === 'danger' ? 'stat-danger' : tone === 'warn' ? 'stat-warn' : '';
 }
 
 function buildExchangeHeader(selection, notesOpen = false) {

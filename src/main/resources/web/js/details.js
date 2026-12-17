@@ -162,7 +162,8 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
   heading.textContent = title;
   const meta = document.createElement('div');
   meta.className = 'muted';
-  meta.textContent = `${timestamp} / ${size} bytes${chunkText}`;
+  meta.textContent = `${formatTime(timestamp) || '\u2014'} \u00b7 ${size} bytes${chunkText}`;
+  if (timestamp) meta.title = timestamp;
   left.append(heading, meta);
 
   if (ttfb !== null) {
@@ -170,7 +171,7 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
     ttfbWrap.className = 'payload-header-metric muted';
     ttfbWrap.append('TTFB: ');
     const ttfbValue = document.createElement('span');
-    ttfbValue.className = ttfb < 200 ? 'timing-fast' : ttfb < 1000 ? 'timing-medium' : 'timing-slow';
+    ttfbValue.className = latencyClass(ttfb);
     ttfbValue.textContent = `${ttfb} ms`;
     ttfbWrap.appendChild(ttfbValue);
     left.appendChild(ttfbWrap);
@@ -187,7 +188,7 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
   }
   const pill = document.createElement('span');
   pill.className = 'pill route';
-  pill.textContent = direction;
+  pill.textContent = humanizeDirection(direction);
   right.appendChild(pill);
 
   header.append(left, right);
@@ -597,7 +598,7 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
   const bodyText = formatBody(decoded);
   const hasBody = Boolean(bodyText);
   const bodyTruncated = Boolean(decoded.bodyTruncated);
-  const chunkText = payload.chunkCount ? ` / ${payload.chunkCount} chunks` : '';
+  const chunkText = payload.chunkCount ? ` \u00b7 ${pluralizeChunks(payload.chunkCount)}` : '';
   const isRequest = title === 'Request';
   const sessionId = data?.sessionId || '';
   const exchangeIndex = getState('activeExchangeIndex') || 0;
@@ -688,11 +689,29 @@ function renderWaterfall(data) {
   return '<div class="waterfall">' + rows.join('') + '<div class="wf-sep"></div>' + totalRow + '</div>';
 }
 
+/**
+ * Payload events keep their pendingId after the payload is forwarded or dropped, so only the
+ * payloads the server still holds can be acted on. Older payloads fall back to lifecycle events.
+ */
+function livePendingEvents(data) {
+  const events = (data && data.events) || [];
+  const candidates = events.filter(event => event.pendingId);
+  if (Array.isArray(data && data.pendingPayloads)) {
+    const held = new Set(data.pendingPayloads.map(payload => payload && payload.pendingId).filter(Boolean));
+    return candidates.filter(event => held.has(event.pendingId));
+  }
+  const resolved = new Set(events
+    .filter(event => event.type === 'PENDING_RELEASED' || event.type === 'PENDING_DROPPED')
+    .map(event => event.details && event.details.pendingId)
+    .filter(Boolean));
+  return candidates.filter(event => !resolved.has(event.pendingId));
+}
+
 function renderEventsAndEditor(data) {
   const eventsExpanded = getState('eventsExpanded');
   const exchanges = data.exchanges || [];
   const events = data.events || [];
-  const pendingEvents = events.filter(event => event.pendingId);
+  const pendingEvents = livePendingEvents(data);
   const startMs = data.startedAt ? new Date(data.startedAt).getTime() : null;
   const endMs = data.endedAt ? new Date(data.endedAt).getTime() : null;
   const durLabel = (startMs && endMs && endMs > startMs)
@@ -884,6 +903,8 @@ function timelineConfig(event) {
       return { icon: '\u25cb', dotClass: 'dot-muted', label: 'Session closed', detail: '' };
     case 'PENDING_RELEASED':
       return { icon: '\u2713', dotClass: 'dot-ok', label: 'Payload released', detail: '' };
+    case 'PENDING_DROPPED':
+      return { icon: '\u00d7', dotClass: 'dot-muted', label: 'Payload dropped', detail: '' };
     default:
       return { icon: '\u00b7', dotClass: 'dot-muted', label: type, detail: '' };
   }
@@ -1087,8 +1108,8 @@ function restoreEventsScroll() {
   });
 }
 
-function renderDetailEmpty(message) {
-  document.getElementById('payloads').replaceChildren(buildEmptyState(message, 'Select a route and captured request to inspect payloads.'));
+function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  document.getElementById('payloads').replaceChildren(buildEmptyState(message, hint));
   document.getElementById('events-and-editor').replaceChildren();
 }
 

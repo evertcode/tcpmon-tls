@@ -90,12 +90,17 @@ function renderPaletteResults() {
   const commands = filterPaletteCommands(buildPaletteCommands(window.uiState), input ? input.value : '');
   if (!commands.length) {
     list.replaceChildren(buildEmptyState('No matching command'));
+    setPaletteActiveDescendant(input, null);
     return;
   }
   const items = commands.map((command, index) => {
     const item = document.createElement('button');
     item.className = 'palette-item' + (index === 0 ? ' is-active' : '');
     item.type = 'button';
+    item.id = `palette-option-${index}`;
+    item.tabIndex = -1;
+    item.setAttribute('role', 'option');
+    item.setAttribute('aria-selected', String(index === 0));
     item.dataset.action = 'run-palette-command';
     item.dataset.commandId = command.id;
 
@@ -113,6 +118,19 @@ function renderPaletteResults() {
     return item;
   });
   list.replaceChildren(...items);
+  setPaletteActiveDescendant(input, items[0].id);
+}
+
+/** Focus stays in the search input; the active option is announced through aria-activedescendant. */
+function setPaletteActiveDescendant(input, optionId) {
+  if (!input) return;
+  if (optionId) {
+    input.setAttribute('aria-activedescendant', optionId);
+  } else if (typeof input.removeAttribute === 'function') {
+    input.removeAttribute('aria-activedescendant');
+  } else {
+    input.setAttribute('aria-activedescendant', '');
+  }
 }
 
 function runPaletteCommand(commandId) {
@@ -166,9 +184,16 @@ function movePaletteSelection(step) {
   if (!items.length) return;
   const currentIndex = items.findIndex(item => item.classList.contains('is-active'));
   const nextIndex = (currentIndex + step + items.length) % items.length;
-  items.forEach(item => item.classList.remove('is-active'));
+  items.forEach(item => {
+    item.classList.remove('is-active');
+    item.setAttribute('aria-selected', 'false');
+  });
   items[nextIndex].classList.add('is-active');
-  items[nextIndex].scrollIntoView({ block: 'nearest' });
+  items[nextIndex].setAttribute('aria-selected', 'true');
+  setPaletteActiveDescendant(document.getElementById('command-palette-input'), items[nextIndex].id);
+  if (typeof items[nextIndex].scrollIntoView === 'function') {
+    items[nextIndex].scrollIntoView({ block: 'nearest' });
+  }
 }
 
 function runActivePaletteCommand() {
