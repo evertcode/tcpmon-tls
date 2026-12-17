@@ -639,7 +639,11 @@ function bindUiEvents() {
       case 'toggle-session-notes':
         setState('notesOpen', !getState('notesOpen'));
         renderRouteHeader();
-        if (getState('notesOpen')) document.getElementById('session-notes-input')?.focus();
+        if (getState('notesOpen')) {
+          document.getElementById('session-notes-input')?.focus();
+        } else {
+          document.querySelector('#exchange-header [data-action="toggle-session-notes"]')?.focus();
+        }
         break;
       case 'release-pending':
         await releasePending(actionEl.dataset.pendingId);

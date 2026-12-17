@@ -181,6 +181,7 @@ async function saveSessionNotes() {
     }
     setStatus('success', 'Notes saved');
     renderRouteHeader();
+    document.getElementById('session-notes-input')?.focus();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -500,6 +501,7 @@ async function toggleRouteIntercept(routeId, enabled) {
     setState('proxyConfig', replaceConfigRoute(getState('proxyConfig'), updated));
     setStatus('success', interceptToastText(routeId, Boolean(updated.interceptEnabled)));
     renderApp({ detail: false });
+    document.querySelector('#route-header [data-action="toggle-route-intercept"]')?.focus();
   } catch (error) {
     setStatus('error', error.message);
   }

@@ -838,7 +838,8 @@ test('buildRequestTableElement marks selectable request rows for keyboard and ar
   const row = findFirst(table, node => node.tagName === 'tr' && node.dataset.sessionId === 'session-1');
   assert.equal(table.className, 'request-table');
   assert.equal(row.tabIndex, 0);
-  assert.equal(row.attributes['aria-selected'], 'true');
+  assert.equal(row.attributes['aria-current'], 'true');
+  assert.equal(row.attributes['aria-selected'], undefined);
 });
 
 test('buildSelectedSessionLabel prefers loaded session details for active selection', () => {
@@ -1413,7 +1414,10 @@ test('buildRequestTableElement marks the active sort column', () => {
   const durationHeader = headers.find(header => header.dataset.sortKey === 'duration');
   assert.equal(durationHeader.attributes['aria-sort'], 'ascending');
   assert.equal(durationHeader.classList.contains('is-sorted'), true);
-  assert.equal(durationHeader.dataset.action, 'sort-requests');
+  const durationBtn = durationHeader.querySelector('button.sort-header-btn');
+  assert.ok(durationBtn);
+  assert.equal(durationBtn.dataset.action, 'sort-requests');
+  assert.equal(durationBtn.dataset.sortKey, 'duration');
 
   const pathHeader = headers.find(header => header.dataset.sortKey === 'path');
   assert.equal(pathHeader.attributes['aria-sort'], 'none');
@@ -2609,4 +2613,123 @@ test('idle route and zero-route states avoid triple redundant empty-state boxes 
   assert.ok(newReqBtn, 'idle route empty state should expose New request CTA');
   assert.match(ctx.document.getElementById('request-table').textContent, /127\.0\.0\.1:9090/);
   assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
+});
+
+test('buildRequestToolbar renders labeled controls for Method, Status, Rows, and Density', () => {
+  const ctx = loadWebHelpers();
+  const toolbar = ctx.buildRequestToolbar('', false);
+  const fields = toolbar.querySelectorAll('label.toolbar-field');
+  assert.equal(fields.length, 4);
+  const labels = fields.map(field => field.querySelector('.toolbar-field-label').textContent);
+  assert.deepEqual(labels, ['Method', 'Status', 'Rows', 'Density']);
+  assert.equal(fields[0].getAttribute('for'), 'request-method-filter');
+  assert.equal(fields[1].getAttribute('for'), 'request-status-code-filter');
+  assert.equal(fields[2].getAttribute('for'), 'request-page-size');
+  assert.equal(fields[3].getAttribute('for'), 'request-density');
+});
+
+test('buildRequestSortHeader renders semantic button inside th with aria-sort state', () => {
+  const ctx = loadWebHelpers();
+  const th = ctx.buildRequestSortHeader('duration', 'Duration', 'duration', 'desc');
+  assert.equal(th.tagName, 'th');
+  assert.equal(th.getAttribute('aria-sort'), 'descending');
+  assert.equal(th.dataset.action, undefined);
+  const btn = th.querySelector('button.sort-header-btn');
+  assert.ok(btn);
+  assert.equal(btn.type, 'button');
+  assert.equal(btn.dataset.action, 'sort-requests');
+  assert.equal(btn.dataset.sortKey, 'duration');
+  assert.equal(btn.getAttribute('aria-label'), 'Sort by Duration');
+  assert.ok(btn.querySelector('svg'), 'active sort button should display directional icon');
+});
+
+test('request table rows use valid aria-current selection semantics and route row avoids duplicate data-action', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildRequestTableElement([
+    requestRow({ sessionId: 's-1', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-2', exchangeIndex: 0 })
+  ], 's-2', 0);
+  const rows = table.querySelectorAll('tbody tr');
+  assert.equal(rows[0].getAttribute('aria-current'), null);
+  assert.equal(rows[0].getAttribute('aria-selected'), null);
+  assert.equal(rows[1].getAttribute('aria-current'), 'true');
+  assert.equal(rows[1].getAttribute('aria-selected'), null);
+
+  const routeRow = ctx.buildRouteListItem({
+    routeId: 'api',
+    status: 'open',
+    sessions: [],
+    requestCount: 0
+  }, 'api');
+  assert.equal(routeRow.dataset.action, undefined);
+  const selectBtn = routeRow.querySelector('button.route-row-select');
+  assert.equal(selectBtn.dataset.action, 'select-route');
+});
+
+test('request table re-renders and intercept toggle preserve keyboard focus instead of dropping to body', async () => {
+  const ctx = loadWebHelpers();
+  ctx.updateTopbarSubtitle = () => {};
+  ctx.patchState({
+    activeRoute: 'api',
+    proxyConfig: {
+      routes: [{
+        id: 'api',
+        interceptEnabled: false,
+        listener: { host: '127.0.0.1', port: 9090 },
+        target: { host: '127.0.0.1', port: 8080 }
+      }]
+    },
+    requestRows: [requestRow({ sessionId: 's-1', exchangeIndex: 0 })],
+    requestFacets: { totalRequests: 25, methods: ['GET', 'POST'], statusCodes: ['200'] },
+    requestHasMore: true,
+    requestCursorStack: ['prev-cursor']
+  });
+
+  ctx.renderRequestTable();
+
+  // Sort header button focus preserved across toggleRequestSort
+  const sortBtn = ctx.document.getElementById('request-table')
+    .querySelectorAll('.sort-header-btn')
+    .find(el => el.dataset.sortKey === 'duration');
+  ctx.document.activeElement = sortBtn;
+  ctx.toggleRequestSort('duration');
+  const nextSortBtn = ctx.document.getElementById('request-table')
+    .querySelectorAll('.sort-header-btn')
+    .find(el => el.dataset.sortKey === 'duration');
+  assert.notEqual(nextSortBtn, sortBtn);
+  assert.equal(nextSortBtn.focused, true);
+
+  // Filter select focus preserved across re-render
+  const densitySelect = ctx.document.getElementById('request-table').querySelector('#request-density');
+  ctx.document.activeElement = densitySelect;
+  ctx.renderRequestTable();
+  const nextDensitySelect = ctx.document.getElementById('request-table').querySelector('#request-density');
+  assert.notEqual(nextDensitySelect, densitySelect);
+  assert.equal(nextDensitySelect.focused, true);
+
+  // Pager button falls back to sibling enabled pager button when disabled
+  const nextBtn = ctx.document.getElementById('request-table')
+    .querySelectorAll('[data-action="change-request-page"]')
+    .find(el => String(el.dataset.delta) === '1');
+  ctx.document.activeElement = nextBtn;
+  ctx.setState('requestHasMore', false);
+  ctx.renderRequestTable();
+  const prevBtn = ctx.document.getElementById('request-table')
+    .querySelectorAll('[data-action="change-request-page"]')
+    .find(el => String(el.dataset.delta) === '-1');
+  assert.equal(prevBtn.focused, true);
+
+  // Intercept toggle restores focus to the new intercept button in #route-header
+  ctx.setStatus = () => {};
+  ctx.fetchJson = async () => ({
+    id: 'api',
+    interceptEnabled: true,
+    listener: { host: '127.0.0.1', port: 9090 },
+    target: { host: '127.0.0.1', port: 8080 }
+  });
+  ctx.renderApp = () => { ctx.renderRouteHeader(); };
+  await ctx.toggleRouteIntercept('api', true);
+  const interceptBtn = ctx.document.getElementById('route-header')
+    .querySelector('[data-action="toggle-route-intercept"]');
+  assert.equal(interceptBtn.focused, true);
 });

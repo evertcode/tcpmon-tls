@@ -168,6 +168,24 @@ function buildAllRoutesToggleRow(checked) {
   return row;
 }
 
+function buildToolbarSelectField(id, labelText, options, titleText) {
+  const field = document.createElement('label');
+  field.className = 'toolbar-field';
+  field.setAttribute('for', id);
+  field.title = titleText;
+
+  const caption = document.createElement('span');
+  caption.className = 'toolbar-field-label';
+  caption.textContent = labelText;
+
+  const select = buildSelectElement(id, options);
+  select.setAttribute('aria-label', titleText);
+  select.title = titleText;
+
+  field.append(caption, select);
+  return field;
+}
+
 function buildRequestToolbar(searchVal, hasActiveFilters) {
   const toolbar = document.createElement('div');
   toolbar.className = 'request-toolbar';
@@ -180,24 +198,82 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   searchInput.setAttribute('aria-label', 'Filter requests');
   toolbar.appendChild(searchInput);
 
-  const methodFilter = buildSelectElement('request-method-filter', renderMethodOptions());
-  methodFilter.setAttribute('aria-label', 'Method');
-  const statusCodeFilter = buildSelectElement('request-status-code-filter', renderStatusCodeOptions());
-  statusCodeFilter.setAttribute('aria-label', 'Response status');
-  const pageSizeFilter = buildSelectElement('request-page-size', renderPageSizeOptions());
-  pageSizeFilter.setAttribute('aria-label', 'Page size');
-  const densityFilter = buildSelectElement('request-density', renderDensityOptions());
-  densityFilter.setAttribute('aria-label', 'Row density');
-  toolbar.append(methodFilter, statusCodeFilter, pageSizeFilter, densityFilter);
+  toolbar.append(
+    buildToolbarSelectField('request-method-filter', 'Method', renderMethodOptions(), 'Filter by HTTP method'),
+    buildToolbarSelectField('request-status-code-filter', 'Status', renderStatusCodeOptions(), 'Filter by response status'),
+    buildToolbarSelectField('request-page-size', 'Rows', renderPageSizeOptions(), 'Requests per page'),
+    buildToolbarSelectField('request-density', 'Density', renderDensityOptions(), 'Table row density')
+  );
 
   if (hasActiveFilters) {
     const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
     clearBtn.className = 'utility';
     clearBtn.textContent = 'Clear filters';
     clearBtn.dataset.action = 'clear-request-filters';
     toolbar.appendChild(clearBtn);
   }
   return toolbar;
+}
+
+const REQUEST_TABLE_CONTROL_IDS = new Set([
+  'request-search-all-routes',
+  'request-method-filter',
+  'request-status-code-filter',
+  'request-page-size',
+  'request-density'
+]);
+
+function captureRequestTableFocus() {
+  const focused = document.activeElement;
+  if (!focused) return null;
+  if (focused.id === 'request-search') {
+    return { type: 'search', caret: focused.selectionStart };
+  }
+  if (focused.id && REQUEST_TABLE_CONTROL_IDS.has(focused.id)) {
+    return { type: 'id', id: focused.id };
+  }
+  if (focused.dataset?.action === 'sort-requests' && focused.dataset.sortKey) {
+    return { type: 'sort', sortKey: focused.dataset.sortKey };
+  }
+  if (focused.dataset?.action === 'change-request-page' && focused.dataset.delta != null) {
+    return { type: 'pager', delta: String(focused.dataset.delta) };
+  }
+  return null;
+}
+
+function restoreRequestTableFocus(snapshot) {
+  if (!snapshot) return;
+  if (snapshot.type === 'search') {
+    restoreRequestSearchFocus(true, snapshot.caret);
+    return;
+  }
+  const container = document.getElementById('request-table');
+  if (snapshot.type === 'id') {
+    const el = container?.querySelector(`#${snapshot.id}`) || document.getElementById(snapshot.id);
+    if (el && typeof el.focus === 'function') el.focus();
+    return;
+  }
+  if (!container) return;
+  if (snapshot.type === 'sort') {
+    const btn = Array.from(container.querySelectorAll('.sort-header-btn'))
+      .find(el => el.dataset.sortKey === snapshot.sortKey);
+    if (btn && typeof btn.focus === 'function') btn.focus();
+    return;
+  }
+  if (snapshot.type === 'pager') {
+    const pagerButtons = Array.from(container.querySelectorAll('[data-action="change-request-page"]'));
+    const primary = pagerButtons.find(el => String(el.dataset.delta) === snapshot.delta);
+    if (primary && !primary.disabled && typeof primary.focus === 'function') {
+      primary.focus();
+      return;
+    }
+    const fallbackDelta = snapshot.delta === '1' ? '-1' : '1';
+    const fallback = pagerButtons.find(el => String(el.dataset.delta) === fallbackDelta);
+    if (fallback && !fallback.disabled && typeof fallback.focus === 'function') {
+      fallback.focus();
+    }
+  }
 }
 
 /** Re-rendering replaces the search input, so carry focus and caret over to the new one. */
@@ -220,9 +296,7 @@ function renderRequestTable() {
   const hasActiveFilters = Boolean(searchVal || methodVal || statusVal);
   const searchAllRoutes = getState('searchAllRoutes');
   const toggleRow = buildAllRoutesToggleRow(searchAllRoutes);
-  const focused = document.activeElement;
-  const searchHadFocus = Boolean(focused && focused.id === 'request-search');
-  const caret = searchHadFocus ? focused.selectionStart : null;
+  const focusSnapshot = captureRequestTableFocus();
 
   if (!requestRows.length) {
     const facets = getState('requestFacets');
@@ -230,6 +304,7 @@ function renderRequestTable() {
     if (total > 0 || hasActiveFilters) {
       // Filters are what produced the empty result, so keep them on screen to adjust.
       const clearBtn = document.createElement('button');
+      clearBtn.type = 'button';
       clearBtn.className = 'utility';
       clearBtn.textContent = 'Clear filters';
       clearBtn.dataset.action = 'clear-request-filters';
@@ -246,7 +321,7 @@ function renderRequestTable() {
         )
       );
       container.replaceChildren(toggleRow, card);
-      restoreRequestSearchFocus(searchHadFocus, caret);
+      restoreRequestTableFocus(focusSnapshot);
       return;
     }
     let emptyContent;
@@ -294,7 +369,7 @@ function renderRequestTable() {
   card.appendChild(buildRequestToolbar(searchVal, hasActiveFilters));
   card.appendChild(renderRequestTableContent(requestRows, searchAllRoutes));
   container.replaceChildren(toggleRow, card);
-  restoreRequestSearchFocus(searchHadFocus, caret);
+  restoreRequestTableFocus(focusSnapshot);
 }
 
 /** When a filter hides the selected exchange, the detail pane must not keep showing it. */
@@ -525,21 +600,27 @@ function sortRequestRows(rows, sortKey, sortDirection) {
 
 function buildRequestSortHeader(key, label, sortKey, sortDirection) {
   const th = document.createElement('th');
-  th.dataset.action = 'sort-requests';
   th.dataset.sortKey = key;
-  th.tabIndex = 0;
   th.className = 'sortable-header';
-  th.title = 'Sort the requests on this page';
   const isActive = key === sortKey;
   th.setAttribute('aria-sort', isActive ? (sortDirection === 'asc' ? 'ascending' : 'descending') : 'none');
   if (isActive) th.classList.add('is-sorted');
 
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sort-header-btn';
+  button.dataset.action = 'sort-requests';
+  button.dataset.sortKey = key;
+  button.title = `Sort by ${label}`;
+  button.setAttribute('aria-label', `Sort by ${label}`);
+
   const text = document.createElement('span');
   text.textContent = label;
-  th.appendChild(text);
+  button.appendChild(text);
   if (isActive) {
-    th.appendChild(buildIcon(sortDirection === 'asc' ? 'chevron-up' : 'chevron-down'));
+    button.appendChild(buildIcon(sortDirection === 'asc' ? 'chevron-up' : 'chevron-down'));
   }
+  th.appendChild(button);
   return th;
 }
 
@@ -580,7 +661,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.dataset.exchangeIndex = String(exchangeIndex);
     row.dataset.routeId = request.routeId || '';
     row.tabIndex = i === tabbableIndex ? 0 : -1;
-    row.setAttribute('aria-selected', String(isActive));
+    if (isActive) {
+      row.setAttribute('aria-current', 'true');
+    }
 
     if (showRoute) {
       row.appendChild(buildTextCell(request.routeId || '', 'mono'));

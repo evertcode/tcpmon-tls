@@ -343,7 +343,7 @@ class ControlPlaneServerTest {
         assertTrue(css.contains(".topbar"));
         assertTrue(routesJs.contains("function renderRouteList()"));
         assertTrue(routesJs.contains("function buildRouteListItem("));
-        assertTrue(routesJs.contains("row.dataset.action = 'select-route'"));
+        assertTrue(routesJs.contains("select.dataset.action = 'select-route'"));
         assertTrue(sessionsJs.contains("function renderRequestTable()"));
         assertTrue(sessionsJs.contains("function buildRequestTableElement("));
         assertTrue(sessionsJs.contains("row.dataset.action = 'select-session'"));

@@ -586,7 +586,6 @@ function buildRouteListItem(route, selectedRouteId) {
 
   const row = document.createElement('div');
   row.className = `route-row${isActive ? ' active' : ''}${isOpen ? ' status-open' : isError ? ' status-error' : ''}`;
-  row.dataset.action = 'select-route';
   row.dataset.routeId = route.routeId;
   row.setAttribute('role', 'listitem');
 

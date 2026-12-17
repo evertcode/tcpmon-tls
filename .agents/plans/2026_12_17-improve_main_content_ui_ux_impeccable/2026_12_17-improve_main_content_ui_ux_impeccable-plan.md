@@ -9,6 +9,16 @@ created_by:
     name: "Gemini 4 Neon"
     version: "4"
     reasoning_effort: "medium"
+
+implemented_by:
+  tool: "Antigravity"
+  model:
+    name: "Gemini 4 Neon"
+    version: "4"
+    reasoning_effort: "medium"
+
+last_implementation_at: "2026-12-17T17:18:00Z"
+has_completed_all_phases: "false"
 ---
 
 # Improve `#main-content` UI/UX with Impeccable Operate-Mode Craft
@@ -101,13 +111,13 @@ Make the captured-requests pane (`#request-table`) and header controls effortles
   - `pagination, filter changes, sorting, note toggle, and intercept toggle preserve keyboard focus instead of dropping to body`
 
 #### To-do Actions
-- [ ] Update [sessions.js](src/main/resources/web/js/sessions.js) (`buildRequestToolbar`) and [app.css](src/main/resources/web/styles/app.css) to add compact, scannable labels and tooltips for `#request-method-filter`, `#request-status-code-filter`, `#request-page-size`, and `#request-density` without bloating toolbar height.
-- [ ] Refactor `buildRequestSortHeader` in [sessions.js](src/main/resources/web/js/sessions.js) and corresponding styles in [app.css](src/main/resources/web/styles/app.css) to place a semantic `<button type="button">` inside `<th>` (keeping `aria-sort` on `<th>`) and update `tr.session-entry` selection semantics from `aria-selected` to `aria-current="true"`.
-- [ ] Remove duplicate `data-action="select-route"` on the outer `.route-row` container in [routes.js](src/main/resources/web/js/routes.js) if it causes nested interactive click ambiguity, ensuring clean keyboard and pointer activation.
-- [ ] Add focus-preservation logic in [sessions.js](src/main/resources/web/js/sessions.js), [routes.js](src/main/resources/web/js/routes.js), [actions.js](src/main/resources/web/js/actions.js), and [app.js](src/main/resources/web/js/app.js) so changing filters, sorting columns, paginating, toggling Intercept, and opening/closing/saving Notes restore focus to the triggering control (or logical target such as `#session-notes` on open and the Note button on close).
-- [ ] Add and update unit/DOM-harness tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) verifying toolbar labels, `<th aria-sort><button>` markup, `aria-current` on selected rows, and focus preservation across re-renders.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Update [sessions.js](src/main/resources/web/js/sessions.js) (`buildRequestToolbar`) and [app.css](src/main/resources/web/styles/app.css) to add compact, scannable labels and tooltips for `#request-method-filter`, `#request-status-code-filter`, `#request-page-size`, and `#request-density` without bloating toolbar height.
+- [x] Refactor `buildRequestSortHeader` in [sessions.js](src/main/resources/web/js/sessions.js) and corresponding styles in [app.css](src/main/resources/web/styles/app.css) to place a semantic `<button type="button">` inside `<th>` (keeping `aria-sort` on `<th>`) and update `tr.session-entry` selection semantics from `aria-selected` to `aria-current="true"`.
+- [x] Remove duplicate `data-action="select-route"` on the outer `.route-row` container in [routes.js](src/main/resources/web/js/routes.js) if it causes nested interactive click ambiguity, ensuring clean keyboard and pointer activation.
+- [x] Add focus-preservation logic in [sessions.js](src/main/resources/web/js/sessions.js), [routes.js](src/main/resources/web/js/routes.js), [actions.js](src/main/resources/web/js/actions.js), and [app.js](src/main/resources/web/js/app.js) so changing filters, sorting columns, paginating, toggling Intercept, and opening/closing/saving Notes restore focus to the triggering control (or logical target such as `#session-notes` on open and the Note button on close).
+- [x] Add and update unit/DOM-harness tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) verifying toolbar labels, `<th aria-sort><button>` markup, `aria-current` on selected rows, and focus preservation across re-renders.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -145,6 +155,6 @@ Complete the Impeccable Operate-mode polish on the exchange detail pane (`#excha
 
 ## Next step
 
-Implement Phase 1 to stabilize the `#main-content` flex shell, keep `#status-banner` visible across views, introduce the compact cross-route search header, and consolidate redundant empty states.
+Implement Phase 3 to polish the exchange detail pane, harden payload and body-viewer accessibility, fix responsive breakpoints, and replace hardcoded colors with semantic `color-mix()` tokens.
 
-Crafted with precision and shell-shocking speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Keyboard navigation locked in at full speed by ⌨️ 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
