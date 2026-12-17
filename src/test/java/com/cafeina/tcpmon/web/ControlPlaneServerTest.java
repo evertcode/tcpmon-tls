@@ -650,6 +650,37 @@ class ControlPlaneServerTest {
                 assertEquals(404, api.post("/api/pending/p-unknown/drop", "").statusCode()));
     }
 
+    @Test
+    void replayResponseIncludesStatusCodeAndBody(@TempDir Path tempDir) throws Exception {
+        byte[] response = "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1);
+        try (java.net.ServerSocket backend = new java.net.ServerSocket(0)) {
+            Thread.ofVirtual().start(() -> {
+                try (java.net.Socket socket = backend.accept()) {
+                    socket.getInputStream().readNBytes(18);
+                    socket.getOutputStream().write(response);
+                    socket.getOutputStream().flush();
+                } catch (Exception ignored) {
+                }
+            });
+            RouteConfig route = new RouteConfig(
+                    "route-a",
+                    new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", backend.getLocalPort(), TransportMode.PLAIN, null, false, false, false, null, List.of(), List.of()),
+                    0, 0, null, null, List.of(), false);
+
+            withControlPlane(tempDir, route, (api, registry, store) -> {
+                String request = java.util.Base64.getEncoder().encodeToString("GET / HTTP/1.1\r\n\r\n".getBytes());
+                java.net.http.HttpResponse<String> replay = api.post("/api/replay",
+                        "{\"routeId\":\"route-a\",\"destination\":\"target\",\"base64\":\"" + request + "\"}");
+
+                assertEquals(200, replay.statusCode());
+                assertTrue(replay.body().contains("\"responseStatusCode\":201"));
+                assertTrue(replay.body().contains("\"responseBase64\":\"" + java.util.Base64.getEncoder().encodeToString(response) + "\""));
+                assertTrue(replay.body().contains("\"responseTruncated\":false"));
+            });
+        }
+    }
+
     private interface ApiClient {
         java.net.http.HttpResponse<String> put(String path, String body) throws Exception;
 
@@ -661,12 +692,15 @@ class ControlPlaneServerTest {
     }
 
     private static void withControlPlane(Path tempDir, ControlPlaneScenario scenario) throws Exception {
+        withControlPlane(tempDir, overviewRoute("route-a", 9000, "example.com"), scenario);
+    }
+
+    private static void withControlPlane(Path tempDir, RouteConfig route, ControlPlaneScenario scenario) throws Exception {
         int port;
         try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
             port = probe.getLocalPort();
         }
         ProxyConfig config = overviewConfig(tempDir, port, null);
-        RouteConfig route = overviewRoute("route-a", 9000, "example.com");
 
         try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
             store.insertRoute(route);

@@ -206,8 +206,12 @@ function bindUiEvents() {
   const shortcutsCloseBtn = document.getElementById('shortcuts-modal-close-btn');
   if (shortcutsCloseBtn) shortcutsCloseBtn.addEventListener('click', () => closeShortcutsDialog());
 
-  const refreshRoutesBtn = document.getElementById('refresh-routes-btn');
-  if (refreshRoutesBtn) refreshRoutesBtn.addEventListener('click', () => refreshSessions(true));
+  const routeSwitcher = document.getElementById('route-switcher');
+  if (routeSwitcher) {
+    routeSwitcher.addEventListener('change', () => {
+      if (routeSwitcher.value) selectRoute(routeSwitcher.value);
+    });
+  }
 
   const routeModal = document.getElementById('route-modal');
   if (routeModal) {
@@ -455,6 +459,11 @@ function bindUiEvents() {
         break;
       case 'save-session-notes':
         await saveSessionNotes();
+        break;
+      case 'toggle-session-notes':
+        setState('notesOpen', !getState('notesOpen'));
+        renderRouteHeader();
+        if (getState('notesOpen')) document.getElementById('session-notes-input')?.focus();
         break;
       case 'release-pending':
         await releasePending(actionEl.dataset.pendingId);
@@ -973,5 +982,6 @@ initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
 initializeStaticButtonIcons();
+initWorkspaceSplitter();
 applyActiveView();
 initApp();

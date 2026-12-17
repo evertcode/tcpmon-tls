@@ -1100,6 +1100,8 @@ function renderEmptyState(message) {
   );
 
   document.getElementById('request-table').replaceChildren();
+  document.getElementById('exchange-header')?.replaceChildren();
+  document.getElementById('exchange-notes')?.replaceChildren();
   document.getElementById('payloads').replaceChildren();
   document.getElementById('events-and-editor').replaceChildren();
 }

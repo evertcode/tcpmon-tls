@@ -163,8 +163,8 @@ function moveRouteOrderByKeyboard(routeId, moveDown) {
   });
 }
 
-function filteredRoutes() {
-  const query = document.getElementById('route-search').value.trim().toLowerCase();
+function filteredRoutes(applySearch = true) {
+  const query = applySearch ? document.getElementById('route-search').value.trim().toLowerCase() : '';
   const sessionRoutes = groupedRoutes();
   const sessionRouteIds = new Set(sessionRoutes.map(r => r.routeId));
   const config = getState('proxyConfig');
@@ -189,10 +189,31 @@ function filteredRoutes() {
   });
 }
 
+function renderRouteSwitcher(routes, selectedRouteId) {
+  const switcher = document.getElementById('route-switcher');
+  if (!switcher) return;
+  const options = routes.map(route => {
+    const option = document.createElement('option');
+    option.value = route.routeId;
+    option.textContent = route.routeId;
+    option.selected = route.routeId === selectedRouteId;
+    return option;
+  });
+  if (!options.length) {
+    const placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = 'No routes yet';
+    options.push(placeholder);
+  }
+  switcher.replaceChildren(...options);
+  switcher.value = selectedRouteId || (routes[0] ? routes[0].routeId : '');
+}
+
 function renderRouteList() {
   const routes = filteredRoutes();
   const selectedRouteId = getState('activeRoute');
   const container = document.getElementById('routes');
+  renderRouteSwitcher(filteredRoutes(false), selectedRouteId);
   container.setAttribute('role', 'list');
   container.setAttribute('aria-label', 'Routes');
   if (!routes.length) {
@@ -245,11 +266,14 @@ async function selectRoute(routeId) {
 
 function renderRouteHeader() {
   const header = document.getElementById('route-header');
+  const exchangeHeader = document.getElementById('exchange-header');
   if (getState('searchAllRoutes')) {
     header.replaceChildren(buildEmptyState(
       'Searching across all routes.',
       'Results include sessions from every configured route. Click a result to open its route and continue from there.'
     ));
+    exchangeHeader?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
     updateTopbarSubtitle();
     return;
   }
@@ -260,6 +284,8 @@ function renderRouteHeader() {
   const requestRows = requestRowsForActiveRoute();
   if (!selectedRouteId) {
     header.replaceChildren();
+    exchangeHeader?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
     updateTopbarSubtitle();
     return;
   }
@@ -268,6 +294,8 @@ function renderRouteHeader() {
     const listenerAddr = configRoute ? configRoute.listener.host + ':' + configRoute.listener.port : '';
     const targetAddr = configRoute ? configRoute.target.host + ':' + configRoute.target.port : '';
     header.replaceChildren(buildRouteHeaderEmptyCard(selectedRouteId, listenerAddr, targetAddr));
+    exchangeHeader?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
     updateTopbarSubtitle();
     return;
   }
@@ -280,6 +308,17 @@ function renderRouteHeader() {
     getState('lastLoadedSession')
   );
   header.replaceChildren(buildRouteHeaderCard(routeHeaderData));
+  const selection = routeHeaderData.activeSelection;
+  const notesOpen = Boolean(getState('notesOpen')) && !selection.empty;
+  exchangeHeader?.replaceChildren(buildExchangeHeader(selection, notesOpen));
+  const notesContainer = document.getElementById('exchange-notes');
+  if (notesContainer) {
+    if (notesOpen) {
+      notesContainer.replaceChildren(buildSessionNotesSection(selection.notes));
+    } else {
+      notesContainer.replaceChildren();
+    }
+  }
   updateTopbarSubtitle();
 }
 
@@ -320,7 +359,7 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
   if (!activeSession) {
     return {
       empty: true,
-      clientAddress: 'Select a request below to inspect payloads and timing.',
+      clientAddress: 'Select a request above to inspect its payloads and timing.',
       statusCode: '',
       durationMs: null,
       startedAt: '',
@@ -331,6 +370,8 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
     empty: false,
     clientAddress: activeSession.clientAddress || 'Unknown client',
     statusCode: String(activeSession.responseStatusCode || ''),
+    requestMethod: activeSession.requestMethod || '',
+    requestPath: activeSession.requestPath || '',
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
     startedAt: activeSession.startedAt || '',
     notes
@@ -700,8 +741,7 @@ function buildRouteHeaderCard(data) {
       pending: data.pendingCount,
       showExport: true
     }),
-    buildRouteStats(data.total, data.liveCount, data.pendingCount, data.avgDurationMs, data.pendingStatClass, data.summary),
-    buildActiveSelectionPanel(data.activeSelection)
+    buildRouteStats(data.total, data.liveCount, data.pendingCount, data.avgDurationMs, data.pendingStatClass, data.summary)
   );
   return card;
 }
@@ -889,37 +929,64 @@ function durationMetricClass(ms) {
   return value < 200 ? 'stat-good' : value < 1000 ? 'stat-warn' : 'stat-danger';
 }
 
-function buildActiveSelectionPanel(selection) {
+function buildExchangeHeader(selection, notesOpen = false) {
   const panel = document.createElement('section');
-  panel.className = `route-selection-panel${selection.empty ? ' empty' : ''}`;
+  panel.className = `exchange-header${selection.empty ? ' empty' : ''}`;
+  panel.setAttribute('aria-label', 'Selected request');
 
   if (selection.empty) {
-    const eyebrow = document.createElement('span');
-    eyebrow.className = 'label';
-    eyebrow.textContent = 'Request context';
     const emptyCopy = document.createElement('div');
-    emptyCopy.className = 'route-selection-empty';
+    emptyCopy.className = 'exchange-header-empty';
     emptyCopy.textContent = selection.clientAddress;
-    panel.append(eyebrow, emptyCopy);
+    panel.appendChild(emptyCopy);
     return panel;
   }
 
-  const grid = document.createElement('div');
-  grid.className = 'route-selection-grid';
-  grid.append(
-    buildSelectionMetaItem('Client', selection.clientAddress, 'mono route-selection-value'),
+  const top = document.createElement('div');
+  top.className = 'exchange-header-top';
+
+  const request = document.createElement('div');
+  request.className = 'exchange-header-request';
+  if (selection.requestMethod) {
+    const method = document.createElement('span');
+    method.className = `method-badge ${methodBadgeClass(selection.requestMethod)}`;
+    method.textContent = selection.requestMethod;
+    request.appendChild(method);
+  }
+  const path = document.createElement('span');
+  path.className = 'exchange-header-path mono';
+  path.textContent = selection.requestPath || '/';
+  path.title = selection.requestPath || '/';
+  request.appendChild(path);
+
+  const noteButton = document.createElement('button');
+  noteButton.type = 'button';
+  noteButton.className = `utility exchange-note-toggle${selection.notes ? ' has-note' : ''}`;
+  noteButton.dataset.action = 'toggle-session-notes';
+  noteButton.setAttribute('aria-expanded', String(notesOpen));
+  noteButton.setAttribute('aria-controls', 'session-notes');
+  noteButton.title = selection.notes ? 'This request has a note' : 'Add a note to this request';
+  setButtonContent(noteButton, 'Note', 'edit');
+
+  top.append(request, noteButton);
+
+  const meta = document.createElement('div');
+  meta.className = 'exchange-header-meta';
+  meta.append(
     buildSelectionStatusItem(selection.statusCode),
     buildSelectionMetaItem('Duration', formatMetricDuration(selection.durationMs), `route-selection-value ${durationMetricClass(selection.durationMs)}`),
-    buildSelectionMetaItem('Started', formatTime(selection.startedAt) || '—', 'route-selection-value')
+    buildSelectionMetaItem('Client', selection.clientAddress, 'mono route-selection-value'),
+    buildSelectionMetaItem('Started', formatTime(selection.startedAt) || '\u2014', 'route-selection-value')
   );
 
-  panel.append(grid, buildSessionNotesSection(selection.notes));
+  panel.append(top, meta);
   return panel;
 }
 
 function buildSessionNotesSection(notes) {
   const section = document.createElement('div');
   section.className = 'session-notes';
+  section.id = 'session-notes';
 
   const label = document.createElement('span');
   label.className = 'label';

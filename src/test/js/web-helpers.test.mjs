@@ -295,6 +295,8 @@ function createBrowserLikeContext() {
     clearTimeout,
     URL,
     Blob,
+    atob,
+    TextDecoder,
     navigator: {},
     fetch: () => { throw new Error('fetch not implemented in unit test'); },
     document,
@@ -322,6 +324,7 @@ function loadWebHelpers() {
   loadScript(context, 'overview.js');
   loadScript(context, 'command-palette.js');
   loadScript(context, 'actions.js');
+  loadScript(context, 'workspace-split.js');
   return context;
 }
 
@@ -558,8 +561,8 @@ test('renderRequestActions keeps primary actions visible and secondary actions i
 
   assert.equal(visibleButtons.length, 2);
   assert.ok(menu);
-  assert.equal(visibleButtons[0].textContent, 'Recapture via listener');
-  assert.equal(visibleButtons[1].textContent, 'Replay to target');
+  assert.equal(visibleButtons[0].textContent, 'Send via proxy');
+  assert.equal(visibleButtons[1].textContent, 'Send to target');
   assert.equal(findFirst(menu, node => node.textContent === 'Copy as cURL').dataset.action, 'copy-curl-from-session');
   assert.equal(findFirst(menu, node => node.textContent === 'Download JSON').dataset.format, 'json');
   assert.equal(findFirst(menu, node => node.textContent === 'Download XML').dataset.format, 'xml');
@@ -959,9 +962,9 @@ test('hydrateStaticIcons wires every data-icon button', () => {
   iconOnly.dataset.icon = 'plus';
   iconOnly.setAttribute('aria-label', 'Add route');
 
-  const labelled = ctx.document.getElementById('refresh-routes-btn');
-  labelled.dataset.icon = 'refresh';
-  labelled.dataset.iconLabel = 'Refresh';
+  const labelled = ctx.document.getElementById('body-view-modal-copy-body-btn');
+  labelled.dataset.icon = 'copy';
+  labelled.dataset.iconLabel = 'Copy body';
 
   const untouched = ctx.document.getElementById('route-search');
 
@@ -977,7 +980,7 @@ test('hydrateStaticIcons wires every data-icon button', () => {
   assert.equal(labelled.children.length, 2);
   assert.equal(labelled.children[0].tagName, 'svg');
   assert.equal(labelled.children[1].className, 'button-label');
-  assert.equal(labelled.children[1].textContent, 'Refresh');
+  assert.equal(labelled.children[1].textContent, 'Copy body');
   assert.equal(labelled.classList.contains('icon-only'), false);
 
   assert.equal(untouched.children.length, 0);
@@ -1283,4 +1286,98 @@ test('palette includes Toggle intercept command per route', () => {
     ['Toggle intercept: route-a', 'Toggle intercept: route-b']);
   assert.deepEqual(Array.from(toggles, command => command.hint), ['Intercepting', 'Intercept']);
   assert.ok(toggles.every(command => typeof command.run === 'function'));
+});
+
+test('clampSplitRatio keeps ratio between 0.3 and 0.7', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.clampSplitRatio(0.5), 0.5);
+  assert.equal(ctx.clampSplitRatio(0.1), 0.3);
+  assert.equal(ctx.clampSplitRatio(0.95), 0.7);
+  assert.equal(ctx.clampSplitRatio('0.6'), 0.6);
+  assert.equal(ctx.clampSplitRatio(0.35000000000000003), 0.35);
+  assert.equal(ctx.clampSplitRatio(null), 0.5);
+  assert.equal(ctx.clampSplitRatio(''), 0.5);
+  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.5);
+});
+
+test('formatReplayOutcome includes destination, status and duration', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.formatReplayOutcome({ destination: 'listener', responseStatusCode: 200, durationMillis: 23 }),
+    'Sent via proxy \u2192 200 in 23 ms'
+  );
+  assert.equal(
+    ctx.formatReplayOutcome({ destination: 'target', responseStatusCode: 503, durationMillis: 140 }),
+    'Sent to target \u2192 503 in 140 ms'
+  );
+});
+
+test('formatReplayOutcome handles null status code', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.formatReplayOutcome({ destination: 'target', responseStatusCode: null, durationMillis: 5 }),
+    'Sent to target \u2192 no HTTP status in 5 ms'
+  );
+});
+
+test('buildReplayResponseView renders status, headers and body', () => {
+  const ctx = loadWebHelpers();
+  const raw = 'HTTP/1.1 201 Created\r\nContent-Type: application/json\r\n\r\n{"id":7}';
+  const view = ctx.buildReplayResponseView({
+    destination: 'listener',
+    responseStatusCode: 201,
+    durationMillis: 12,
+    responseBase64: Buffer.from(raw, 'utf8').toString('base64'),
+    responseTruncated: false
+  });
+
+  assert.equal(view.querySelector('.replay-response-title').textContent, 'Response');
+  const badge = view.querySelector('.status-badge');
+  assert.equal(badge.textContent, '201');
+  assert.ok(String(badge.className).includes('status-2xx'));
+  assert.equal(view.querySelector('.replay-response-head').textContent,
+    'HTTP/1.1 201 Created\r\nContent-Type: application/json');
+  assert.equal(view.querySelector('.replay-response-body').textContent, '{\n  "id": 7\n}');
+  assert.equal(view.querySelector('.replay-response-note'), null);
+
+  const truncated = ctx.buildReplayResponseView({
+    destination: 'target', responseStatusCode: null, durationMillis: 1,
+    responseBase64: Buffer.from('PONG', 'utf8').toString('base64'), responseTruncated: true
+  });
+  assert.equal(truncated.querySelector('.status-badge'), null);
+  assert.equal(truncated.querySelector('.replay-response-body').textContent, 'PONG');
+  assert.equal(truncated.querySelector('.replay-response-note').textContent, 'Response truncated at 1 MiB');
+
+  const empty = ctx.buildReplayResponseView({ destination: 'target', responseStatusCode: null, durationMillis: 1, responseBase64: '' });
+  assert.equal(empty.querySelector('.replay-response-empty').textContent, 'No response bytes received.');
+});
+
+test('buildExchangeHeader shows request summary and the notes toggle state', () => {
+  const ctx = loadWebHelpers();
+  const selection = {
+    empty: false,
+    clientAddress: '127.0.0.1:5000',
+    statusCode: '404',
+    durationMs: 42,
+    startedAt: '',
+    requestMethod: 'GET',
+    requestPath: '/orders/7',
+    notes: 'flaky'
+  };
+
+  const closed = ctx.buildExchangeHeader(selection, false);
+  assert.equal(closed.querySelector('.exchange-header-path').textContent, '/orders/7');
+  assert.equal(closed.querySelector('.method-badge').textContent, 'GET');
+  assert.equal(closed.querySelector('.status-badge').textContent, '404');
+  const toggle = closed.querySelector('[data-action="toggle-session-notes"]');
+  assert.equal(toggle.attributes['aria-expanded'], 'false');
+  assert.ok(String(toggle.className).includes('has-note'));
+  assert.equal(closed.querySelector('#session-notes-input'), null);
+
+  const open = ctx.buildExchangeHeader(selection, true);
+  assert.equal(open.querySelector('[data-action="toggle-session-notes"]').attributes['aria-expanded'], 'true');
+  assert.equal(ctx.buildSessionNotesSection('flaky').querySelector('#session-notes-input').value, 'flaky');
+
+  const empty = ctx.buildExchangeHeader({ empty: true, clientAddress: 'Select a request above to inspect its payloads and timing.' });
+  assert.equal(empty.querySelector('.exchange-header-empty').textContent, 'Select a request above to inspect its payloads and timing.');
 });

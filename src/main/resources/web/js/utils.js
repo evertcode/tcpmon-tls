@@ -253,6 +253,95 @@ function statusBadge(code) {
   return `<span class="status-badge ${cls}">${escapeHtml(s)}</span>`;
 }
 
+function statusBadgeClass(code) {
+  const first = String(code ?? '').charAt(0);
+  return first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
+}
+
+function formatReplayOutcome(result) {
+  const verb = result?.destination === 'target' ? 'Sent to target' : 'Sent via proxy';
+  const status = result?.responseStatusCode == null ? 'no HTTP status' : String(result.responseStatusCode);
+  const durationMs = Number(result?.durationMillis ?? 0);
+  return `${verb} \u2192 ${status} in ${durationMs} ms`;
+}
+
+function decodeBase64Text(base64) {
+  if (!base64) return '';
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return new TextDecoder('utf-8').decode(bytes);
+}
+
+function splitHttpMessage(text) {
+  const separator = text.indexOf('\r\n\r\n') >= 0 ? '\r\n\r\n' : '\n\n';
+  const index = text.indexOf(separator);
+  if (index < 0) return { head: text, body: '' };
+  return { head: text.slice(0, index), body: text.slice(index + separator.length) };
+}
+
+function prettyResponseBody(body) {
+  const trimmed = body.trim();
+  if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return body;
+  try {
+    return JSON.stringify(JSON.parse(trimmed), null, 2);
+  } catch (error) {
+    return body;
+  }
+}
+
+function buildReplayResponseView(result) {
+  const view = document.createElement('div');
+  view.className = 'replay-response';
+
+  const header = document.createElement('div');
+  header.className = 'replay-response-header';
+  const title = document.createElement('h3');
+  title.className = 'replay-response-title';
+  title.textContent = 'Response';
+  header.appendChild(title);
+  if (result.responseStatusCode != null) {
+    const status = document.createElement('span');
+    status.className = `status-badge ${statusBadgeClass(result.responseStatusCode)}`;
+    status.textContent = String(result.responseStatusCode);
+    header.appendChild(status);
+  }
+  const meta = document.createElement('span');
+  meta.className = 'replay-response-meta muted';
+  meta.textContent = formatReplayOutcome(result);
+  header.appendChild(meta);
+  view.appendChild(header);
+
+  const text = decodeBase64Text(result.responseBase64 || '');
+  if (!text) {
+    const empty = document.createElement('p');
+    empty.className = 'replay-response-empty muted';
+    empty.textContent = 'No response bytes received.';
+    view.appendChild(empty);
+    return view;
+  }
+
+  const { head, body } = result.responseStatusCode != null ? splitHttpMessage(text) : { head: '', body: text };
+  if (head) {
+    const headBlock = document.createElement('pre');
+    headBlock.className = 'replay-response-head mono';
+    headBlock.textContent = head;
+    view.appendChild(headBlock);
+  }
+  const bodyBlock = document.createElement('pre');
+  bodyBlock.className = 'replay-response-body mono';
+  bodyBlock.textContent = body ? prettyResponseBody(body) : 'No body';
+  view.appendChild(bodyBlock);
+
+  if (result.responseTruncated) {
+    const note = document.createElement('p');
+    note.className = 'replay-response-note muted';
+    note.textContent = 'Response truncated at 1 MiB';
+    view.appendChild(note);
+  }
+  return view;
+}
+
 function escapeHtml(value) {
   return String(value ?? '')
     .replaceAll('&', '&amp;')

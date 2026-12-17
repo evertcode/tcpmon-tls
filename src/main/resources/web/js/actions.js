@@ -12,10 +12,10 @@ function renderRequestActions(data, exchangeIndex) {
   actions.append(
     buildPayloadActionButton('primary action-main', 'replay-payload', {
       ...replayDataset, destination: 'listener'
-    }, 'Recapture via listener', 'replay'),
+    }, 'Send via proxy', 'replay'),
     buildPayloadActionButton('secondary action-alt', 'replay-payload', {
       ...replayDataset, destination: 'target'
-    }, 'Replay to target', 'send'),
+    }, 'Send to target', 'send'),
     buildPayloadActionsMenu()
   );
   return actions;
@@ -35,7 +35,7 @@ function buildPayloadActionsMenu() {
     buildPayloadActionButton('payload-menu-item', 'copy-curl-from-session', {}, 'Copy as cURL', 'copy'),
     buildPayloadActionButton('payload-menu-item', 'download-exchange', { format: 'json' }, 'Download JSON', 'download'),
     buildPayloadActionButton('payload-menu-item', 'download-exchange', { format: 'xml' }, 'Download XML', 'download'),
-    buildPayloadActionButton('payload-menu-item', 'edit-and-resend', {}, 'Edit & Resend', 'edit')
+    buildPayloadActionButton('payload-menu-item', 'edit-and-resend', {}, 'Edit & send', 'edit')
   );
 
   menu.append(summary, items);
@@ -172,6 +172,7 @@ async function saveSessionNotes() {
       lastLoadedSession.notes = notes;
     }
     setStatus('success', 'Notes saved');
+    renderRouteHeader();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -476,7 +477,7 @@ async function replayEvent(sessionId, eventId, destination) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ sessionId, eventId, destination })
     });
-    setStatus('success', `Replay ${destination} completed: sent ${result.bytesSent} bytes, received ${result.bytesReceived ?? 0} bytes from ${result.target}`);
+    setStatus('success', formatReplayOutcome(result));
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -489,7 +490,7 @@ async function replayPayload(routeId, sessionId, exchangeIndex, destination) {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ routeId, sessionId, exchangeIndex, destination })
     });
-    setStatus('success', `Replay ${destination} completed: sent ${result.bytesSent} bytes, received ${result.bytesReceived ?? 0} bytes from ${result.target}`);
+    setStatus('success', formatReplayOutcome(result));
   } catch (error) {
     setStatus('error', error.message);
   }

@@ -346,6 +346,8 @@ Recapturing a request resends it through the route's own local listener so it ge
 
 ## Local UI
 
+The route view is split in two: the captured request list on top and the selected request's detail below, each with its own scroll. Drag the divider (or focus it and use the arrow keys, `Home` and `End`) to resize the split; the size is remembered in the browser. The selected request's method, path, status, duration and client stay pinned at the top of the detail. On narrow windows (1180px or less) the panes stack and the route list becomes a route picker.
+
 The UI shows:
 
 - route list with Add, Edit, and Delete actions
@@ -356,16 +358,19 @@ The UI shows:
 - TTFB indicator in the response card
 - session timing waterfall (TLS inbound, TLS outbound, wait, download, total)
 - exchange diff for keep-alive sessions with multiple HTTP exchanges
-- a free-text notes field per session, for annotating captured traffic
+- a free-text note per session, opened with the `Note` button in the selected request header
 - a `Search all routes` toggle in the request table to search across every route instead of just the active one
 
 ### Available actions
 
 For `CLIENT_TO_TARGET` payloads:
 
-- `Recapture request` — resends the request through the local listener and captures it as a new session
-- `Send direct` — resends the request directly to the configured target
+- `Send via proxy` — resends the request through the local listener, so it is captured again as a new session
+- `Send to target` — resends the request directly to the configured target
+- `Edit & send` — edits the request before sending it via the proxy or to the target
 - `Copy as cURL` — copies the request as a ready-to-run `curl` command
+
+After a send, the notification shows where it went, the response status and the duration, for example `Sent via proxy → 200 in 23 ms`.
 
 For intercepted payloads:
 
@@ -375,7 +380,9 @@ For intercepted payloads:
 
 ### Request Builder
 
-The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it either to the target or to the local listener (for recapture). Imported HAR entries prefill the same modal.
+The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it with `Send to target` or `Send via proxy`. The builder stays open after sending and shows the response status, headers and body below the form, so you can tweak the request and send it again. Bodies larger than 1 MiB are truncated in this view. Imported HAR entries prefill the same modal.
+
+`POST /api/replay` returns `responseStatusCode` (or `null` when the response is not HTTP), `responseBase64` (the response bytes, capped at 1 MiB) and `responseTruncated`, in addition to the byte counts and duration.
 
 ### HAR export and import
 

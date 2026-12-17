@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-17T01:10:00Z"
+last_implementation_at: "2026-12-17T01:25:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -191,18 +191,18 @@ Keep the selected exchange visible next to the request list, and close the edit 
 
 #### To-do
 
-- [ ] Extend `ReplayService.replay` with `responseStatusCode`, `responseBase64` and `responseTruncated`, with the `ReplayServiceTest` and `ControlPlaneServerTest` cases.
-- [ ] Restructure the route view in [index.html](../../../src/main/resources/web/index.html) and [app.css](../../../src/main/resources/web/styles/app.css) into a resizable list/detail split pane.
+- [x] Extend `ReplayService.replay` with `responseStatusCode`, `responseBase64` and `responseTruncated`, with the `ReplayServiceTest` and `ControlPlaneServerTest` cases.
+- [x] Restructure the route view in [index.html](../../../src/main/resources/web/index.html) and [app.css](../../../src/main/resources/web/styles/app.css) into a resizable list/detail split pane.
   - Use a keyboard-operable splitter with `role="separator"` and `aria-valuenow`.
   - Persist the ratio under `tcpmon-split-ratio`.
-- [ ] Move the selected-exchange summary into the detail header, put Notes behind a "Note" button, and remove the redundant sidebar Refresh button.
-- [ ] At widths of 1180px or less, collapse the sidebar into a route switcher instead of stacking it above the table.
-- [ ] Keep the Request Builder open after sending and render the response inline (status, headers and body, with the truncation note).
-- [ ] Unify the send verbs across the payload actions, the More menu, the Request Builder and the replay edit modal, and use `formatReplayOutcome` for the toasts.
-- [ ] Add the `web-helpers.test.mjs` tests for `clampSplitRatio`, `formatReplayOutcome` and `buildReplayResponseView`.
-- [ ] Add `### UI improvements` entries to [CHANGELOG.md](../../../CHANGELOG.md) and update the README local UI section for the new verbs and layout.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Move the selected-exchange summary into the detail header, put Notes behind a "Note" button, and remove the redundant sidebar Refresh button.
+- [x] At widths of 1180px or less, collapse the sidebar into a route switcher instead of stacking it above the table.
+- [x] Keep the Request Builder open after sending and render the response inline (status, headers and body, with the truncation note).
+- [x] Unify the send verbs across the payload actions, the More menu, the Request Builder and the replay edit modal, and use `formatReplayOutcome` for the toasts.
+- [x] Add the `web-helpers.test.mjs` tests for `clampSplitRatio`, `formatReplayOutcome` and `buildReplayResponseView`.
+- [x] Add `### UI improvements` entries to [CHANGELOG.md](../../../CHANGELOG.md) and update the README local UI section for the new verbs and layout.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: Typography, focus, accessibility and broken states
 
@@ -257,6 +257,6 @@ Make traffic data the visual focus, make keyboard focus clearly visible, and fix
 
 ## ⏭️ Next step
 
-Implement Phase 2: move the route view to a list/detail split pane and close the replay loop with status, duration and an inline Request Builder response.
+Implement Phase 3: fix typography, focus visibility, accessibility and the broken UI states, then re-run the Impeccable critique against the 22/40 baseline.
 
-Paused at will, dropped on demand: interception tamed by 🐢 💨 ⏸️ (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Paused, dropped, and now split in two so nothing hides below the fold: 🐢 💨 ⏸️ 🪟 (Turbotuga™, [Codely](https://codely.com)'s mascot).

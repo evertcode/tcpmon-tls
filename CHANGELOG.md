@@ -7,6 +7,14 @@
 - **Per-route interception toggle** — each route has an Intercept toggle in its header, in the command palette and at `PUT /api/routes/{id}/intercept`. It pauses that route's requests at runtime even when `--intercept-mode` is `NONE`, and an Intercepting badge marks the route in the sidebar. The setting is stored with the route and survives restarts
 - **Drop an intercepted request** — a paused request can now be discarded with the new Drop action or `POST /api/pending/{id}/drop`. Before, a paused request could only be forwarded, so the client hung until someone did
 
+### UI improvements
+
+- **Request list and detail on one screen** — the route view is now a resizable split with the request list on top and the selected request below, so the detail no longer starts below the fold. The split size is remembered, and the divider works with the keyboard. On windows of 1180px or less, the route list becomes a route picker instead of pushing the table down
+- **Pinned request header** — the selected request's method, path, status, duration and client stay at the top of the detail while you scroll its payloads. The notes field moved behind a `Note` button, which shows a dot when the request has a note
+- **Replays report their outcome** — sending a request now reports the response status and duration, for example `Sent via proxy → 200 in 23 ms`, instead of byte counts. `POST /api/replay` returns `responseStatusCode`, `responseBase64` and `responseTruncated`
+- **Request Builder keeps the draft** — the builder stays open after sending and shows the response inline, so you can adjust and resend
+- **One name per send action** — `Send via proxy` and `Send to target` replace "Recapture via listener", "Replay to target", "Send to listener" and "Edit & Resend". The redundant sidebar Refresh button is gone; live updates already keep the list current
+
 ## [0.6.15] - 2026-08-21
 
 ### Features

@@ -53,12 +53,15 @@
             <input type="file" id="har-import-file-input" accept=".har,application/json" style="display:none;">
           </div>
         </div>
-        <div class="sidebar-section">
+        <div class="sidebar-section route-search-section">
           <div class="toolbar">
             <label class="sr-only" for="route-search">Filter routes</label>
             <input id="route-search" type="search" placeholder="Search route or target">
-            <button id="refresh-routes-btn" class="utility" data-icon="refresh" data-icon-label="Refresh"></button>
           </div>
+        </div>
+        <div class="sidebar-section route-switcher-section">
+          <label class="sr-only" for="route-switcher">Route</label>
+          <select id="route-switcher" class="route-switcher"></select>
         </div>
         <div id="routes" class="route-list"></div>
       </nav>
@@ -66,9 +69,19 @@
       <main id="main-content" class="content" tabindex="-1">
         <div id="status-banner" aria-live="polite" aria-atomic="false"></div>
         <div id="route-header"></div>
-        <div id="request-table"></div>
-        <div id="payloads"></div>
-        <div id="events-and-editor"></div>
+        <div id="route-workspace" class="route-workspace">
+          <section id="request-table" class="workspace-pane workspace-list" aria-label="Captured requests"></section>
+          <div id="workspace-splitter" class="workspace-splitter" role="separator" tabindex="0"
+               aria-orientation="horizontal" aria-controls="request-table"
+               aria-label="Resize request list and exchange detail"
+               aria-valuemin="30" aria-valuemax="70" aria-valuenow="50"></div>
+          <section class="workspace-pane workspace-detail" aria-label="Selected exchange">
+            <div id="exchange-header"></div>
+            <div id="exchange-notes"></div>
+            <div id="payloads"></div>
+            <div id="events-and-editor"></div>
+          </section>
+        </div>
       </main>
     </div>
   </div>
@@ -423,7 +436,7 @@
     <div class="modal-box replay-edit-modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
-          <strong id="replay-edit-modal-title">Edit &amp; Resend Request</strong>
+          <strong id="replay-edit-modal-title">Edit &amp; send request</strong>
         </div>
         <button id="replay-edit-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
@@ -464,7 +477,7 @@
         <div class="modal-actions">
           <button id="replay-edit-cancel-btn" class="secondary">Cancel</button>
           <button class="secondary" data-action="submit-replay-edit" data-destination="target">Send to target</button>
-          <button class="primary" data-action="submit-replay-edit" data-destination="listener">Send to listener</button>
+          <button class="primary" data-action="submit-replay-edit" data-destination="listener">Send via proxy</button>
         </div>
       </div>
     </div>
@@ -513,10 +526,11 @@
             <textarea id="rb-body" rows="10" placeholder="Body"></textarea>
           </div>
         </div>
+        <section id="rb-response" class="rb-response" aria-live="polite" hidden></section>
         <div class="modal-actions">
-          <button id="request-builder-cancel-btn" class="secondary">Cancel</button>
+          <button id="request-builder-cancel-btn" class="secondary">Close</button>
           <button class="secondary" data-action="submit-request-builder" data-destination="target">Send to target</button>
-          <button class="primary" data-action="submit-request-builder" data-destination="listener">Send to listener</button>
+          <button class="primary" data-action="submit-request-builder" data-destination="listener">Send via proxy</button>
         </div>
       </div>
     </div>
@@ -583,6 +597,7 @@
   <script defer src="/assets/js/har-import-modal.js"></script>
   <script defer src="/assets/js/overview.js"></script>
   <script defer src="/assets/js/command-palette.js"></script>
+  <script defer src="/assets/js/workspace-split.js"></script>
   <script defer src="/assets/js/app.js"></script>
 </body>
 </html>

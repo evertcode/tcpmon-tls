@@ -16,6 +16,7 @@ window.uiState = {
   themePreference: 'system',
   diffMode: false,
   activeSession: null,
+  notesOpen: false,
   activeExchangeIndex: 0,
   requestSearchValue: '',
   requestMethodFilterValue: '',
