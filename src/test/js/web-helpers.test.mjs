@@ -160,6 +160,14 @@ class FakeNode {
     this.attributes[name] = String(value);
   }
 
+  removeAttribute(name) {
+    delete this.attributes[name];
+  }
+
+  focus() {
+    this.focused = true;
+  }
+
   getAttribute(name) {
     return Object.prototype.hasOwnProperty.call(this.attributes, name)
       ? this.attributes[name]
@@ -291,7 +299,11 @@ function createBrowserLikeContext() {
   const context = {
     console,
     Date,
-    setTimeout,
+    setTimeout: (fn, ms) => {
+      const id = setTimeout(fn, ms);
+      if (id && typeof id.unref === 'function') id.unref();
+      return id;
+    },
     clearTimeout,
     setInterval: (fn, ms) => {
       const id = setInterval(fn, ms);
@@ -1859,4 +1871,98 @@ test('slowest paths color the method badges', () => {
   assert.equal(badges.length, 2);
   assert.ok(badges[0].classList.contains('method-post'));
   assert.ok(badges[1].classList.contains('method-delete'));
+});
+
+test('request builder path defaults to /', () => {
+  const ctx = loadWebHelpers();
+  loadScript(ctx, 'request-builder-modal.js');
+  ctx.setState('proxyConfig', {
+    routes: [{
+      id: 'api',
+      listener: { host: '127.0.0.1', port: 9000 },
+      target: { host: 'localhost', port: 8080 }
+    }]
+  });
+  const select = ctx.document.getElementById('rb-route-select');
+  Object.defineProperty(select, 'options', { get: () => select.children });
+  const method = ctx.document.getElementById('rb-method');
+  Object.defineProperty(method, 'options', { get: () => method.children });
+
+  ctx.openRequestBuilderModal();
+  assert.equal(ctx.document.getElementById('rb-path').value, '/');
+
+  ctx.openRequestBuilderModal({ path: '/custom' });
+  assert.equal(ctx.document.getElementById('rb-path').value, '/custom');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="rb-path"[^>]*value="\/"/);
+});
+
+test('closing a dirty route modal asks for confirmation', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('proxyConfig', { routes: [] });
+  ctx.openAddRouteModal();
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'flex');
+
+  // Unmodified modal closes immediately without confirmation
+  ctx.requestCloseRouteModal();
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'none');
+  assert.notEqual(ctx.document.getElementById('confirm-modal').style.display, 'flex');
+
+  // Dirty modal opens confirmation dialog
+  ctx.openAddRouteModal();
+  ctx.document.getElementById('rm-id').value = 'orders-api';
+  ctx.requestCloseRouteModal();
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'flex');
+  assert.equal(ctx.document.getElementById('confirm-modal').style.display, 'flex');
+  assert.equal(ctx.document.getElementById('confirm-modal-message').textContent, 'Discard changes to this route?');
+  assert.equal(ctx.document.getElementById('confirm-modal-confirm-btn').textContent, 'Discard');
+  assert.equal(ctx.document.getElementById('confirm-modal-cancel-btn').textContent, 'Keep editing');
+
+  // Confirming discards and closes both modals
+  ctx.runConfirmDialogAction();
+  assert.equal(ctx.document.getElementById('confirm-modal').style.display, 'none');
+  assert.equal(ctx.document.getElementById('route-modal').style.display, 'none');
+});
+
+test('pendingToastText names the request', () => {
+  const ctx = loadWebHelpers();
+  const session = {
+    requestMethod: 'GET',
+    requestPath: '/held',
+    events: [
+      {
+        type: 'PAYLOAD',
+        pendingId: 'p-1',
+        decoded: { startLine: 'GET /held?foo=bar HTTP/1.1' }
+      }
+    ]
+  };
+  assert.equal(ctx.pendingToastText('forward', 'p-1', session), 'GET /held forwarded');
+  assert.equal(ctx.pendingToastText('drop', 'p-1', session), 'GET /held dropped');
+  assert.equal(ctx.pendingToastText('edit', 'p-1', session), 'GET /held forwarded with edits');
+  assert.equal(ctx.pendingToastText('forward', 'p-99', null), 'p-99 forwarded');
+});
+
+test('request table uses a roving tabindex', () => {
+  const ctx = loadWebHelpers();
+  const rows = [
+    requestRow({ sessionId: 's-1', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-2', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-3', exchangeIndex: 0 })
+  ];
+
+  // When second row is selected, only it has tabIndex 0
+  const selectedTable = ctx.buildRequestTableElement(rows, 's-2', 0);
+  const selectedEntries = selectedTable.querySelectorAll('tr.session-entry');
+  assert.deepEqual(selectedEntries.map(r => r.tabIndex), [-1, 0, -1]);
+
+  // When nothing is selected, only the first row has tabIndex 0
+  const unselectedTable = ctx.buildRequestTableElement(rows, null, 0);
+  const unselectedEntries = unselectedTable.querySelectorAll('tr.session-entry');
+  assert.deepEqual(unselectedEntries.map(r => r.tabIndex), [0, -1, -1]);
+
+  // Updating roving tabindex on focus change moves tabIndex 0 to the focused row
+  ctx.updateRequestTableRovingTabIndex(unselectedEntries[2], unselectedTable);
+  assert.deepEqual(unselectedEntries.map(r => r.tabIndex), [-1, -1, 0]);
 });

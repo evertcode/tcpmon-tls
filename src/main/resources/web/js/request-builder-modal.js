@@ -43,7 +43,7 @@ function openRequestBuilderModal(prefill) {
   requestBuilderModalOpenerEl = document.activeElement;
 
   setMethodSelectValue('rb-method', prefill?.method);
-  document.getElementById('rb-path').value = prefill?.path || '';
+  document.getElementById('rb-path').value = prefill?.path || '/';
   document.getElementById('rb-query').value = prefill?.query || '';
   document.getElementById('rb-version').value = prefill?.version || 'HTTP/1.1';
   populateHeaderPairs('rb-headers-list', prefill?.headers);

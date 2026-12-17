@@ -207,19 +207,38 @@ function bindUiEvents() {
   if (routeModal) {
     routeModal.addEventListener('click', event => {
       if (event.target === routeModal) {
-        closeRouteModal();
+        requestCloseRouteModal();
       }
     });
   }
 
   const routeModalCloseBtn = document.getElementById('route-modal-close-btn');
-  if (routeModalCloseBtn) routeModalCloseBtn.addEventListener('click', () => closeRouteModal());
+  if (routeModalCloseBtn) routeModalCloseBtn.addEventListener('click', () => requestCloseRouteModal());
 
   const routeModalCancelBtn = document.getElementById('route-modal-cancel-btn');
-  if (routeModalCancelBtn) routeModalCancelBtn.addEventListener('click', () => closeRouteModal());
+  if (routeModalCancelBtn) routeModalCancelBtn.addEventListener('click', () => requestCloseRouteModal());
 
   const routeModalSaveBtn = document.getElementById('route-modal-save-btn');
   if (routeModalSaveBtn) routeModalSaveBtn.addEventListener('click', () => submitRouteForm());
+
+  const confirmModal = document.getElementById('confirm-modal');
+  if (confirmModal) {
+    confirmModal.addEventListener('click', event => {
+      if (event.target === confirmModal) {
+        closeConfirmModal();
+      }
+    });
+  }
+
+  const requestTable = document.getElementById('request-table');
+  if (requestTable) {
+    requestTable.addEventListener('focusin', event => {
+      const row = event.target?.closest?.('tr.session-entry');
+      if (row && typeof updateRequestTableRovingTabIndex === 'function') {
+        updateRequestTableRovingTabIndex(row, requestTable);
+      }
+    });
+  }
 
   const confirmModalCloseBtn = document.getElementById('confirm-modal-close-btn');
   if (confirmModalCloseBtn) confirmModalCloseBtn.addEventListener('click', () => closeConfirmModal());
@@ -403,7 +422,7 @@ function bindUiEvents() {
         break;
       case 'confirm-delete-route':
         event.stopPropagation();
-        await deleteConfirmedRoute();
+        await runConfirmDialogAction();
         break;
       case 'export-har':
         await exportHar();
@@ -567,7 +586,7 @@ function bindUiEvents() {
     if (event.key === 'Escape') {
       if (modal) {
         if (modal.id === 'route-modal') {
-          closeRouteModal();
+          requestCloseRouteModal();
         } else if (modal.id === 'confirm-modal') {
           closeConfirmModal();
         } else if (modal.id === 'body-view-modal') {
@@ -660,8 +679,9 @@ function isTextEntryTarget(target) {
 }
 
 function getOpenModal() {
-  return [...document.querySelectorAll('.modal-overlay')]
-    .find(modal => modal.style.display !== 'none') || null;
+  const open = [...document.querySelectorAll('.modal-overlay')]
+    .filter(modal => modal.style.display !== 'none');
+  return open.length ? open[open.length - 1] : null;
 }
 
 function trapModalFocus(event, modal) {

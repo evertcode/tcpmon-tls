@@ -1,8 +1,73 @@
 let routeModalMode = 'add';
 let routeModalEditId = null;
 let routeModalOpenerEl = null;
+let routeModalSnapshot = null;
 let confirmModalOpenerEl = null;
+let confirmModalAction = null;
 let pendingDeleteRouteId = null;
+
+const ROUTE_MODAL_FIELD_IDS = [
+  'rm-id',
+  'rm-listener-host',
+  'rm-listener-port',
+  'rm-listener-transport',
+  'rm-listener-client-auth',
+  'rm-listener-tls-cert',
+  'rm-listener-tls-key',
+  'rm-listener-tls-keystore',
+  'rm-listener-tls-keystore-pwd',
+  'rm-listener-tls-keystore-type',
+  'rm-listener-tls-truststore',
+  'rm-listener-tls-truststore-pwd',
+  'rm-listener-tls-truststore-type',
+  'rm-listener-tls-protocols',
+  'rm-listener-tls-ciphers',
+  'rm-listener-replay-tls-cert',
+  'rm-listener-replay-tls-key',
+  'rm-listener-replay-tls-keystore',
+  'rm-listener-replay-tls-keystore-pwd',
+  'rm-listener-replay-tls-keystore-type',
+  'rm-target-host',
+  'rm-target-port',
+  'rm-target-transport',
+  'rm-target-sni',
+  'rm-target-insecure',
+  'rm-target-verify',
+  'rm-target-rewrite',
+  'rm-target-tls-cert',
+  'rm-target-tls-key',
+  'rm-target-tls-keystore',
+  'rm-target-tls-keystore-pwd',
+  'rm-target-tls-keystore-type',
+  'rm-target-tls-truststore',
+  'rm-target-tls-truststore-pwd',
+  'rm-target-tls-truststore-type',
+  'rm-target-tls-protocols',
+  'rm-target-tls-ciphers',
+  'rm-request-delay',
+  'rm-response-delay',
+  'rm-intercept-method',
+  'rm-intercept-path'
+];
+
+function captureRouteModalSnapshot() {
+  const values = {};
+  for (const id of ROUTE_MODAL_FIELD_IDS) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    values[id] = el.type === 'checkbox' ? Boolean(el.checked) : String(el.value ?? '');
+  }
+  const rulesList = document.getElementById('rm-mock-rules-list');
+  if (rulesList && typeof collectMockRules === 'function') {
+    values.mockRules = collectMockRules();
+  }
+  return JSON.stringify(values);
+}
+
+function isRouteModalDirty() {
+  if (routeModalSnapshot === null) return false;
+  return captureRouteModalSnapshot() !== routeModalSnapshot;
+}
 
 function toggleListenerTls(val) {
   document.getElementById('listener-tls-fields').style.display = val === 'TLS' ? '' : 'none';
@@ -495,12 +560,31 @@ function showRouteModal() {
   const modal = document.getElementById('route-modal');
   modal.style.display = 'flex';
   modal.removeAttribute('aria-hidden');
+  routeModalSnapshot = captureRouteModalSnapshot();
+}
+
+function requestCloseRouteModal() {
+  if (!isRouteModalDirty()) {
+    closeRouteModal();
+    return;
+  }
+  showConfirmDialog({
+    title: 'Discard changes',
+    message: 'Discard changes to this route?',
+    confirmLabel: 'Discard',
+    cancelLabel: 'Keep editing',
+    onConfirm: () => {
+      closeConfirmModal();
+      closeRouteModal();
+    }
+  });
 }
 
 function closeRouteModal() {
   const modal = document.getElementById('route-modal');
   modal.style.display = 'none';
   modal.setAttribute('aria-hidden', 'true');
+  routeModalSnapshot = null;
   if (routeModalOpenerEl && typeof routeModalOpenerEl.focus === 'function') {
     routeModalOpenerEl.focus();
     routeModalOpenerEl = null;
@@ -774,19 +858,42 @@ async function submitRouteForm() {
   }
 }
 
-async function confirmDeleteRoute(routeId) {
-  pendingDeleteRouteId = routeId;
+function showConfirmDialog({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', onConfirm } = {}) {
   confirmModalOpenerEl = document.activeElement;
-  document.getElementById('confirm-modal-title').textContent = 'Delete route';
-  document.getElementById('confirm-modal-message').textContent =
-    `Delete route "${routeId}"? This stops the listener immediately. Captured sessions remain available.`;
+  confirmModalAction = typeof onConfirm === 'function' ? onConfirm : null;
+  document.getElementById('confirm-modal-title').textContent = title || 'Confirm action';
+  document.getElementById('confirm-modal-message').textContent = message || '';
+  const cancelBtn = document.getElementById('confirm-modal-cancel-btn');
+  if (cancelBtn) cancelBtn.textContent = cancelLabel;
   const confirmBtn = document.getElementById('confirm-modal-confirm-btn');
-  confirmBtn.disabled = false;
-  confirmBtn.textContent = 'Delete route';
+  if (confirmBtn) {
+    confirmBtn.disabled = false;
+    confirmBtn.textContent = confirmLabel;
+  }
   const modal = document.getElementById('confirm-modal');
   modal.style.display = 'flex';
   modal.removeAttribute('aria-hidden');
-  setTimeout(() => document.getElementById('confirm-modal-cancel-btn')?.focus(), 50);
+  setTimeout(() => cancelBtn?.focus(), 50);
+}
+
+async function runConfirmDialogAction() {
+  const action = confirmModalAction;
+  if (!action) {
+    closeConfirmModal();
+    return;
+  }
+  await action();
+}
+
+async function confirmDeleteRoute(routeId) {
+  pendingDeleteRouteId = routeId;
+  showConfirmDialog({
+    title: 'Delete route',
+    message: `Delete route "${routeId}"? This stops the listener immediately. Captured sessions remain available.`,
+    confirmLabel: 'Delete route',
+    cancelLabel: 'Cancel',
+    onConfirm: deleteConfirmedRoute
+  });
 }
 
 function closeConfirmModal() {
@@ -794,6 +901,7 @@ function closeConfirmModal() {
   modal.style.display = 'none';
   modal.setAttribute('aria-hidden', 'true');
   pendingDeleteRouteId = null;
+  confirmModalAction = null;
   if (confirmModalOpenerEl && typeof confirmModalOpenerEl.focus === 'function') {
     confirmModalOpenerEl.focus();
     confirmModalOpenerEl = null;

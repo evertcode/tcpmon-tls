@@ -17,8 +17,8 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T03:00:31Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-17T03:10:53Z"
+has_completed_all_phases: "true"
 ---
 
 # Exclude hold time and unify control plane feedback
@@ -140,19 +140,19 @@ Close the issues from the third Impeccable critique (27/40).
 
 **To-do**
 
-- [ ] Prefill `rb-path` with "/".
-- [ ] Add `showConfirmDialog` and refactor `confirmDeleteRoute` onto it.
-- [ ] Add `routeModalSnapshot` and `requestCloseRouteModal`, and wire Esc, Cancel, the close button and the backdrop to it.
-- [ ] Add `pendingToastText` and use it in the forward, edit-and-forward and drop toasts.
-- [ ] Apply the roving tabindex to the request table, updating it when the selection or the focus changes.
-- [ ] Add web tests `request builder path defaults to /`, `closing a dirty route modal asks for confirmation`, `pendingToastText names the request` and `request table uses a roving tabindex` (rewriting the existing `tabIndex === 0` assertion).
-- [ ] Add a CHANGELOG entry.
-- [ ] Run an Impeccable re-critique and compare the score with 27/40.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and wait for approval before continuing with the next phase.
+- [x] Prefill `rb-path` with "/".
+- [x] Add `showConfirmDialog` and refactor `confirmDeleteRoute` onto it.
+- [x] Add `routeModalSnapshot` and `requestCloseRouteModal`, and wire Esc, Cancel, the close button and the backdrop to it.
+- [x] Add `pendingToastText` and use it in the forward, edit-and-forward and drop toasts.
+- [x] Apply the roving tabindex to the request table, updating it when the selection or the focus changes.
+- [x] Add web tests `request builder path defaults to /`, `closing a dirty route modal asks for confirmation`, `pendingToastText names the request` and `request table uses a roving tabindex` (rewriting the existing `tabIndex === 0` assertion).
+- [x] Add a CHANGELOG entry.
+- [x] Run an Impeccable re-critique and compare the score with 27/40.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and wait for approval before continuing with the next phase.
 
 ## ⏭️ Next step
 
-Implement Phase 3: Error prevention and keyboard.
+All phases of this plan are complete.
 
-Headers aligned and copy tuned thanks to [Codely](https://codely.com) AI tooling. 🎛️ ⏱️ 🐢 💨
+Keyboard roving and dialogs guarded thanks to [Codely](https://codely.com) AI tooling. 🎹 🎛️ ⏱️ 🐢 💨

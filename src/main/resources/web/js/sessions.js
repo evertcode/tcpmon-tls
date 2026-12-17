@@ -535,16 +535,24 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
   thead.appendChild(headerRow);
 
   const tbody = document.createElement('tbody');
-  for (const request of sortRequestRows(pageItems, sortKey, sortDirection)) {
+  const sortedRequests = sortRequestRows(pageItems, sortKey, sortDirection);
+  const activeRowIndex = sortedRequests.findIndex(request =>
+    request.sessionId === activeSession && Number(request.exchangeIndex || 0) === activeExchangeIndex
+  );
+  const tabbableIndex = activeRowIndex >= 0 ? activeRowIndex : 0;
+
+  for (let i = 0; i < sortedRequests.length; i += 1) {
+    const request = sortedRequests[i];
     const row = document.createElement('tr');
     const exchangeIndex = Number(request.exchangeIndex || 0);
-    row.className = `session-entry${request.sessionId === activeSession && exchangeIndex === activeExchangeIndex ? ' active' : ''}`;
+    const isActive = request.sessionId === activeSession && exchangeIndex === activeExchangeIndex;
+    row.className = `session-entry${isActive ? ' active' : ''}`;
     row.dataset.action = 'select-session';
     row.dataset.sessionId = request.sessionId;
     row.dataset.exchangeIndex = String(exchangeIndex);
     row.dataset.routeId = request.routeId || '';
-    row.tabIndex = 0;
-    row.setAttribute('aria-selected', String(request.sessionId === activeSession && exchangeIndex === activeExchangeIndex));
+    row.tabIndex = i === tabbableIndex ? 0 : -1;
+    row.setAttribute('aria-selected', String(isActive));
 
     if (showRoute) {
       row.appendChild(buildTextCell(request.routeId || '', 'mono'));
@@ -735,6 +743,17 @@ async function selectSession(sessionId, exchangeIndex = 0) {
   });
 }
 
+function updateRequestTableRovingTabIndex(activeRow, container = document) {
+  const rows = [...container.querySelectorAll('tr.session-entry')];
+  if (!rows.length) return;
+  const target = activeRow && rows.includes(activeRow)
+    ? activeRow
+    : rows.find(r => r.classList.contains('active')) || rows[0];
+  for (const row of rows) {
+    row.tabIndex = row === target ? 0 : -1;
+  }
+}
+
 /** Mouse and keyboard selection both keep focus on the row, so ↑ and ↓ work right after a click. */
 async function selectRequestRowAndKeepFocus(row) {
   const { sessionId, exchangeIndex, routeId } = row.dataset;
@@ -743,6 +762,7 @@ async function selectRequestRowAndKeepFocus(row) {
   const selector = `tr.session-entry[data-session-id="${sessionId}"][data-exchange-index="${exchangeIndex}"]`;
   const selected = document.querySelector(selector);
   if (selected) {
+    updateRequestTableRovingTabIndex(selected);
     selected.focus();
     if (typeof selected.scrollIntoView === 'function') selected.scrollIntoView({ block: 'nearest' });
   }

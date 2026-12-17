@@ -403,14 +403,54 @@ function showEdit(pendingId, decodedPayload, base64Value) {
   editor.replaceChildren(buildRawEditorCard(pendingId, base64Value || ''));
 }
 
+function pendingRequestLabel(pendingId, session) {
+  if (!session) return pendingId;
+  const events = Array.isArray(session.events) ? session.events : [];
+  const match = events.find(e => e && e.pendingId === pendingId);
+  const startLine = match?.decoded?.startLine || session.latestRequest?.decoded?.startLine || '';
+  if (startLine) {
+    const parts = startLine.trim().split(/\s+/);
+    if (parts.length >= 2) {
+      const target = parts[1].split('?')[0];
+      return `${parts[0]} ${target}`;
+    }
+  }
+  const method = session.requestMethod || session.latestRequest?.decoded?.request?.method || '';
+  const path = session.requestPath || session.latestRequest?.decoded?.request?.path || '';
+  if (method && path) {
+    return `${method} ${path}`;
+  }
+  return pendingId;
+}
+
+function pendingToastText(action, pendingId, session = null) {
+  const label = pendingRequestLabel(pendingId, session);
+  if (action === 'drop' || action === 'dropped') return `${label} dropped`;
+  if (action === 'edit' || action === 'edited' || action === 'forward-edited') return `${label} forwarded with edits`;
+  return `${label} forwarded`;
+}
+
+function resolveSessionForPending(pendingId) {
+  const loaded = typeof getState === 'function' ? getState('lastLoadedSession') : null;
+  if (loaded && Array.isArray(loaded.events) && loaded.events.some(e => e && e.pendingId === pendingId)) {
+    return loaded;
+  }
+  if (loaded && loaded.sessionId === getState('activeSession')) {
+    return loaded;
+  }
+  const sessions = typeof getState === 'function' ? (getState('allSessions') || []) : [];
+  return sessions.find(s => s && s.sessionId === getState('activeSession')) || null;
+}
+
 async function releasePending(pendingId) {
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + pendingId + '/forward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}'
     });
-    setStatus('success', `Pending payload ${pendingId} forwarded`);
+    setStatus('success', pendingToastText('forward', pendingId, session));
     refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
@@ -419,12 +459,13 @@ async function releasePending(pendingId) {
 
 async function dropPending(pendingId) {
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + encodeURIComponent(pendingId) + '/drop', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: '{}'
     });
-    setStatus('success', 'Request dropped');
+    setStatus('success', pendingToastText('drop', pendingId, session));
     refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
@@ -467,12 +508,14 @@ async function toggleRouteIntercept(routeId, enabled) {
 async function submitEdited(pendingId) {
   const content = document.getElementById('payload-editor').value;
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + pendingId + '/forward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ encoding: 'utf8', content })
     });
-    setStatus('success', `Pending payload ${pendingId} forwarded with edits`);
+    setStatus('success', pendingToastText('edit', pendingId, session));
+    refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -480,6 +523,7 @@ async function submitEdited(pendingId) {
 
 async function submitStructuredHttp(pendingId) {
   try {
+    const session = resolveSessionForPending(pendingId);
     await fetchJson('/api/pending/' + pendingId + '/forward', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -494,7 +538,8 @@ async function submitStructuredHttp(pendingId) {
         }
       })
     });
-    setStatus('success', `Pending HTTP payload ${pendingId} forwarded with structured edits`);
+    setStatus('success', pendingToastText('edit', pendingId, session));
+    refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
   }
