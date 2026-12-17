@@ -56,12 +56,21 @@ function updateRequestBuilderSummary() {
     buildRouteFlowSummary('rb-summary', {});
     return;
   }
+  const badges = [];
+  const activeTargetName = String(route.target?.name || '').trim();
+  if (activeTargetName) {
+    badges.push(activeTargetName);
+  }
+  if (Array.isArray(route.targets) && route.targets.length > 1) {
+    badges.push(`${route.targets.length} targets`);
+  }
   buildRouteFlowSummary('rb-summary', {
     routeId: route.id,
     listenerAddr: `${route.listener.host}:${route.listener.port}`,
     targetAddr: `${route.target.host}:${route.target.port}`,
     listenerTransport: route.listener.transport || 'PLAIN',
-    targetTransport: route.target.transport || 'PLAIN'
+    targetTransport: route.target.transport || 'PLAIN',
+    badges
   });
 }
 

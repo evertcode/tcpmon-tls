@@ -17,8 +17,8 @@ implemented_by:
     version: "4 Neon"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T22:48:59Z"
-has_completed_all_phases: false
+last_implementation_at: "2026-12-17T22:55:28Z"
+has_completed_all_phases: true
 ---
 
 # Support Multiple Target Hosts per Route
@@ -183,16 +183,16 @@ Make Replay, Request Builder, and Fleet Overview aware of multiple targets: allo
     - Overview route health rendering with `targetCount` and `activeTargetName`
 
 #### To-do actions
-- [ ] Extend `ReplayService` with `targetId` support and wire optional `targetId` parsing/validation in `ControlPlaneServer`'s `POST /api/replay` handler.
-- [ ] Enrich `OverviewAggregator` route summaries with `targetCount` and `activeTargetName`.
-- [ ] Update Replay Edit Modal, Request Builder summary, and Overview table (`index.html`, `overview.js`, `app.js`, and replay/request-builder scripts) to display target profile info and allow selecting a target profile during direct target replay.
-- [ ] Add unit and frontend tests in `ReplayServiceTest`, `ControlPlaneServerTest`, and `web-helpers.test.mjs`.
-- [ ] Add an entry under `## [Unreleased]` in [CHANGELOG.md](file:///Users/evertcode/workspace/projects/cafeina-ps/tcpmon-tls/CHANGELOG.md) documenting multi-target route support.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Extend `ReplayService` with `targetId` support and wire optional `targetId` parsing/validation in `ControlPlaneServer`'s `POST /api/replay` handler.
+- [x] Enrich `OverviewAggregator` route summaries with `targetCount` and `activeTargetName`.
+- [x] Update Replay Edit Modal, Request Builder summary, and Overview table (`index.html`, `overview.js`, `app.js`, and replay/request-builder scripts) to display target profile info and allow selecting a target profile during direct target replay.
+- [x] Add unit and frontend tests in `ReplayServiceTest`, `ControlPlaneServerTest`, and `web-helpers.test.mjs`.
+- [x] Add an entry under `## [Unreleased]` in [CHANGELOG.md](file:///Users/evertcode/workspace/projects/cafeina-ps/tcpmon-tls/CHANGELOG.md) documenting multi-target route support.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ## Next step
 
-Complete Phase 3 to add target-aware Replay, Request Builder, Fleet Overview summaries, and CHANGELOG documentation.
+All phases are complete; review and commit Phase 3 changes.
 
-Instant target switching powered up by [Codely](https://codely.com) craftsmanship. ⚡ > 🎯 < 🐢 💨
+All multi-target phases shipped smoothly with [Codely](https://codely.com) momentum. 🚀 > ⚡ > 🎯 < 🐢 💨

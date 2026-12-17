@@ -31,6 +31,38 @@ function isReplayEditDirty() {
   return captureReplayEditSnapshot() !== replayEditSnapshot;
 }
 
+function populateReplayEditTargets(route) {
+  const group = document.getElementById('replay-edit-target-group');
+  const select = document.getElementById('replay-edit-target-select');
+  if (!group || !select) return;
+  const targets = route && Array.isArray(route.targets) ? route.targets : [];
+  if (targets.length <= 1) {
+    group.hidden = true;
+    select.replaceChildren();
+    return;
+  }
+  const activeTarget = targets.find(t => t.id === (route.activeTargetId || route.target?.id)) || route.target || targets[0];
+  const activeLabel = typeof routeTargetShortLabel === 'function'
+    ? routeTargetShortLabel(activeTarget)
+    : (activeTarget.name || `${activeTarget.host}:${activeTarget.port}`);
+  const options = [];
+  const defaultOpt = document.createElement('option');
+  defaultOpt.value = '';
+  defaultOpt.textContent = `Active target (${activeLabel})`;
+  options.push(defaultOpt);
+  for (const target of targets) {
+    const opt = document.createElement('option');
+    opt.value = target.id;
+    opt.textContent = typeof formatRouteTargetLabel === 'function'
+      ? formatRouteTargetLabel(target)
+      : (target.name ? `${target.name} (${target.host}:${target.port})` : `${target.host}:${target.port}`);
+    options.push(opt);
+  }
+  select.replaceChildren(...options);
+  select.value = '';
+  group.hidden = false;
+}
+
 async function openReplayEditModal() {
   const payload = resolvePayload(true);
   if (!payload) return;
@@ -58,6 +90,7 @@ async function openReplayEditModal() {
   modal.dataset.routeId = routeId;
   const config = getState('proxyConfig');
   const route = config ? (config.routes || []).find(r => r.id === routeId) : null;
+  populateReplayEditTargets(route);
   buildRouteFlowSummary('replay-edit-summary', {
     routeId,
     listenerAddr: lastLoadedSession.listenerAddress || '',
@@ -123,21 +156,28 @@ async function submitReplayEdit(destination = 'listener') {
     }
   });
   try {
+    const selectedTargetId = destination === 'target'
+      ? String(document.getElementById('replay-edit-target-select')?.value || '').trim()
+      : '';
+    const requestPayload = {
+      routeId,
+      destination,
+      http: {
+        method: methodField.value,
+        path: pathField.value,
+        query: document.getElementById('replay-edit-query').value,
+        version: document.getElementById('replay-edit-version').value,
+        headersText: serializeHeaderPairs('replay-edit-headers-list'),
+        bodyText: document.getElementById('replay-edit-body').value
+      }
+    };
+    if (selectedTargetId) {
+      requestPayload.targetId = selectedTargetId;
+    }
     const result = await fetchJson('/api/replay', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        routeId,
-        destination,
-        http: {
-          method: methodField.value,
-          path: pathField.value,
-          query: document.getElementById('replay-edit-query').value,
-          version: document.getElementById('replay-edit-version').value,
-          headersText: serializeHeaderPairs('replay-edit-headers-list'),
-          bodyText: document.getElementById('replay-edit-body').value
-        }
-      })
+      body: JSON.stringify(requestPayload)
     });
     setStatus('success', formatReplayOutcome(result));
     closeReplayEditModal();

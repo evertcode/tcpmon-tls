@@ -112,6 +112,83 @@ class ReplayServiceTest {
         assertEquals(true, result.get("responseTruncated"));
     }
 
+    @Test
+    void replaysToSpecificNonActiveTargetId() throws Exception {
+        try (ServerSocket primary = new ServerSocket(0);
+             ServerSocket secondary = new ServerSocket(0)) {
+            Thread secondaryThread = Thread.ofVirtual().start(() -> {
+                try (Socket socket = secondary.accept();
+                     InputStream input = socket.getInputStream();
+                     OutputStream output = socket.getOutputStream()) {
+                    input.readNBytes(18);
+                    output.write("HTTP/1.1 202 Accepted\r\nContent-Length: 9\r\n\r\nsecondary".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                    output.flush();
+                } catch (Exception ignored) {
+                }
+            });
+
+            ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null);
+            TargetConfig t1 = new TargetConfig("t1", "Primary", "127.0.0.1", primary.getLocalPort(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
+            TargetConfig t2 = new TargetConfig("t2", "Secondary", "127.0.0.1", secondary.getLocalPort(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig("multi", listener, List.of(t1, t2), "t1", 0, 0, null, null, List.of(), false);
+            ReplayService replayService = new ReplayService(replayServiceConfig(), new RouteRegistry(List.of(route), null));
+
+            Map<String, Object> result = replayService.replay(
+                    route,
+                    ReplayDestination.TARGET,
+                    "t2",
+                    "GET / HTTP/1.1\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            secondaryThread.join(1_000);
+
+            assertEquals(202, result.get("responseStatusCode"));
+            assertEquals("t2", result.get("targetId"));
+            assertEquals("127.0.0.1:" + secondary.getLocalPort(), result.get("target"));
+        }
+    }
+
+    @Test
+    void replaysToActiveTargetWhenTargetIdOmitted() throws Exception {
+        try (ServerSocket activeServer = new ServerSocket(0)) {
+            Thread activeThread = Thread.ofVirtual().start(() -> {
+                try (Socket socket = activeServer.accept();
+                     InputStream input = socket.getInputStream();
+                     OutputStream output = socket.getOutputStream()) {
+                    input.readNBytes(18);
+                    output.write("HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nactive".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                    output.flush();
+                } catch (Exception ignored) {
+                }
+            });
+
+            ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null);
+            TargetConfig t1 = new TargetConfig("t1", "Active", "127.0.0.1", activeServer.getLocalPort(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
+            TargetConfig t2 = new TargetConfig("t2", "Idle", "127.0.0.1", 65500, TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig("multi", listener, List.of(t1, t2), "t1", 0, 0, null, null, List.of(), false);
+            ReplayService replayService = new ReplayService(replayServiceConfig(), new RouteRegistry(List.of(route), null));
+
+            Map<String, Object> result = replayService.replay(
+                    route,
+                    ReplayDestination.TARGET,
+                    null,
+                    "GET / HTTP/1.1\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+            activeThread.join(1_000);
+
+            assertEquals(200, result.get("responseStatusCode"));
+            assertEquals("t1", result.get("targetId"));
+        }
+    }
+
+    @Test
+    void throwsWhenTargetIdDoesNotExistOnRoute() {
+        ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null);
+        TargetConfig t1 = new TargetConfig("t1", "Active", "127.0.0.1", 8080, TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of());
+        RouteConfig route = new RouteConfig("multi", listener, List.of(t1), "t1", 0, 0, null, null, List.of(), false);
+        ReplayService replayService = new ReplayService(replayServiceConfig(), new RouteRegistry(List.of(route), null));
+
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () ->
+                replayService.replay(route, ReplayDestination.TARGET, "unknown-target", "GET / HTTP/1.1\r\n\r\n".getBytes()));
+    }
+
     private static Map<String, Object> replayAgainst(byte[] serverResponse) throws Exception {
         try (ServerSocket serverSocket = new ServerSocket(0)) {
             Thread server = Thread.ofVirtual().start(() -> {

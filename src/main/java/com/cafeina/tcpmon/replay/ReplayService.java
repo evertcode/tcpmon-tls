@@ -2,6 +2,7 @@ package com.cafeina.tcpmon.replay;
 
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TlsMaterial;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.proxy.RouteRegistry;
@@ -49,16 +50,27 @@ public final class ReplayService {
     }
 
     public Map<String, Object> replay(byte[] payload, String routeId, ReplayDestination destination) throws Exception {
+        return replay(payload, routeId, destination, null);
+    }
+
+    public Map<String, Object> replay(byte[] payload, String routeId, ReplayDestination destination, String targetId) throws Exception {
+        RouteConfig route = registry.findById(routeId)
+                .orElseThrow(() -> new IllegalArgumentException("Route not found: " + routeId));
+        return replay(route, destination, targetId, payload);
+    }
+
+    public Map<String, Object> replay(RouteConfig route, ReplayDestination destination, String targetId, byte[] payload) throws Exception {
         CountDownLatch latch = new CountDownLatch(1);
         AtomicInteger bytesReceived = new AtomicInteger();
         java.io.ByteArrayOutputStream responseBytes = new java.io.ByteArrayOutputStream();
         Instant startedAt = Instant.now();
-        RouteConfig route = registry.findById(routeId)
-                .orElseThrow(() -> new IllegalArgumentException("Route not found: " + routeId));
-        Endpoint endpoint = resolveEndpoint(route, destination);
-        SslContext sslContext = resolveSslContext(route, destination);
+        TargetConfig resolvedTarget = destination == ReplayDestination.TARGET
+                ? resolveTarget(route, targetId)
+                : route.target();
+        Endpoint endpoint = resolveEndpoint(route, destination, resolvedTarget);
+        SslContext sslContext = resolveSslContext(route, destination, resolvedTarget);
         log.debug("Replaying payload routeId={} destination={} target={}:{} bytes={}",
-                routeId, destination.name().toLowerCase(), endpoint.host(), endpoint.port(), payload.length);
+                route.id(), destination.name().toLowerCase(), endpoint.host(), endpoint.port(), payload.length);
         Bootstrap bootstrap = new Bootstrap()
                 .group(REPLAY_GROUP)
                 .channel(NioSocketChannel.class)
@@ -67,7 +79,7 @@ public final class ReplayService {
                     @Override
                     protected void initChannel(SocketChannel channel) {
                         if (sslContext != null) {
-                            channel.pipeline().addLast("ssl", newClientHandler(route, destination, endpoint, sslContext, channel.alloc()));
+                            channel.pipeline().addLast("ssl", newClientHandler(resolvedTarget, destination, endpoint, sslContext, channel.alloc()));
                         }
                         channel.pipeline().addLast("read-timeout", new ReadTimeoutHandler(2));
                         channel.pipeline().addLast(new io.netty.channel.SimpleChannelInboundHandler<io.netty.buffer.ByteBuf>() {
@@ -114,7 +126,7 @@ public final class ReplayService {
         latch.await(10, TimeUnit.SECONDS);
         long durationMillis = Duration.between(startedAt, Instant.now()).toMillis();
         log.info("Replay completed routeId={} destination={} target={}:{} bytesSent={} bytesReceived={} durationMs={}",
-                routeId, destination.name().toLowerCase(), endpoint.host(), endpoint.port(),
+                route.id(), destination.name().toLowerCase(), endpoint.host(), endpoint.port(),
                 payload.length, bytesReceived.get(), durationMillis);
         byte[] captured;
         synchronized (responseBytes) {
@@ -127,10 +139,21 @@ public final class ReplayService {
         result.put("durationMillis", durationMillis);
         result.put("destination", destination.name().toLowerCase());
         result.put("target", endpoint.host() + ":" + endpoint.port());
+        if (destination == ReplayDestination.TARGET) {
+            result.put("targetId", resolvedTarget.id());
+        }
         result.put("responseStatusCode", parseStatusCode(captured));
         result.put("responseBase64", java.util.Base64.getEncoder().encodeToString(captured));
         result.put("responseTruncated", bytesReceived.get() > captured.length);
         return result;
+    }
+
+    private static TargetConfig resolveTarget(RouteConfig route, String targetId) {
+        if (targetId == null || targetId.isBlank()) {
+            return route.target();
+        }
+        return route.findTargetById(targetId)
+                .orElseThrow(() -> new IllegalArgumentException("Target not found on route " + route.id() + ": " + targetId));
     }
 
     /** Returns the HTTP status code from the response status line, or null when the response is not HTTP. */
@@ -148,16 +171,20 @@ public final class ReplayService {
     }
 
     Endpoint resolveEndpoint(RouteConfig route, ReplayDestination destination) {
+        return resolveEndpoint(route, destination, route.target());
+    }
+
+    Endpoint resolveEndpoint(RouteConfig route, ReplayDestination destination, TargetConfig target) {
         return switch (destination) {
             case LISTENER -> new Endpoint(route.listener().host(), route.listener().port());
-            case TARGET -> new Endpoint(route.target().host(), route.target().port());
+            case TARGET -> new Endpoint(target.host(), target.port());
         };
     }
 
-    private SslContext resolveSslContext(RouteConfig route, ReplayDestination destination) throws Exception {
+    private SslContext resolveSslContext(RouteConfig route, ReplayDestination destination, TargetConfig target) throws Exception {
         return switch (destination) {
-            case TARGET -> route.target().transportMode() == TransportMode.TLS
-                    ? TlsContextFactory.buildClientContext(config, route)
+            case TARGET -> target.transportMode() == TransportMode.TLS
+                    ? TlsContextFactory.buildClientContext(config, target)
                     : null;
             case LISTENER -> {
                 if (route.listener().transportMode() != TransportMode.TLS) {
@@ -178,13 +205,13 @@ public final class ReplayService {
     }
 
     private io.netty.handler.ssl.SslHandler newClientHandler(
-            RouteConfig route,
+            TargetConfig target,
             ReplayDestination destination,
             Endpoint endpoint,
             SslContext sslContext,
             ByteBufAllocator allocator) {
         return switch (destination) {
-            case TARGET -> TlsContextFactory.newClientHandler(route, sslContext, allocator);
+            case TARGET -> TlsContextFactory.newClientHandler(target, sslContext, allocator);
             case LISTENER -> sslContext.newHandler(allocator, endpoint.host(), endpoint.port());
         };
     }

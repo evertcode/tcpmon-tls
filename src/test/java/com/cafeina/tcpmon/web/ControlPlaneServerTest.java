@@ -1040,4 +1040,67 @@ class ControlPlaneServerTest {
             assertEquals(400, unknown.statusCode());
         });
     }
+
+    @Test
+    void replaysPayloadToSpecificTargetId(@TempDir Path tempDir) throws Exception {
+        try (java.net.ServerSocket target2 = new java.net.ServerSocket(0)) {
+            Thread server = Thread.ofVirtual().start(() -> {
+                try (java.net.Socket s = target2.accept();
+                     java.io.InputStream in = s.getInputStream();
+                     java.io.OutputStream out = s.getOutputStream()) {
+                    in.readNBytes(18);
+                    out.write("HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                    out.flush();
+                } catch (Exception ignored) {
+                }
+            });
+
+            RouteConfig route = new RouteConfig(
+                    "route-replay-multi",
+                    new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                    List.of(
+                            new TargetConfig("t1", "Primary", "127.0.0.1", 65500, TransportMode.PLAIN, null, false, false, false, null, List.of(), List.of()),
+                            new TargetConfig("t2", "Secondary", "127.0.0.1", target2.getLocalPort(), TransportMode.PLAIN, null, false, false, false, null, List.of(), List.of())
+                    ),
+                    "t1", 0, 0, null, null, List.of(), false);
+
+            withControlPlane(tempDir, route, (api, registry, store) -> {
+                String b64 = java.util.Base64.getEncoder().encodeToString("GET / HTTP/1.1\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1));
+                var ok = api.post("/api/replay", """
+                        {"routeId":"route-replay-multi","destination":"target","targetId":"t2","base64":"%s"}
+                        """.formatted(b64));
+                assertEquals(200, ok.statusCode());
+                var json = JsonSupport.objectMapper().readTree(ok.body());
+                assertEquals(201, json.path("responseStatusCode").asInt());
+                assertEquals("t2", json.path("targetId").asText());
+
+                var bad = api.post("/api/replay", """
+                        {"routeId":"route-replay-multi","destination":"target","targetId":"missing","base64":"%s"}
+                        """.formatted(b64));
+                assertEquals(400, bad.statusCode());
+            });
+            server.join(1_000);
+        }
+    }
+
+    @Test
+    void includesTargetCountAndActiveTargetNameInOverviewPayload(@TempDir Path tempDir) throws Exception {
+        RouteConfig route = new RouteConfig(
+                "route-ov-multi",
+                new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                List.of(
+                        new TargetConfig("dev", "Dev", "dev.local", 8080, TransportMode.PLAIN, null, false, true, false, null, List.of(), List.of()),
+                        new TargetConfig("prod", "Production", "prod.local", 443, TransportMode.TLS, null, false, true, false, null, List.of(), List.of())
+                ),
+                "prod", 0, 0, null, null, List.of(), false);
+        withControlPlane(tempDir, route, (api, registry, store) -> {
+            var res = api.get("/api/overview?windowMinutes=60");
+            assertEquals(200, res.statusCode());
+            var json = JsonSupport.objectMapper().readTree(res.body());
+            var routeNode = json.path("routes").get(0);
+            assertEquals("route-ov-multi", routeNode.path("routeId").asText());
+            assertEquals(2, routeNode.path("targetCount").asInt());
+            assertEquals("Production", routeNode.path("activeTargetName").asText());
+        });
+    }
 }

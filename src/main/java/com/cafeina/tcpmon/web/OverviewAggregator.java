@@ -146,10 +146,16 @@ public final class OverviewAggregator {
         double errorRate = rate(errors, requests);
         List<Integer> durations = sortedDurations(rows);
 
+        String activeTargetName = config == null || config.target().name() == null || config.target().name().isBlank()
+                ? null
+                : config.target().name();
+        int targetCount = config == null ? 0 : config.targets().size();
         return new RouteOverview(
                 routeId,
                 config == null ? null : config.listener().host() + ":" + config.listener().port(),
                 config == null ? null : config.target().host() + ":" + config.target().port(),
+                targetCount,
+                activeTargetName,
                 statusFor(requests, errorRate),
                 requests,
                 errors,
@@ -318,6 +324,8 @@ public final class OverviewAggregator {
             String routeId,
             String listener,
             String target,
+            int targetCount,
+            String activeTargetName,
             String status,
             long requests,
             long errors,

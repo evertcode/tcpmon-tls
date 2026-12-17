@@ -423,6 +423,7 @@ public final class ControlPlaneServer implements AutoCloseable {
             JsonNode body = readJsonBody(exchange);
             ReplayDestination destination = ReplayDestination.fromString(body.path("destination").asText("listener"));
             String routeId = body.path("routeId").asText();
+            String targetId = nullIfBlank(body.path("targetId").asText(null));
             if (body.hasNonNull("base64")) {
                 if (routeId == null || routeId.isBlank()) {
                     sendJson(exchange, 400, Map.of("error", "routeId is required when replaying raw payloads"));
@@ -430,7 +431,7 @@ public final class ControlPlaneServer implements AutoCloseable {
                 }
                 byte[] payload = Base64.getDecoder().decode(body.path("base64").asText());
                 enforcePayloadLimit(payload);
-                Map<String, Object> result = replayService.replay(payload, routeId, destination);
+                Map<String, Object> result = replayService.replay(payload, routeId, destination, targetId);
                 sendJson(exchange, 200, result);
                 return;
             }
@@ -442,7 +443,7 @@ public final class ControlPlaneServer implements AutoCloseable {
                 }
                 byte[] payload = HttpMessageEditor.buildHttpMessage(body.path("http"));
                 enforcePayloadLimit(payload);
-                Map<String, Object> result = replayService.replay(payload, routeId, destination);
+                Map<String, Object> result = replayService.replay(payload, routeId, destination, targetId);
                 sendJson(exchange, 200, result);
                 return;
             }
@@ -484,7 +485,7 @@ public final class ControlPlaneServer implements AutoCloseable {
                 }
                 byte[] payload = Base64.getDecoder().decode(base64Str);
                 enforcePayloadLimit(payload);
-                Map<String, Object> result = replayService.replay(payload, resolvedRouteId, destination);
+                Map<String, Object> result = replayService.replay(payload, resolvedRouteId, destination, targetId);
                 sendJson(exchange, 200, result);
                 return;
             }
@@ -508,7 +509,7 @@ public final class ControlPlaneServer implements AutoCloseable {
             String base64 = event.details().get("base64").toString();
             byte[] payload = Base64.getDecoder().decode(base64);
             enforcePayloadLimit(payload);
-            Map<String, Object> result = replayService.replay(payload, routeId, destination);
+            Map<String, Object> result = replayService.replay(payload, routeId, destination, targetId);
             sendJson(exchange, 200, result);
         } catch (RequestTooLargeException exception) {
             sendJson(exchange, 413, Map.of("error", exception.getMessage()));

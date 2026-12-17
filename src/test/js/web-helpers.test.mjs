@@ -3194,3 +3194,83 @@ test('config drawer lists configured targets with active indicator and switch bu
   assert.equal(switchCmd.label, 'Switch target: orders -> Staging');
   assert.equal(commands.find(c => c.id === 'switch-target:orders:dev'), undefined);
 });
+
+test('replay edit modal populates target profile selector and sends selected targetId when replaying to target', async () => {
+  const ctx = loadWebHelpers();
+  vm.runInContext(fs.readFileSync(path.join(jsRoot, 'replay-edit-modal.js'), 'utf8'), ctx);
+  const multiRoute = {
+    id: 'orders',
+    listener: { host: '127.0.0.1', port: 9001, transport: 'PLAIN' },
+    activeTargetId: 'dev',
+    target: { id: 'dev', name: 'Dev', host: 'dev.local', port: 8080, transport: 'PLAIN' },
+    targets: [
+      { id: 'dev', name: 'Dev', host: 'dev.local', port: 8080, transport: 'PLAIN' },
+      { id: 'staging', name: 'Staging', host: 'staging.local', port: 8443, transport: 'TLS' }
+    ]
+  };
+  ctx.setState('proxyConfig', { routes: [multiRoute] });
+  ctx.populateReplayEditTargets(multiRoute);
+
+  const group = ctx.document.getElementById('replay-edit-target-group');
+  const select = ctx.document.getElementById('replay-edit-target-select');
+  assert.equal(group.hidden, false);
+  assert.equal(select.children.length, 3);
+  assert.equal(select.children[0].textContent, 'Active target (Dev)');
+  assert.equal(select.children[2].value, 'staging');
+
+  let sentBody = null;
+  ctx.fetchJson = async (_url, opts) => {
+    sentBody = JSON.parse(opts.body);
+    return { status: 'OK', destination: 'target', responseStatusCode: 200, durationMillis: 12 };
+  };
+  ctx.setStatus = () => {};
+  ctx.document.getElementById('replay-edit-modal').dataset.routeId = 'orders';
+  ctx.document.getElementById('replay-edit-method').value = 'GET';
+  ctx.document.getElementById('replay-edit-path').value = '/health';
+  select.value = 'staging';
+
+  await ctx.submitReplayEdit('target');
+  assert.equal(sentBody.targetId, 'staging');
+  assert.equal(sentBody.destination, 'target');
+});
+
+test('request builder summary and overview route health reflect active target name and multi-target count', () => {
+  const ctx = loadWebHelpers();
+  vm.runInContext(fs.readFileSync(path.join(jsRoot, 'request-builder-modal.js'), 'utf8'), ctx);
+  const multiRoute = {
+    id: 'orders',
+    listener: { host: '127.0.0.1', port: 9001, transport: 'PLAIN' },
+    activeTargetId: 'staging',
+    target: { id: 'staging', name: 'Staging', host: 'staging.local', port: 8443, transport: 'TLS' },
+    targets: [
+      { id: 'dev', name: 'Dev', host: 'dev.local', port: 8080, transport: 'PLAIN' },
+      { id: 'staging', name: 'Staging', host: 'staging.local', port: 8443, transport: 'TLS' }
+    ]
+  };
+  ctx.setState('proxyConfig', { routes: [multiRoute] });
+  ctx.populateRequestBuilderRoutes();
+  ctx.document.getElementById('rb-route-select').value = 'orders';
+  ctx.updateRequestBuilderSummary();
+  const rbSummaryText = ctx.document.getElementById('rb-summary').textContent;
+  assert.match(rbSummaryText, /Staging/);
+  assert.match(rbSummaryText, /2 targets/);
+
+  const viewModel = ctx.buildOverviewViewModel({
+    windowMinutes: 60,
+    totals: { requests: 1, errors: 0 },
+    routes: [{
+      routeId: 'orders',
+      listener: '127.0.0.1:9001',
+      target: 'staging.local:8443',
+      targetCount: 2,
+      activeTargetName: 'Staging',
+      status: 'healthy',
+      requests: 1,
+      errors: 0,
+      sparkline: []
+    }]
+  });
+  const table = ctx.buildRouteHealthTable(viewModel);
+  const flowEl = table.querySelector('.overview-flow');
+  assert.equal(flowEl.textContent, '127.0.0.1:9001 → Staging (staging.local:8443) (+1)');
+});

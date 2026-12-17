@@ -515,6 +515,10 @@
         <div class="modal-body replay-edit-modal-body">
           <div id="replay-edit-modal-error" class="modal-error" role="alert"></div>
           <div class="editor-grid">
+            <div id="replay-edit-target-group" class="form-group" hidden>
+              <label for="replay-edit-target-select">Target profile <span class="label-hint">(used when sending directly to target)</span></label>
+              <select id="replay-edit-target-select"></select>
+            </div>
             <div class="form-row-http-line">
               <div class="form-group"><label for="replay-edit-method">Method</label><select id="replay-edit-method">
                 <option value="GET">GET</option>

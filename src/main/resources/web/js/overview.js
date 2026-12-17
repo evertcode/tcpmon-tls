@@ -83,6 +83,8 @@ function buildOverviewViewModel(payload) {
       routeId: route.routeId,
       listener: route.listener || null,
       target: route.target || null,
+      targetCount: Number(route.targetCount || 0),
+      activeTargetName: route.activeTargetName || null,
       status,
       degraded: OVERVIEW_DEGRADED_STATUSES.has(status),
       requests,
@@ -254,7 +256,9 @@ function buildRouteHealthTable(viewModel) {
     if (route.listener && route.target) {
       const flow = document.createElement('span');
       flow.className = 'muted overview-flow';
-      flow.textContent = route.listener + ' → ' + route.target;
+      const targetPart = route.activeTargetName ? `${route.activeTargetName} (${route.target})` : route.target;
+      const extraPart = route.targetCount > 1 ? ` (+${route.targetCount - 1})` : '';
+      flow.textContent = route.listener + ' → ' + targetPart + extraPart;
       routeCell.appendChild(flow);
     }
     row.appendChild(routeCell);

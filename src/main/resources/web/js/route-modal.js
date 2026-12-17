@@ -927,8 +927,8 @@ function openDuplicateRouteModal(routeId) {
   showRouteModal();
   setTimeout(() => {
     const idField = document.getElementById('rm-id');
-    idField.focus();
-    idField.select();
+    if (idField && typeof idField.focus === 'function') idField.focus();
+    if (idField && typeof idField.select === 'function') idField.select();
   }, 50);
   if (hasStoredSecrets) {
     setStatus('info', 'Duplicated route: stored TLS keystore/truststore passwords are not copied — re-enter them if this route needs them.');

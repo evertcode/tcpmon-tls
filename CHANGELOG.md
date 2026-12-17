@@ -4,6 +4,7 @@
 
 ### Features
 
+- **Multiple target hosts per route** — each route can now store multiple full target host profiles (each with its own name, host, port, transport, SNI, `rewriteHostHeader`, and TLS credentials/truststore/protocols/ciphers) persisted in SQLite (`route_targets` table, schema v15 with automatic migration from v14). Switch the active target in-place without rebinding the listener via the inline Route Header selector, the Config drawer, the Command Palette, or `PUT /api/routes/{id}/active-target`, and optionally pick a specific target profile when replaying directly to a target (`POST /api/replay` `targetId`)
 - **Per-route interception toggle** — each route has an Intercept toggle in its header, in the command palette and at `PUT /api/routes/{id}/intercept`. It pauses that route's requests at runtime even when `--intercept-mode` is `NONE`, and an Intercepting badge marks the route in the sidebar. The setting is stored with the route and survives restarts
 - **Drop an intercepted request** — a paused request can now be discarded with the new Drop action or `POST /api/pending/{id}/drop`. Before, a paused request could only be forwarded, so the client hung until someone did
 
