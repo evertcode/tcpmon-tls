@@ -17,7 +17,7 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T18:01:00Z"
+last_implementation_at: "2026-12-17T18:06:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -108,13 +108,13 @@ Make inspecting HTTP headers fast and readable on both small and header-heavy ex
   - `copyHeaderValue copies value and flashes inline Copied state on trigger button`
 
 #### To-do Actions
-- [ ] Update `buildPayloadHeadersDetails()` in [details.js](src/main/resources/web/js/details.js) to display `Headers (N)` count, place the `Copy headers` button (`data-action="copy-current-headers"`) in the Headers section header (keeping `details.dataset.action = 'toggle-payload-headers'` intact for `ControlPlaneServerTest`), and remove `Copy headers` from `buildPayloadBodySection()` toolbar.
-- [ ] Update `renderHeadersTable()` in [actions.js](src/main/resources/web/js/actions.js) to support case-insensitive filtering by header name or value, display `"No headers match ..."` when filtered empty, and add a per-row copy button (`data-action="copy-header-value"`) that flashes inline `Copied` feedback via `flashButtonCopied()`.
-- [ ] Add an inline filter input inside `.payload-details-body` when `headers.length >= 6` in [details.js](src/main/resources/web/js/details.js) that live-filters the headers table without re-rendering the whole card.
-- [ ] Update [app.css](src/main/resources/web/styles/app.css) to style `.payload-headers-summary`, `.headers-filter-input`, readable header names (`overflow-wrap: anywhere; word-break: normal` instead of `break-all`), and hover/focus-visible `.header-copy-btn` controls (`>= 24x24px`).
-- [ ] Wire `copy-header-value` in [app.js](src/main/resources/web/js/app.js) and update/add unit tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs).
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Update `buildPayloadHeadersDetails()` in [details.js](src/main/resources/web/js/details.js) to display `Headers (N)` count, place the `Copy headers` button (`data-action="copy-current-headers"`) in the Headers section header (keeping `details.dataset.action = 'toggle-payload-headers'` intact for `ControlPlaneServerTest`), and remove `Copy headers` from `buildPayloadBodySection()` toolbar.
+- [x] Update `renderHeadersTable()` in [actions.js](src/main/resources/web/js/actions.js) to support case-insensitive filtering by header name or value, display `"No headers match ..."` when filtered empty, and add a per-row copy button (`data-action="copy-header-value"`) that flashes inline `Copied` feedback via `flashButtonCopied()`.
+- [x] Add an inline filter input inside `.payload-details-body` when `headers.length >= 6` in [details.js](src/main/resources/web/js/details.js) that live-filters the headers table without re-rendering the whole card.
+- [x] Update [app.css](src/main/resources/web/styles/app.css) to style `.payload-headers-summary`, `.headers-filter-input`, readable header names (`overflow-wrap: anywhere; word-break: normal` instead of `break-all`), and hover/focus-visible `.header-copy-btn` controls (`>= 24x24px`).
+- [x] Wire `copy-header-value` in [app.js](src/main/resources/web/js/app.js) and update/add unit tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs).
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -154,6 +154,6 @@ Bring full DevTools inspection controls to both inline `.body-viewer` instances 
 
 ## Next step
 
-Implement Phase 2 to add header count badges, header-scoped `Copy headers`, inline header filtering for 6+ headers, readable header-name wrapping, and per-row copy buttons with inline feedback.
+Implement Phase 3 to add `Pretty`/`Raw`, `Wrap`, `Fold all`/`Expand all`, in-body search with match count, inline `Copied` feedback on `Copy body`/`Copy headers`, and full control parity in `#body-view-modal`.
 
-Payload layout sharpened for DevTools velocity by 🧩 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Headers filtered and copied at lightning speed by 🔎 🧩 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).

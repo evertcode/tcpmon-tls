@@ -697,7 +697,12 @@ function bindUiEvents() {
         openRequestBuilderModal();
         break;
       case 'copy-current-headers':
+        event.preventDefault();
+        event.stopPropagation();
         copyCurrentHeaders(parseBooleanAttr(actionEl.dataset.isRequest));
+        break;
+      case 'copy-header-value':
+        copyHeaderValue(actionEl.dataset.headerValue || '', actionEl);
         break;
       case 'set-payload-layout':
         setPayloadLayout(actionEl.dataset.layout);

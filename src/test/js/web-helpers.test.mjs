@@ -649,8 +649,13 @@ test('buildPayloadBodySection renders a body viewer for formatted json bodies', 
   assert.equal(findFirst(body, node => node.className === 'body-viewer-code').textContent, '{  "ok": true}');
 });
 
-test('buildPayloadBodySection groups body and header copy actions in toolbar', () => {
+test('buildPayloadBodySection keeps body actions in toolbar while Copy headers lives in Headers section', () => {
   const ctx = loadWebHelpers();
+  const decoded = {
+    isHttp: true,
+    bodyText: '{"ok":true}',
+    headers: [{ name: 'Content-Type', value: 'application/json' }]
+  };
 
   const body = ctx.buildPayloadBodySection(
     '{"ok":true}',
@@ -659,18 +664,18 @@ test('buildPayloadBodySection groups body and header copy actions in toolbar', (
     false,
     'session-1',
     0,
-    {
-      isHttp: true,
-      bodyText: '{"ok":true}',
-      headers: [{ name: 'Content-Type', value: 'application/json' }]
-    },
+    decoded,
     true
   );
 
   const toolbar = findFirst(body, node => node.className === 'payload-body-toolbar');
   assert.ok(toolbar);
-  assert.equal(findFirst(toolbar, node => node.textContent === 'Copy headers').dataset.action, 'copy-current-headers');
+  assert.equal(findFirst(toolbar, node => node.textContent === 'Copy headers'), null);
   assert.equal(findFirst(toolbar, node => node.textContent === 'Copy body').dataset.action, 'copy-current-body');
+  assert.equal(findFirst(toolbar, node => node.textContent === 'Expand').dataset.action, 'expand-body-view');
+
+  const headersDetails = ctx.buildPayloadHeadersDetails('Request', decoded.headers, decoded, true, { Request: true });
+  assert.equal(findFirst(headersDetails, node => node.textContent === 'Copy headers').dataset.action, 'copy-current-headers');
 });
 
 test('body viewer folds and expands JSON object blocks', () => {
@@ -2879,4 +2884,69 @@ test('buildPayloadBodySection displays format and transfer/content encoding chip
   const section = ctx.buildPayloadBodySection(body, true, false, false, 's-1', 0, decoded, true);
   const chips = section.querySelectorAll('.payload-meta-chip').map(el => el.textContent);
   assert.deepEqual(chips, ['JSON', 'gzip \u00b7 chunked']);
+});
+
+test('buildPayloadHeadersDetails displays header count, Copy headers action, and inline filter when 6+ headers exist', () => {
+  const ctx = loadWebHelpers();
+  const sixHeaders = [
+    { name: 'Host', value: 'api.example.com' },
+    { name: 'Accept', value: 'application/json' },
+    { name: 'Authorization', value: 'Bearer secret-token' },
+    { name: 'X-Trace-Id', value: 'trace-123' },
+    { name: 'Content-Type', value: 'application/json' },
+    { name: 'User-Agent', value: 'curl/8.5' }
+  ];
+  const decoded = { isHttp: true, headers: sixHeaders };
+  const details = ctx.buildPayloadHeadersDetails('Request', sixHeaders, decoded, true, { Request: true });
+
+  assert.equal(details.querySelector('.payload-headers-title').textContent, 'Headers (6)');
+  const copyHeadersBtn = details.querySelector('[data-action="copy-current-headers"]');
+  assert.ok(copyHeadersBtn);
+  assert.equal(copyHeadersBtn.dataset.isRequest, 'true');
+
+  const filterInput = details.querySelector('.headers-filter-input');
+  assert.ok(filterInput, 'should render inline filter input when >= 6 headers exist');
+  filterInput.value = 'trace';
+  filterInput.listeners.input();
+  const rows = details.querySelectorAll('tr.header-row');
+  assert.equal(rows.length, 1);
+  assert.match(rows[0].textContent, /X-Trace-Id/);
+
+  const twoHeaders = sixHeaders.slice(0, 2);
+  const smallDetails = ctx.buildPayloadHeadersDetails('Response', twoHeaders, { isHttp: true, headers: twoHeaders }, false, { Response: true });
+  assert.equal(smallDetails.querySelector('.payload-headers-title').textContent, 'Headers (2)');
+  assert.equal(smallDetails.querySelector('.headers-filter-input'), null);
+});
+
+test('renderHeadersTable filters headers by name or value and exposes per-row copy button', () => {
+  const ctx = loadWebHelpers();
+  const headers = [
+    { name: 'Authorization', value: 'Bearer abc123' },
+    { name: 'Content-Type', value: 'application/json' }
+  ];
+  const filtered = ctx.renderHeadersTable(headers, { isHttp: true }, true, 'abc123');
+  const rows = filtered.querySelectorAll('tr.header-row');
+  assert.equal(rows.length, 1);
+  const copyBtn = rows[0].querySelector('[data-action="copy-header-value"]');
+  assert.ok(copyBtn);
+  assert.equal(copyBtn.dataset.headerValue, 'Bearer abc123');
+  assert.equal(copyBtn.getAttribute('aria-label'), 'Copy Authorization value');
+
+  const empty = ctx.renderHeadersTable(headers, { isHttp: true }, true, 'nonexistent');
+  assert.equal(empty.className.includes('headers-filter-empty'), true);
+  assert.match(empty.textContent, /No headers match "nonexistent"/);
+});
+
+test('copyHeaderValue copies value and flashes inline Copied state on trigger button', () => {
+  const ctx = loadWebHelpers();
+  let copiedValue = null;
+  ctx.copyText = text => { copiedValue = text; };
+  const btn = ctx.document.createElement('button');
+  btn.textContent = 'Copy value';
+
+  ctx.copyHeaderValue('Bearer xyz', btn);
+  assert.equal(copiedValue, 'Bearer xyz');
+  assert.equal(btn.textContent, 'Copied');
+  assert.equal(btn.classList.contains('is-copied'), true);
+  if (btn._copiedTimer) clearTimeout(btn._copiedTimer);
 });

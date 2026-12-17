@@ -1178,40 +1178,65 @@ tr.session-entry.active {
 .payload-details summary {
   list-style: none;
   cursor: pointer;
-  padding: 10px var(--space-3);
+  padding: 8px var(--space-3);
   color: var(--text-muted);
   font-size: var(--text-sm);
   font-weight: 600;
   user-select: none;
+}
+.payload-details summary.payload-headers-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.payload-headers-title {
+  margin-right: auto;
+}
+.payload-headers-copy {
+  min-height: 24px;
+  padding: 2px 8px;
+  font-size: var(--text-xs);
 }
 .payload-details summary::-webkit-details-marker {
   display: none;
 }
 .payload-details summary::after {
   content: '';
-  float: right;
+  flex-shrink: 0;
   width: 6px;
   height: 6px;
-  margin-top: 4px;
+  margin-left: 6px;
   border-right: 1.5px solid var(--text-muted);
   border-bottom: 1.5px solid var(--text-muted);
   transform: rotate(45deg);
 }
 .payload-details[open] summary::after {
-  margin-top: 7px;
   transform: rotate(-135deg);
 }
 .payload-details-body {
   padding: 0 var(--space-3) var(--space-3);
-  max-height: 220px;
+  max-height: 240px;
   overflow-y: auto;
+}
+.headers-filter-wrap {
+  margin-bottom: var(--space-2);
+}
+.headers-filter-input {
+  padding: 5px 8px;
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
+}
+.headers-filter-empty {
+  font-size: var(--text-xs);
+  padding: var(--space-2) 0;
 }
 .headers-table {
   width: 100%;
   table-layout: fixed;
 }
 .headers-table td {
-  padding: 7px var(--space-2);
+  padding: 6px var(--space-2);
   border-bottom: 1px solid var(--border);
   font-size: var(--text-sm);
   vertical-align: top;
@@ -1222,6 +1247,31 @@ tr.session-entry.active {
   width: 32%;
   color: var(--text-muted);
   font-family: var(--mono);
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
+.header-value-cell {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.header-value-text {
+  min-width: 0;
+  flex: 1;
+}
+.header-copy-btn {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 2px 6px;
+  font-size: var(--text-xs);
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+.header-row:hover .header-copy-btn,
+.header-row:focus-within .header-copy-btn,
+.header-copy-btn.is-copied {
+  opacity: 1;
 }
 .payload-body {
   padding: 0 var(--space-3) var(--space-3);

@@ -379,7 +379,34 @@ function generateCurl(targetAddress, decoded) {
   return parts.join(' \\\n');
 }
 
-function renderHeadersTable(headers, decoded, isRequest) {
+function flashButtonCopied(button, defaultLabel = 'Copy', defaultIcon = 'copy') {
+  if (!button) return;
+  const originalLabel = button.dataset.copiedRestoreLabel || button.textContent || defaultLabel;
+  const originalIcon = button.dataset.copiedRestoreIcon || defaultIcon;
+  button.dataset.copiedRestoreLabel = originalLabel;
+  button.dataset.copiedRestoreIcon = originalIcon;
+  if (button._copiedTimer) {
+    clearTimeout(button._copiedTimer);
+  }
+  setButtonContent(button, 'Copied', 'check');
+  button.classList.add('is-copied');
+  button._copiedTimer = setTimeout(() => {
+    setButtonContent(button, originalLabel, originalIcon);
+    button.classList.remove('is-copied');
+    button._copiedTimer = null;
+  }, 1500);
+}
+
+function copyHeaderValue(value, triggerBtn = null) {
+  if (typeof copyText === 'function') {
+    copyText(String(value ?? ''));
+  }
+  if (triggerBtn) {
+    flashButtonCopied(triggerBtn, 'Copy value', 'copy');
+  }
+}
+
+function renderHeadersTable(headers, decoded, isRequest, filterQuery = '') {
   if (!decoded.isHttp) {
     const pre = document.createElement('pre');
     pre.textContent = 'Non-HTTP payload';
@@ -390,14 +417,48 @@ function renderHeadersTable(headers, decoded, isRequest) {
     pre.textContent = 'No headers';
     return pre;
   }
+  const needle = String(filterQuery || '').trim().toLowerCase();
+  const filtered = needle
+    ? headers.filter(h =>
+      String(h.name || '').toLowerCase().includes(needle) ||
+      String(h.value || '').toLowerCase().includes(needle))
+    : headers;
+
+  if (!filtered.length) {
+    const empty = document.createElement('div');
+    empty.className = 'headers-filter-empty muted';
+    empty.textContent = `No headers match "${String(filterQuery || '').trim()}".`;
+    return empty;
+  }
+
   const fragment = document.createDocumentFragment();
 
   const table = document.createElement('table');
   table.className = 'headers-table';
   const tbody = document.createElement('tbody');
-  for (const header of headers) {
+  for (const header of filtered) {
     const row = document.createElement('tr');
-    row.append(buildHeaderCell(header.name || ''), buildHeaderCell(header.value || ''));
+    row.className = 'header-row';
+    const name = header.name || '';
+    const value = header.value || '';
+
+    const valueCell = document.createElement('td');
+    valueCell.className = 'header-value-cell';
+    const valueText = document.createElement('span');
+    valueText.className = 'header-value-text';
+    valueText.textContent = value;
+
+    const copyBtn = document.createElement('button');
+    copyBtn.type = 'button';
+    copyBtn.className = 'utility header-copy-btn';
+    copyBtn.dataset.action = 'copy-header-value';
+    copyBtn.dataset.headerValue = value;
+    copyBtn.title = `Copy ${name || 'header'} value`;
+    copyBtn.setAttribute('aria-label', `Copy ${name || 'header'} value`);
+    setButtonContent(copyBtn, 'Copy value', 'copy');
+
+    valueCell.append(valueText, copyBtn);
+    row.append(buildHeaderCell(name), valueCell);
     tbody.appendChild(row);
   }
   table.appendChild(tbody);

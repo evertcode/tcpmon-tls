@@ -389,6 +389,7 @@ function buildStartLineSection(text, options = false) {
 }
 
 function buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded) {
+  const safeHeaders = Array.isArray(headers) ? headers : [];
   const details = document.createElement('details');
   details.className = 'payload-details';
   details.dataset.action = 'toggle-payload-headers';
@@ -396,11 +397,47 @@ function buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadH
   details.open = Boolean(payloadHeadersExpanded[title]);
 
   const summary = document.createElement('summary');
-  summary.textContent = 'Headers';
+  summary.className = 'payload-headers-summary';
+
+  const summaryTitle = document.createElement('span');
+  summaryTitle.className = 'payload-headers-title';
+  summaryTitle.textContent = safeHeaders.length ? `Headers (${safeHeaders.length})` : 'Headers';
+  summary.appendChild(summaryTitle);
+
+  if (safeHeaders.length) {
+    const copyBtn = buildPayloadToolbarButton(
+      'copy-current-headers',
+      { isRequest: String(isRequest) },
+      'Copy headers'
+    );
+    copyBtn.type = 'button';
+    copyBtn.classList.add('payload-headers-copy');
+    summary.appendChild(copyBtn);
+  }
 
   const body = document.createElement('div');
   body.className = 'payload-details-body';
-  body.appendChild(renderHeadersTable(headers, decoded, isRequest));
+
+  const tableHost = document.createElement('div');
+  tableHost.className = 'headers-table-host';
+  tableHost.appendChild(renderHeadersTable(safeHeaders, decoded, isRequest, ''));
+
+  if (safeHeaders.length >= 6) {
+    const filterWrap = document.createElement('div');
+    filterWrap.className = 'headers-filter-wrap';
+    const filterInput = document.createElement('input');
+    filterInput.type = 'search';
+    filterInput.className = 'headers-filter-input';
+    filterInput.placeholder = 'Filter headers...';
+    filterInput.setAttribute('aria-label', `Filter ${title.toLowerCase()} headers`);
+    filterInput.addEventListener('input', () => {
+      tableHost.replaceChildren(renderHeadersTable(safeHeaders, decoded, isRequest, filterInput.value));
+    });
+    filterWrap.appendChild(filterInput);
+    body.appendChild(filterWrap);
+  }
+
+  body.appendChild(tableHost);
 
   details.append(summary, body);
   return details;
@@ -725,9 +762,6 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
 
   const toolbar = document.createElement('div');
   toolbar.className = 'payload-body-toolbar';
-  if (hasHeaders) {
-    toolbar.appendChild(buildPayloadToolbarButton('copy-current-headers', { isRequest: String(isRequest) }, 'Copy headers'));
-  }
   if (hasBody && !bodyTruncated) {
     toolbar.appendChild(buildPayloadToolbarButton('copy-current-body', { isRequest: String(isRequest) }, 'Copy body'));
   }
