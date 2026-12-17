@@ -244,10 +244,11 @@ function routeModalFieldValue(id, fallback = '') {
   return String(field.value || '').trim() || fallback;
 }
 
-function buildRouteEndpointSummary(hostId, portId, fallbackHost, fallbackPort) {
-  const host = routeModalFieldValue(hostId, fallbackHost);
-  const port = routeModalFieldValue(portId, fallbackPort);
-  return host && port ? `${host}:${port}` : host || port || '';
+/** An endpoint chip only appears once both parts are filled in, so it never shows a guess. */
+function buildRouteEndpointSummary(hostId, portId) {
+  const host = routeModalFieldValue(hostId);
+  const port = routeModalFieldValue(portId);
+  return host && port ? `${host}:${port}` : '';
 }
 
 function updateRouteModalSummary() {
@@ -255,15 +256,15 @@ function updateRouteModalSummary() {
   if (!summary) return;
 
   const routeId = routeModalFieldValue('rm-id');
-  const listener = buildRouteEndpointSummary('rm-listener-host', 'rm-listener-port', '127.0.0.1', '\u2026');
-  const target = buildRouteEndpointSummary('rm-target-host', 'rm-target-port', '\u2026', '\u2026');
+  const listener = buildRouteEndpointSummary('rm-listener-host', 'rm-listener-port');
+  const target = buildRouteEndpointSummary('rm-target-host', 'rm-target-port');
   const listenerTransport = routeModalFieldValue('rm-listener-transport', 'PLAIN');
   const targetTransport = routeModalFieldValue('rm-target-transport', 'PLAIN');
 
   const pills = [];
   if (routeId) pills.push(routeId);
-  pills.push(`Listener ${listener}`);
-  pills.push(`Target ${target}`);
+  if (listener) pills.push(`Listener ${listener}`);
+  if (target) pills.push(`Target ${target}`);
   pills.push(`${listenerTransport} → ${targetTransport}`);
 
   const mockRuleCount = document.querySelectorAll('#rm-mock-rules-list .mock-rule-card').length;

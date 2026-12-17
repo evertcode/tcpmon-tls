@@ -17,8 +17,8 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-17T02:16:00Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-17T02:30:00Z"
+has_completed_all_phases: "true"
 ---
 
 # Resolve the remaining control plane critique issues
@@ -241,21 +241,21 @@ The Add Route form shows which fields are empty and required. The Overview count
 
 #### To-do
 
-- [ ] Update the route modal placeholders and required markers, and gate the endpoint chips in `updateRouteModalSummary`.
-- [ ] Count finished requests without a response as errors in `OverviewAggregator`, add `noResponses`, and add `MIN_REQUESTS_FOR_FAILING`.
-- [ ] Add the health pill titles, the Error rate header title and the note under the route health table in `overview.js`.
-- [ ] Add `OverviewAggregatorTest`, update `ControlPlaneServerTest`, and add the web tests listed above.
-- [ ] Document `noResponses` and the health rules in [README.md](../../../README.md).
-- [ ] Add `### UI improvements` and `### Bug fixes` entries to [CHANGELOG.md](../../../CHANGELOG.md).
-- [ ] Rebuild the jar and run a smoke test in the browser:
+- [x] Update the route modal placeholders and required markers, and gate the endpoint chips in `updateRouteModalSummary`.
+- [x] Count finished requests without a response as errors in `OverviewAggregator`, add `noResponses`, and add `MIN_REQUESTS_FOR_FAILING`.
+- [x] Add the health pill titles, the Error rate header title and the note under the route health table in `overview.js`.
+- [x] Add `OverviewAggregatorTest`, update `ControlPlaneServerTest`, and add the web tests listed above.
+- [x] Document `noResponses` and the health rules in [README.md](../../../README.md).
+- [x] Add `### UI improvements` and `### Bug fixes` entries to [CHANGELOG.md](../../../CHANGELOG.md).
+- [x] Rebuild the jar and run a smoke test in the browser:
   1. Open Add Route and check the placeholders, the required markers and the hidden chips.
   2. Check the Overview with a few requests, including a dropped one.
   3. Re-run `/impeccable critique` and report the score against the 25/40 baseline.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ## ⏭️ Next step
 
-Implement Phase 3: make the Add Route form show what is required and make the Overview health labels honest.
+All phases are complete. Review the Phase 3 changes, commit them, and open a pull request for `feature/improve-control-plane-ux-from-critique`.
 
-Held requests up front, turtles in the fast lane, the first catch on deck, and now steering with the arrow keys: 🐢 💨 🎣 🧭 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Held requests up front, turtles in the fast lane, the first catch on deck, steering with the arrow keys, and an honest health check at the finish line: 🐢 💨 🎣 🧭 🩺 (Turbotuga™, [Codely](https://codely.com)'s mascot).

@@ -280,7 +280,10 @@ function clearSelectionIfFilteredOut() {
   patchState({ activeSession: null, activeExchangeIndex: 0 });
   document.getElementById('exchange-header')?.replaceChildren();
   document.getElementById('exchange-notes')?.replaceChildren();
-  renderDetailEmpty('The selected request is hidden by the current filters.', 'Pick a request from the filtered list, or clear the filters to bring it back.');
+  const hint = requestRowsForActiveRoute().length
+    ? 'Pick a request from the filtered list, or clear the filters to bring it back.'
+    : 'Clear the filters to bring it back.';
+  renderDetailEmpty('The selected request is hidden by the current filters.', hint);
   return true;
 }
 
@@ -717,7 +720,8 @@ async function selectSession(sessionId, exchangeIndex = 0) {
   });
 }
 
-async function selectRequestRowByKeyboard(row) {
+/** Mouse and keyboard selection both keep focus on the row, so ↑ and ↓ work right after a click. */
+async function selectRequestRowAndKeepFocus(row) {
   const { sessionId, exchangeIndex, routeId } = row.dataset;
   await selectSessionRow(sessionId, exchangeIndex, routeId);
   // The table re-renders on selection, so find the row again before moving focus.

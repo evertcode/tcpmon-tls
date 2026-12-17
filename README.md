@@ -389,6 +389,18 @@ The `New request` button in the sidebar opens a Request Builder modal: pick a ro
 - `Export HAR` — exports all sessions in the active route as a HAR 1.2 file, importable in Chrome DevTools or Postman
 - `Import HAR` — the sidebar's import button loads a HAR file and opens the Request Builder prefilled with a chosen entry (method, path, query, headers, body); if the file has multiple entries, a picker lets you choose which one to load
 
+### Overview and route health
+
+The `Overview` view shows every route at once for the last 15 minutes, hour or 24 hours. It reads from `GET /api/overview?windowMinutes=60`.
+
+- **Error rate** counts 5xx responses and finished requests that got no response, such as a dropped request or a target that never answered. A request that is still in flight is not counted as an error. 4xx responses are reported apart as `clientErrors`.
+- **Health:**
+  - `healthy`: under 5% errors.
+  - `degraded`: 5% or more errors.
+  - `failing`: 20% or more errors, over at least 20 requests. With fewer requests, a route is at most `degraded`, so one bad request does not mark it as failing.
+  - `idle`: no requests in the window.
+- Each route row and the totals include `requests`, `errors`, `noResponses` (already included in `errors`), `clientErrors`, `errorRate`, `p50Ms` and `p95Ms`.
+
 ### Configuration panel
 
 The topbar exposes a `Config` button that shows the active proxy configuration: routes, listener and target addresses, transport modes, and intercept mode. This reads from `GET /api/config`.

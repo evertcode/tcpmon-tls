@@ -552,6 +552,46 @@ test('updateRouteModalSummary renders route draft context', () => {
   assert.equal(summary.children[3].textContent, 'TLS → PLAIN');
 });
 
+test('route modal summary hides endpoint chips until host and port are set', () => {
+  const ctx = loadWebHelpers();
+  ctx.document.getElementById('rm-id').value = 'orders-proxy';
+  ctx.document.getElementById('rm-listener-host').value = '127.0.0.1';
+  ctx.document.getElementById('rm-listener-port').value = '';
+  ctx.document.getElementById('rm-target-host').value = 'api.internal.test';
+  ctx.document.getElementById('rm-target-port').value = '';
+
+  ctx.updateRouteModalSummary();
+  const summary = ctx.document.getElementById('route-modal-summary');
+  const labels = summary.children.map(child => child.textContent);
+  assert.equal(labels.some(label => label.startsWith('Listener')), false);
+  assert.equal(labels.some(label => label.startsWith('Target')), false);
+  assert.equal(labels.some(label => label.includes('\u2026')), false);
+
+  ctx.document.getElementById('rm-listener-port').value = '9001';
+  ctx.updateRouteModalSummary();
+  const withListener = summary.children.map(child => child.textContent);
+  assert.ok(withListener.includes('Listener 127.0.0.1:9001'));
+  assert.equal(withListener.some(label => label.startsWith('Target')), false);
+});
+
+test('overview health pill explains its thresholds', () => {
+  const ctx = loadWebHelpers();
+  const viewModel = ctx.buildOverviewViewModel({
+    windowMinutes: 60,
+    totals: { requests: 5, errors: 2, noResponses: 1, clientErrors: 0 },
+    routes: [{ routeId: 'payments-api', status: 'degraded', requests: 5, errors: 2, noResponses: 1, clientErrors: 0, sparkline: [] }],
+    slowestPaths: []
+  });
+
+  const card = ctx.buildRouteHealthTable(viewModel);
+  const pill = card.querySelector('.overview-status');
+  assert.equal(pill.title, 'Degraded: 5% or more errors');
+  assert.equal(ctx.overviewStatusTitle('failing'), 'Failing: 20% or more errors over at least 20 requests');
+  const errorHeader = card.querySelectorAll('th').find(cell => cell.textContent === 'Error rate');
+  assert.match(errorHeader.title, /requests that got no response/);
+  assert.match(card.querySelector('.overview-table-note').textContent, /A route needs 20 requests before it can be marked Failing\./);
+});
+
 test('renderRequestActions keeps primary actions visible and secondary actions in menu', () => {
   const ctx = loadWebHelpers();
 

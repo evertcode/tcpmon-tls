@@ -8,6 +8,20 @@ const OVERVIEW_WINDOWS = [
 
 const OVERVIEW_DEGRADED_STATUSES = new Set(['degraded', 'failing']);
 
+// Mirrors OverviewAggregator: DEGRADED_ERROR_RATE, FAILING_ERROR_RATE and MIN_REQUESTS_FOR_FAILING.
+const OVERVIEW_STATUS_TITLES = {
+  failing: 'Failing: 20% or more errors over at least 20 requests',
+  degraded: 'Degraded: 5% or more errors',
+  healthy: 'Healthy: under 5% errors',
+  idle: 'Idle: no requests in this window'
+};
+
+const OVERVIEW_ERROR_RATE_DEFINITION = 'Error rate counts 5xx responses and requests that got no response. A route needs 20 requests before it can be marked Failing.';
+
+function overviewStatusTitle(status) {
+  return OVERVIEW_STATUS_TITLES[status] || '';
+}
+
 function initializeOverviewWindow() {
   let stored = null;
   try {
@@ -204,6 +218,7 @@ function buildRouteHealthTable(viewModel) {
   for (const column of ['Route', 'Status', 'Requests', 'Error rate', 'p50 latency', 'p95 latency', 'Traffic']) {
     const cell = document.createElement('th');
     cell.textContent = column;
+    if (column === 'Error rate') cell.title = OVERVIEW_ERROR_RATE_DEFINITION;
     headRow.appendChild(cell);
   }
   head.appendChild(headRow);
@@ -233,6 +248,7 @@ function buildRouteHealthTable(viewModel) {
     const badge = document.createElement('span');
     badge.className = 'pill overview-status overview-status-' + route.status;
     badge.textContent = route.status;
+    badge.title = overviewStatusTitle(route.status);
     statusCell.appendChild(badge);
     row.appendChild(statusCell);
 
@@ -261,6 +277,11 @@ function buildRouteHealthTable(viewModel) {
   }
   table.appendChild(body);
   card.appendChild(table);
+
+  const note = document.createElement('p');
+  note.className = 'muted overview-table-note';
+  note.textContent = OVERVIEW_ERROR_RATE_DEFINITION;
+  card.appendChild(note);
   return card;
 }
 

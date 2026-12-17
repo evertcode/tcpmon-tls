@@ -106,8 +106,8 @@
 
         <div id="route-modal-tab-connection" role="tabpanel" aria-labelledby="route-modal-tab-btn-connection">
           <div class="form-group" style="margin-top:12px;">
-            <label for="rm-id">Route ID</label>
-            <input type="text" id="rm-id" placeholder="e.g. my-route" autocomplete="off">
+            <label for="rm-id">Route ID <span class="required-marker">Required</span></label>
+            <input type="text" id="rm-id" placeholder="e.g. my-route" autocomplete="off" required aria-required="true">
             <span class="field-help">Used to pick the active route in the sidebar and API responses.</span>
           </div>
 
@@ -121,8 +121,8 @@
                     <input type="text" id="rm-listener-host" value="127.0.0.1">
                 </div>
                 <div class="form-group">
-                    <label for="rm-listener-port">Port</label>
-                    <input type="number" id="rm-listener-port" placeholder="9001" min="1" max="65535">
+                    <label for="rm-listener-port">Port <span class="required-marker">Required</span></label>
+                    <input type="number" id="rm-listener-port" placeholder="e.g. 9001" min="1" max="65535" required aria-required="true">
                 </div>
               </div>
               <div class="form-group">
@@ -200,12 +200,12 @@
               <div class="section-note">Where traffic is forwarded after capture.</div>
               <div class="form-row">
                 <div class="form-group">
-                    <label for="rm-target-host">Host</label>
-                  <input type="text" id="rm-target-host" placeholder="localhost">
+                    <label for="rm-target-host">Host <span class="required-marker">Required</span></label>
+                  <input type="text" id="rm-target-host" placeholder="e.g. localhost" required aria-required="true">
                 </div>
                 <div class="form-group">
-                    <label for="rm-target-port">Port</label>
-                  <input type="number" id="rm-target-port" placeholder="8080" min="1" max="65535">
+                    <label for="rm-target-port">Port <span class="required-marker">Required</span></label>
+                  <input type="number" id="rm-target-port" placeholder="e.g. 8080" min="1" max="65535" required aria-required="true">
                 </div>
               </div>
               <div class="form-group">

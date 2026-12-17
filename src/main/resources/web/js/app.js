@@ -424,7 +424,7 @@ function bindUiEvents() {
         renderConfigButton();
         break;
       case 'select-session':
-        await selectSessionRow(actionEl.dataset.sessionId, Number(actionEl.dataset.exchangeIndex || 0), actionEl.dataset.routeId || '');
+        await selectRequestRowAndKeepFocus(actionEl);
         break;
       case 'change-request-page':
         await changeRequestPage(Number(actionEl.dataset.delta || 0));
@@ -604,7 +604,7 @@ function bindUiEvents() {
         }
       } else {
         moveListFocus(event, '.route-row-select')
-          || moveListFocus(event, 'tr.session-entry', { select: true, onSelect: selectRequestRowByKeyboard });
+          || moveListFocus(event, 'tr.session-entry', { select: true, onSelect: selectRequestRowAndKeepFocus });
       }
     }
   });
@@ -970,6 +970,10 @@ async function clearRequestFilters() {
   if (!activeRoute && !searchAllRoutes) return;
   await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
   renderRequestTable();
+  if (!getState('activeSession')) {
+    // The filters that hid the selection are gone, so the old explanation no longer applies.
+    renderDetailEmpty('No request selected.', 'Select a request in the list to inspect it.');
+  }
 }
 
 bindUiEvents();

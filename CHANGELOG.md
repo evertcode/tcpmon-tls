@@ -21,6 +21,8 @@
 - **Walk requests with the arrow keys** — ↑ and ↓ in the request table now open the previous or next request, as in browser DevTools, and `/` focuses the request filter instead of the route search. The shortcuts dialog shows `⌘` on macOS
 - **Request actions in the command palette** — with a request selected, the palette offers `Forward pending request`, `Drop pending request`, `Send via proxy`, `Copy as cURL` and `Go to pending request`
 - **Labelled sidebar actions** — the New request, Import HAR and Add route buttons show `Request`, `Import` and `Add route` next to their icons
+- **Add Route shows what is required** — Route ID, listener port, target host and target port are marked `Required`, and their placeholders read `e.g. 9001`, `e.g. localhost` and `e.g. 8080` in italics, so an empty field no longer looks filled in. The summary chips show the listener and target only once both host and port are set
+- **The Overview explains its health labels** — each health pill says what triggers it, and a note under the table defines the error rate
 - **Readable type and visible focus** — text follows a four-step scale with an 11px floor, so method badges and fold toggles are no longer 9–10px. The focus ring is opaque and stays visible in both themes
 - **Latency is colored only when it matters** — durations are neutral below 500 ms, amber from 500 ms and red from 2 s, the same in the route list, the request table, the request detail and the overview. Before, four screens used three different thresholds and painted every fast request green
 - **Error notifications stay until dismissed** — an error toast no longer disappears after 10 seconds, has a `Dismiss` button and is announced to screen readers as an alert
@@ -30,6 +32,12 @@
 - **Less visual noise** — the request table and payload sections no longer draw a card inside a card, and the colored side stripes on route rows, the intercept panel and TLS settings are gone. A route's connection state is now a status dot next to its name
 
 ### Bug fixes
+
+- **The Overview no longer marks a route Failing over a handful of requests** — a route needs at least 20 requests in the window before it can be marked `failing`; with fewer it is at most `degraded`. Before, one 500 out of two requests turned the route red
+- **Arrow keys work right after clicking a request** — a click moved focus to the page instead of the row, so ↑ and ↓ did nothing until you tabbed back into the table
+- **Clearing the filters clears their message** — the detail kept saying the selected request was hidden by the filters after they were cleared
+- **Contrast fixes** — the `Pending` label in the route header and the `or` separator in the TLS settings no longer fade their text with opacity
+- **Requests that never got a response now count as errors** — a dropped request or a target that never answered used to lower the error rate instead of raising it. `GET /api/overview` reports them as `noResponses`, per route and in the totals, and includes them in `errors`. Requests still in flight are not counted
 
 - **Filters stay visible when nothing matches** — a search or filter that matched no request hid the filter bar, so the only way out was the Clear button. The bar now stays in place, and typing in the search box keeps its focus while the list refreshes
 - **The detail follows the filters** — when a filter hides the selected request, the detail pane is cleared instead of showing a request that is no longer in the list

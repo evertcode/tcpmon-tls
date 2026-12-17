@@ -11,6 +11,8 @@ import java.time.Instant;
  * @param statusCode the response status code as text, or null when there is no response
  * @param method     the request method, or null when the exchange is not HTTP
  * @param path       the request path, or null when the exchange is not HTTP
+ * @param finished   true when the session has ended, so a missing status code means the request
+ *                   never got a response instead of a response that is still on its way
  */
 public record OverviewExchange(
         String routeId,
@@ -18,5 +20,6 @@ public record OverviewExchange(
         Integer durationMs,
         String statusCode,
         String method,
-        String path) {
+        String path,
+        boolean finished) {
 }

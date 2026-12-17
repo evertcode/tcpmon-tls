@@ -494,15 +494,17 @@ public final class SessionStore implements AutoCloseable {
     public synchronized List<OverviewExchange> overviewExchanges(Instant since, int limit) {
         try (PreparedStatement statement = connection.prepareStatement("""
                 select
-                    route_id,
-                    started_at,
-                    duration_ms,
-                    response_status_code,
-                    request_method,
-                    request_path
-                from session_exchanges
-                where started_at is not null and started_at >= ?
-                order by started_at desc
+                    e.route_id,
+                    e.started_at,
+                    e.duration_ms,
+                    e.response_status_code,
+                    e.request_method,
+                    e.request_path,
+                    (e.ended_at is not null or s.ended_at is not null) as finished
+                from session_exchanges e
+                left join sessions s on s.session_id = e.session_id
+                where e.started_at is not null and e.started_at >= ?
+                order by e.started_at desc
                 limit ?
                 """)) {
             statement.setString(1, since.toString());
@@ -522,7 +524,8 @@ public final class SessionStore implements AutoCloseable {
                             durationMs,
                             rs.getString("response_status_code"),
                             rs.getString("request_method"),
-                            rs.getString("request_path")));
+                            rs.getString("request_path"),
+                            rs.getBoolean("finished")));
                 }
                 return rows;
             }

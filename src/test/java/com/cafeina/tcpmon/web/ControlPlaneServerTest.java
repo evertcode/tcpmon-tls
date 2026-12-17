@@ -473,6 +473,7 @@ class ControlPlaneServerTest {
             assertEquals(60, report.windowMinutes());
             assertEquals(4, report.totals().requests());
             assertEquals(1, report.totals().errors());
+            assertEquals(0, report.totals().noResponses());
             assertEquals(1, report.totals().clientErrors());
             assertEquals(0.25, report.totals().errorRate());
 
@@ -492,7 +493,9 @@ class ControlPlaneServerTest {
             assertEquals(1, badRoute.errors());
             assertEquals(1, badRoute.clientErrors());
             assertEquals(0.5, badRoute.errorRate());
-            assertEquals("failing", badRoute.status());
+            assertEquals(0, badRoute.noResponses());
+            // Two requests are too few to call the route failing.
+            assertEquals("degraded", badRoute.status());
 
             assertFalse(report.slowestPaths().isEmpty());
             assertTrue(report.slowestPaths().size() <= OverviewAggregator.SLOWEST_PATH_LIMIT);
@@ -513,9 +516,9 @@ class ControlPlaneServerTest {
         Instant now = Instant.parse("2026-08-21T12:00:00Z");
         List<com.cafeina.tcpmon.session.OverviewExchange> rows = List.of(
                 new com.cafeina.tcpmon.session.OverviewExchange(
-                        "route-a", now.minusSeconds(60), 100, "200", "GET", "/recent"),
+                        "route-a", now.minusSeconds(60), 100, "200", "GET", "/recent", true),
                 new com.cafeina.tcpmon.session.OverviewExchange(
-                        "route-a", now.minusSeconds(300), 900, "200", "GET", "/older"));
+                        "route-a", now.minusSeconds(300), 900, "200", "GET", "/older", true));
 
         OverviewAggregator.OverviewReport wide = OverviewAggregator.summarize(rows, List.of(), 60, now);
         assertEquals(2, wide.totals().requests());
