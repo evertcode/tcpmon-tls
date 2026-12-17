@@ -405,6 +405,19 @@ function bindUiEvents() {
         await setActiveView('routes');
         selectRoute(actionEl.dataset.routeId);
         break;
+      case 'open-slowest-path': {
+        const targetRoute = actionEl.dataset.routeId;
+        const targetPath = actionEl.dataset.requestPath || '';
+        await setActiveView('routes');
+        await selectRoute(targetRoute);
+        if (targetPath) {
+          setState('requestSearchValue', targetPath);
+          const searchInput = document.getElementById('request-search');
+          if (searchInput) searchInput.value = targetPath;
+          await loadRequestsForRoute(targetRoute);
+        }
+        break;
+      }
       case 'select-route':
         selectRoute(actionEl.dataset.routeId);
         break;

@@ -9,6 +9,16 @@ created_by:
     name: "Gemini"
     version: "4"
     reasoning_effort: "medium"
+
+implemented_by:
+  tool: "Antigravity"
+  model:
+    name: "Gemini"
+    version: "4"
+    reasoning_effort: "medium"
+
+last_implementation_at: "2026-12-17T15:47:23Z"
+has_completed_all_phases: "false"
 ---
 
 # Eliminate control plane AI-slop tells and harden UX craft
@@ -82,14 +92,14 @@ Remove AI-slop tells in CSS/HTML, theme native browser surfaces, establish a cle
 
 **To-do**
 
-- [ ] Remove `box-shadow: inset 2px 0 0 ...` on `tr.session-entry` and the conflicting `border-left` on `.tls-subsection` in [app.css](../../../src/main/resources/web/styles/app.css).
-- [ ] Add browser surface styling (`::selection`, `caret-color`, thin scrollbars, `tabular-nums`, `:focus-visible`, `.palette-search:focus-within`), heading hierarchy, `--sidebar-width`, theme-safe `color-mix(...)` tokens, and complete `prefers-reduced-motion: reduce` rules in [app.css](../../../src/main/resources/web/styles/app.css).
-- [ ] Replace Unicode pseudo-element glyphs with CSS chevrons and update `+ Add header` / `+ Add mock rule` buttons in [index.html](../../../src/main/resources/web/index.html) to use `data-icon="plus"`.
-- [ ] Replace Overview `.metric-row` hero cards with `.overview-telemetry-strip` and make "Slowest paths" rows interactive (`open-slowest-path`) in [overview.js](../../../src/main/resources/web/js/overview.js) and [app.js](../../../src/main/resources/web/js/app.js).
-- [ ] Add the Phase 1 web tests to [web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs).
-- [ ] Add a [CHANGELOG.md](../../../CHANGELOG.md) entry under `[Unreleased]`.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Remove `box-shadow: inset 2px 0 0 ...` on `tr.session-entry` and the conflicting `border-left` on `.tls-subsection` in [app.css](../../../src/main/resources/web/styles/app.css).
+- [x] Add browser surface styling (`::selection`, `caret-color`, thin scrollbars, `tabular-nums`, `:focus-visible`, `.palette-search:focus-within`), heading hierarchy, `--sidebar-width`, theme-safe `color-mix(...)` tokens, and complete `prefers-reduced-motion: reduce` rules in [app.css](../../../src/main/resources/web/styles/app.css).
+- [x] Replace Unicode pseudo-element glyphs with CSS chevrons and update `+ Add header` / `+ Add mock rule` buttons in [index.html](../../../src/main/resources/web/index.html) to use `data-icon="plus"`.
+- [x] Replace Overview `.metric-row` hero cards with `.overview-telemetry-strip` and make "Slowest paths" rows interactive (`open-slowest-path`) in [overview.js](../../../src/main/resources/web/js/overview.js) and [app.js](../../../src/main/resources/web/js/app.js).
+- [x] Add the Phase 1 web tests to [web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs).
+- [x] Add a [CHANGELOG.md](../../../CHANGELOG.md) entry under `[Unreleased]`.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: Reliability, responsive route CRUD and topbar discoverability
 
@@ -159,6 +169,6 @@ Replace native browser dialogs (`window.prompt` / `alert`), fix modal focus mana
 
 ## ⏭️ Next step
 
-Implement Phase 1: Visual craft floor, browser surfaces and Overview telemetry.
+Implement Phase 2: Reliability, responsive route CRUD and topbar discoverability.
 
-Crafted without AI slop by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Surfaces polished and AI slop swept away thanks to [Codely](https://codely.com) AI tooling. 🎨 🐢 💨

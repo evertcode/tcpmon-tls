@@ -1966,3 +1966,57 @@ test('request table uses a roving tabindex', () => {
   ctx.updateRequestTableRovingTabIndex(unselectedEntries[2], unselectedTable);
   assert.deepEqual(unselectedEntries.map(r => r.tabIndex), [-1, -1, 0]);
 });
+
+test('overview renders a compact telemetry strip instead of hero cards', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('overviewData', {
+    windowMinutes: 60,
+    totals: { requests: 42, errors: 2, errorRate: 0.0476, p50Ms: 18, p95Ms: 1500 },
+    routes: [
+      {
+        routeId: 'api',
+        status: 'healthy',
+        requests: 42,
+        errorRate: 0.0476,
+        p50Ms: 18,
+        p95Ms: 1450,
+        sparkline: [1, 2, 3]
+      }
+    ],
+    slowestPaths: []
+  });
+  ctx.renderOverview();
+  const overview = ctx.document.getElementById('overview');
+  const strip = overview.querySelector('.overview-telemetry-strip');
+  assert.ok(strip, 'expected compact telemetry strip');
+  assert.equal(overview.querySelector('.metric-card'), null, 'generic hero metric cards should be removed');
+  const items = strip.querySelectorAll('.overview-telemetry-item');
+  assert.equal(items.length, 4);
+  assert.match(strip.textContent, /42/);
+  assert.match(strip.textContent, /18 ms/);
+  assert.match(strip.textContent, /1\.5 s/);
+});
+
+test('slowest paths rows open the route filtered to that path', () => {
+  const ctx = loadWebHelpers();
+  const card = ctx.buildSlowestPathsTable({
+    slowestPaths: [
+      { method: 'GET', path: '/checkout/confirm', routeId: 'orders-api', p95Ms: 1800, count: 7 }
+    ]
+  });
+  const row = card.querySelector('tbody tr');
+  assert.ok(row.classList.contains('overview-row'));
+  assert.equal(row.tabIndex, 0);
+  assert.equal(row.dataset.action, 'open-slowest-path');
+  assert.equal(row.dataset.routeId, 'orders-api');
+  assert.equal(row.dataset.requestPath, '/checkout/confirm');
+});
+
+test('app.css has no side-tab inset shadows on request rows and stops pulse animations under reduced motion', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.doesNotMatch(css, /tr\.session-entry[^\n]*\n\s*box-shadow:\s*inset 2px 0 0/);
+  assert.doesNotMatch(css, /\.tls-subsection\s*\{\s*border-left:/);
+  assert.match(css, /::selection\s*\{/);
+  assert.match(css, /caret-color:\s*var\(--accent\)/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.connection-dot\.live[\s\S]*\.pill\.pending-alarm[\s\S]*animation:\s*none/);
+});

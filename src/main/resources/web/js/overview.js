@@ -152,17 +152,31 @@ function formatOverviewRate(rate) {
   return (value < 10 ? value.toFixed(1) : value.toFixed(0)) + '%';
 }
 
-function buildMetricCard(label, value, tone = '') {
-  const card = document.createElement('div');
-  card.className = 'metric-card' + (tone ? ' metric-card-' + tone : '');
-  const valueEl = document.createElement('strong');
-  valueEl.className = 'metric-value';
-  valueEl.textContent = value;
+function buildTelemetryItem(label, value, tone = '') {
+  const item = document.createElement('div');
+  item.className = 'overview-telemetry-item' + (tone ? ' telemetry-item-' + tone : '');
   const labelEl = document.createElement('span');
-  labelEl.className = 'metric-label';
+  labelEl.className = 'telemetry-label';
   labelEl.textContent = label;
-  card.append(valueEl, labelEl);
-  return card;
+  const valueEl = document.createElement('strong');
+  valueEl.className = 'telemetry-value';
+  valueEl.textContent = value;
+  item.append(labelEl, valueEl);
+  return item;
+}
+
+function buildOverviewTelemetryStrip(viewModel) {
+  const strip = document.createElement('section');
+  strip.className = 'overview-telemetry-strip';
+  strip.setAttribute('aria-label', 'Overview summary');
+  strip.append(
+    buildTelemetryItem('Requests', String(viewModel.totals.requests)),
+    buildTelemetryItem('Error rate', formatOverviewRate(viewModel.totals.errorRate),
+      viewModel.totals.errorRate > 0 ? 'danger' : ''),
+    buildTelemetryItem('p50 latency', formatDurationText(viewModel.totals.p50Ms)),
+    buildTelemetryItem('p95 latency', formatDurationText(viewModel.totals.p95Ms))
+  );
+  return strip;
 }
 
 function buildOverviewToolbar(viewModel) {
@@ -313,6 +327,11 @@ function buildSlowestPathsTable(viewModel) {
   const body = document.createElement('tbody');
   for (const path of viewModel.slowestPaths) {
     const row = document.createElement('tr');
+    row.className = 'overview-row';
+    row.dataset.action = 'open-slowest-path';
+    row.dataset.routeId = path.routeId;
+    row.dataset.requestPath = path.path;
+    row.tabIndex = 0;
 
     const methodCell = document.createElement('td');
     const methodBadge = document.createElement('span');
@@ -365,15 +384,10 @@ function renderOverview() {
     return;
   }
 
-  const metrics = document.createElement('div');
-  metrics.className = 'metric-row';
-  metrics.append(
-    buildMetricCard('Requests', String(viewModel.totals.requests)),
-    buildMetricCard('Error rate', formatOverviewRate(viewModel.totals.errorRate),
-      viewModel.totals.errorRate > 0 ? 'danger' : ''),
-    buildMetricCard('p50 latency', formatDurationText(viewModel.totals.p50Ms)),
-    buildMetricCard('p95 latency', formatDurationText(viewModel.totals.p95Ms))
+  children.push(
+    buildOverviewTelemetryStrip(viewModel),
+    buildRouteHealthTable(viewModel),
+    buildSlowestPathsTable(viewModel)
   );
-  children.push(metrics, buildRouteHealthTable(viewModel), buildSlowestPathsTable(viewModel));
   container.replaceChildren(...children);
 }
