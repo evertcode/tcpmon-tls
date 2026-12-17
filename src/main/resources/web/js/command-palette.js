@@ -54,6 +54,7 @@ function buildPaletteCommands(state = {}) {
       }
     }
   ];
+  commands.push(...buildRequestPaletteCommands(state));
   for (const route of routes) {
     commands.push({
       id: 'open-route:' + route.id,
@@ -72,6 +73,36 @@ function buildPaletteCommands(state = {}) {
       hint: route.interceptEnabled ? 'Intercepting' : 'Intercept',
       run: () => toggleRouteIntercept(route.id, !route.interceptEnabled)
     });
+  }
+  return commands;
+}
+
+/** Actions on the selected request, and a shortcut to the request the proxy is holding. */
+function buildRequestPaletteCommands(state = {}) {
+  const commands = [];
+  const pendingIds = Array.isArray(state.activePendingIds) ? state.activePendingIds : [];
+  const sessions = Array.isArray(state.allSessions) ? state.allSessions : [];
+  const routeSessions = sessions.filter(session => (session.routeId || 'default') === state.activeRoute);
+  if (state.activeSession) {
+    if (pendingIds.length) {
+      const pendingId = pendingIds[0];
+      commands.push(
+        { id: 'forward-pending', label: 'Forward pending request', hint: 'Pending', run: () => releasePending(pendingId) },
+        { id: 'drop-pending', label: 'Drop pending request', hint: 'Pending', run: () => dropPending(pendingId) }
+      );
+    } else {
+      const session = state.lastLoadedSession || {};
+      commands.push({
+        id: 'replay-via-proxy',
+        label: 'Send via proxy',
+        hint: 'Request',
+        run: () => replayPayload(session.routeId, session.sessionId, Number(state.activeExchangeIndex || 0), 'listener')
+      });
+    }
+    commands.push({ id: 'copy-curl', label: 'Copy as cURL', hint: 'Request', run: () => copyCurlFromSession() });
+  }
+  if (findNewestPendingSession(routeSessions)) {
+    commands.push({ id: 'go-to-pending', label: 'Go to pending request', hint: 'Pending', run: () => jumpToNewestPending() });
   }
   return commands;
 }

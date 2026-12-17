@@ -18,6 +18,7 @@ window.uiState = {
   activeSession: null,
   notesOpen: false,
   activeExchangeIndex: 0,
+  activePendingIds: [],
   requestSearchValue: '',
   requestMethodFilterValue: '',
   requestStatusCodeFilterValue: '',

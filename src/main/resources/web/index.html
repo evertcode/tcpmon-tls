@@ -46,9 +46,9 @@
           <div class="sidebar-header">
             <h2>Routes</h2>
             <div class="sidebar-header-actions">
-              <button id="new-request-btn" class="utility add-route-btn" title="New request" aria-label="New request" data-icon="send"></button>
-              <button id="import-har-btn" class="utility add-route-btn" title="Import HAR" aria-label="Import HAR" data-icon="upload"></button>
-              <button id="add-route-btn" class="utility add-route-btn" title="Add route" aria-label="Add route" data-icon="plus"></button>
+              <button id="new-request-btn" class="utility add-route-btn" title="New request" data-icon="send" data-icon-label="Request"></button>
+              <button id="import-har-btn" class="utility add-route-btn" title="Import HAR" data-icon="upload" data-icon-label="Import"></button>
+              <button id="add-route-btn" class="utility add-route-btn" title="Add route" data-icon="plus" data-icon-label="Add route"></button>
             </div>
             <input type="file" id="har-import-file-input" accept=".har,application/json" style="display:none;">
           </div>
@@ -573,12 +573,12 @@
       </div>
       <div class="modal-body">
         <dl class="shortcut-list">
-          <dt><kbd>Ctrl</kbd> <kbd>K</kbd></dt><dd>Open command palette</dd>
+          <dt><kbd data-shortcut-modifier>Ctrl</kbd> <kbd>K</kbd></dt><dd>Open command palette</dd>
           <dt><kbd>?</kbd></dt><dd>Show keyboard shortcuts</dd>
           <dt><kbd>Esc</kbd></dt><dd>Close dialog</dd>
-          <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move between rows</dd>
+          <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Select previous or next request</dd>
           <dt><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Reorder route</dd>
-          <dt><kbd>/</kbd></dt><dd>Focus route search</dd>
+          <dt><kbd>/</kbd></dt><dd>Focus request filter</dd>
         </dl>
       </div>
     </div>

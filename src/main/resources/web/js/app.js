@@ -555,7 +555,7 @@ function bindUiEvents() {
         return;
       }
       if (event.key === '/') {
-        const search = document.getElementById('route-search');
+        const search = requestFilterShortcutTarget();
         if (search) {
           event.preventDefault();
           search.focus();
@@ -603,7 +603,8 @@ function bindUiEvents() {
           moveRouteOrderByKeyboard(row.dataset.routeId, event.key === 'ArrowDown');
         }
       } else {
-        moveListFocus(event, '.route-row-select') || moveListFocus(event, 'tr.session-entry');
+        moveListFocus(event, '.route-row-select')
+          || moveListFocus(event, 'tr.session-entry', { select: true, onSelect: selectRequestRowByKeyboard });
       }
     }
   });
@@ -643,17 +644,13 @@ function bindUiEvents() {
   }, true);
 }
 
-function moveListFocus(event, selector) {
-  const current = event.target.closest(selector);
-  if (!current) return false;
-  const items = [...document.querySelectorAll(selector)];
-  const next = items[items.indexOf(current) + (event.key === 'ArrowDown' ? 1 : -1)];
-  event.preventDefault();
-  if (next) {
-    next.focus();
-    next.scrollIntoView({ block: 'nearest' });
+/** The request filter is used far more often than the route search, so `/` goes there first. */
+function requestFilterShortcutTarget() {
+  const requestSearch = document.getElementById('request-search');
+  if (requestSearch && getState('activeView') !== 'overview' && requestSearch.offsetParent !== null) {
+    return requestSearch;
   }
-  return true;
+  return document.getElementById('route-search');
 }
 
 function isTextEntryTarget(target) {
@@ -981,6 +978,7 @@ initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
 initializeStaticButtonIcons();
+applyPlatformShortcutLabels();
 initWorkspaceSplitter();
 applyActiveView();
 showInitialLoadingState();

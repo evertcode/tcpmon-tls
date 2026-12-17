@@ -753,6 +753,7 @@ function renderInterceptPanel(data) {
   const container = document.getElementById('exchange-intercept');
   if (!container) return;
   const pendingEvents = livePendingEvents(data);
+  setState('activePendingIds', pendingEvents.map(event => event.pendingId));
   if (!pendingEvents.length) {
     container.replaceChildren();
     return;
@@ -1115,6 +1116,7 @@ function restoreEventsScroll() {
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  setState('activePendingIds', []);
   document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren(buildEmptyState(message, hint));
   document.getElementById('events-and-editor').replaceChildren();

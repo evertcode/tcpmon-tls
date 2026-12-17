@@ -717,6 +717,18 @@ async function selectSession(sessionId, exchangeIndex = 0) {
   });
 }
 
+async function selectRequestRowByKeyboard(row) {
+  const { sessionId, exchangeIndex, routeId } = row.dataset;
+  await selectSessionRow(sessionId, exchangeIndex, routeId);
+  // The table re-renders on selection, so find the row again before moving focus.
+  const selector = `tr.session-entry[data-session-id="${sessionId}"][data-exchange-index="${exchangeIndex}"]`;
+  const selected = document.querySelector(selector);
+  if (selected) {
+    selected.focus();
+    if (typeof selected.scrollIntoView === 'function') selected.scrollIntoView({ block: 'nearest' });
+  }
+}
+
 async function selectSessionRow(sessionId, exchangeIndex, routeId) {
   if (routeId && (getState('searchAllRoutes') || routeId !== getState('activeRoute'))) {
     setState('searchAllRoutes', false);

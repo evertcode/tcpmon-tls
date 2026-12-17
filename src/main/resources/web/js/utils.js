@@ -618,3 +618,40 @@ function clearFieldInvalid(field) {
   const error = group && group.querySelector ? group.querySelector('.field-error') : null;
   if (error) error.remove();
 }
+
+function detectPlatform() {
+  const nav = typeof navigator === 'undefined' ? null : navigator;
+  return (nav && ((nav.userAgentData && nav.userAgentData.platform) || nav.platform)) || '';
+}
+
+/** macOS users read Cmd shortcuts as the command symbol, everyone else as Ctrl. */
+function platformModifierLabel(platform = detectPlatform()) {
+  return /mac|iphone|ipad/i.test(String(platform || '')) ? '\u2318' : 'Ctrl';
+}
+
+function applyPlatformShortcutLabels(root = document) {
+  const label = platformModifierLabel();
+  root.querySelectorAll('[data-shortcut-modifier]').forEach(element => {
+    element.textContent = label;
+  });
+}
+
+/**
+ * Moves focus to the previous or next item matching the selector. With { select: true } the
+ * item is also opened, so the arrow keys walk through requests the way browser DevTools do.
+ */
+function moveListFocus(event, selector, options = { select: false }) {
+  const current = event.target.closest(selector);
+  if (!current) return false;
+  const items = [...document.querySelectorAll(selector)];
+  const next = items[items.indexOf(current) + (event.key === 'ArrowDown' ? 1 : -1)];
+  event.preventDefault();
+  if (!next) return true;
+  if (options && options.select && typeof options.onSelect === 'function') {
+    options.onSelect(next);
+    return true;
+  }
+  next.focus();
+  if (typeof next.scrollIntoView === 'function') next.scrollIntoView({ block: 'nearest' });
+  return true;
+}

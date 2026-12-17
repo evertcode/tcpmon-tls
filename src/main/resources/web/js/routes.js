@@ -339,7 +339,6 @@ function buildRouteHeaderViewModel(routeId, sessions, requestRows, selectedSessi
     pendingCount,
     avgDurationMs,
     pendingStatClass: pendingCount >= 3 ? 'stat-danger' : pendingCount > 0 ? 'stat-warn' : '',
-    summary: buildRouteActivitySummary(total, liveCount, pendingCount, avgDurationMs),
     activeSelection: buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoadedSession)
   };
 }
@@ -749,7 +748,7 @@ function buildRouteHeaderCard(data) {
       pending: data.pendingCount,
       showExport: true
     }),
-    buildRouteStats(data.total, data.liveCount, data.pendingCount, data.avgDurationMs, data.pendingStatClass, data.summary)
+    buildRouteStats(data.total, data.liveCount, data.pendingCount, data.avgDurationMs, data.pendingStatClass)
   );
   return card;
 }
@@ -889,15 +888,9 @@ function buildRouteHeaderEmptyHint(text) {
   return hint;
 }
 
-function buildRouteStats(total, liveCount, pendingCount, avgDurationMs, pendingStatClass, summary = '') {
+function buildRouteStats(total, liveCount, pendingCount, avgDurationMs, pendingStatClass) {
   const stats = document.createElement('div');
   stats.className = 'route-stats';
-  if (summary) {
-    const summaryEl = document.createElement('div');
-    summaryEl.className = 'route-stats-summary';
-    summaryEl.textContent = summary;
-    stats.appendChild(summaryEl);
-  }
   stats.append(
     buildRouteStatBlock(String(total), 'Captured'),
     buildRouteStatBlock(String(liveCount), 'Live'),
@@ -905,16 +898,6 @@ function buildRouteStats(total, liveCount, pendingCount, avgDurationMs, pendingS
     buildRouteStatBlock(formatMetricDuration(avgDurationMs), 'Avg duration', avgDurationMs == null ? '' : durationMetricClass(avgDurationMs))
   );
   return stats;
-}
-
-function buildRouteActivitySummary(total, liveCount, pendingCount, avgDurationMs) {
-  const parts = [`${total} captured request${total === 1 ? '' : 's'}`];
-  if (liveCount > 0) parts.push(`${liveCount} live session${liveCount === 1 ? '' : 's'}`);
-  if (pendingCount > 0) parts.push(`${pendingCount} intercepted payload${pendingCount === 1 ? '' : 's'}`);
-  if (avgDurationMs != null && !Number.isNaN(Number(avgDurationMs))) {
-    parts.push(`${formatMetricDuration(avgDurationMs)} avg`);
-  }
-  return parts.join(' · ');
 }
 
 function buildRouteStatBlock(value, label, extraClass = '') {
@@ -988,18 +971,26 @@ function buildExchangeHeader(selection, notesOpen = false) {
   noteButton.title = selection.notes ? 'This request has a note' : 'Add a note to this request';
   setButtonContent(noteButton, 'Note', 'edit');
 
+  // Client and start time are already on the selected row, so the header keeps one line.
+  const status = document.createElement('span');
+  status.className = 'exchange-header-status';
+  if (selection.statusCode) {
+    const badge = document.createElement('span');
+    badge.className = `status-badge ${statusBadgeClass(selection.statusCode)}`;
+    badge.textContent = selection.statusCode;
+    status.appendChild(badge);
+  } else {
+    status.className += ' muted';
+    status.textContent = 'No status';
+  }
+  const duration = document.createElement('span');
+  duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
+  duration.textContent = formatMetricDuration(selection.durationMs);
+  request.append(status);
+  if (selection.durationMs != null) request.append(duration);
+
   top.append(request, noteButton);
-
-  const meta = document.createElement('div');
-  meta.className = 'exchange-header-meta';
-  meta.append(
-    buildSelectionStatusItem(selection.statusCode),
-    buildSelectionMetaItem('Duration', formatMetricDuration(selection.durationMs), `route-selection-value ${durationMetricClass(selection.durationMs)}`),
-    buildSelectionMetaItem('Client', selection.clientAddress, 'mono route-selection-value'),
-    buildSelectionMetaItem('Started', formatTime(selection.startedAt) || '\u2014', 'route-selection-value')
-  );
-
-  panel.append(top, meta);
+  panel.append(top);
   return panel;
 }
 
@@ -1027,48 +1018,6 @@ function buildSessionNotesSection(notes) {
 
   section.append(label, textarea, saveBtn);
   return section;
-}
-
-function buildSelectionMetaItem(label, value, valueClass = 'route-selection-value') {
-  const item = document.createElement('div');
-  item.className = 'route-selection-item';
-
-  const key = document.createElement('span');
-  key.className = 'label';
-  key.textContent = label;
-
-  const content = document.createElement('span');
-  content.className = valueClass;
-  content.textContent = value;
-
-  item.append(key, content);
-  return item;
-}
-
-function buildSelectionStatusItem(statusCode) {
-  const item = document.createElement('div');
-  item.className = 'route-selection-item';
-
-  const key = document.createElement('span');
-  key.className = 'label';
-  key.textContent = 'Status';
-
-  const content = document.createElement('span');
-  content.className = 'route-selection-value';
-  if (!statusCode) {
-    content.className += ' muted';
-    content.textContent = '—';
-  } else {
-    const badge = document.createElement('span');
-    const first = statusCode.charAt(0);
-    const cls = first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
-    badge.className = `status-badge ${cls}`;
-    badge.textContent = statusCode;
-    content.appendChild(badge);
-  }
-
-  item.append(key, content);
-  return item;
 }
 
 function buildConfigPanel(config) {

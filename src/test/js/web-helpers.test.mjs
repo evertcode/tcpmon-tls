@@ -1526,23 +1526,26 @@ test('buildReplayResponseView renders status, headers and body', () => {
   assert.equal(empty.querySelector('.replay-response-empty').textContent, 'No response bytes received.');
 });
 
-test('buildExchangeHeader shows request summary and the notes toggle state', () => {
+test('exchange header shows method, path, status and duration in one line', () => {
   const ctx = loadWebHelpers();
   const selection = {
     empty: false,
     clientAddress: '127.0.0.1:5000',
     statusCode: '404',
     durationMs: 42,
-    startedAt: '',
+    startedAt: '2026-12-17T01:00:00Z',
     requestMethod: 'GET',
     requestPath: '/orders/7',
     notes: 'flaky'
   };
 
   const closed = ctx.buildExchangeHeader(selection, false);
+  assert.equal(closed.children.length, 1, 'the header has a single row');
   assert.equal(closed.querySelector('.exchange-header-path').textContent, '/orders/7');
   assert.equal(closed.querySelector('.method-badge').textContent, 'GET');
   assert.equal(closed.querySelector('.status-badge').textContent, '404');
+  assert.equal(closed.querySelector('.exchange-header-duration').textContent, '42 ms');
+  assert.doesNotMatch(closed.textContent, /127\.0\.0\.1:5000/);
   const toggle = closed.querySelector('[data-action="toggle-session-notes"]');
   assert.equal(toggle.attributes['aria-expanded'], 'false');
   assert.ok(String(toggle.className).includes('has-note'));
@@ -1552,6 +1555,88 @@ test('buildExchangeHeader shows request summary and the notes toggle state', () 
   assert.equal(open.querySelector('[data-action="toggle-session-notes"]').attributes['aria-expanded'], 'true');
   assert.equal(ctx.buildSessionNotesSection('flaky').querySelector('#session-notes-input').value, 'flaky');
 
+  const pending = ctx.buildExchangeHeader({ ...selection, statusCode: '', durationMs: null }, false);
+  assert.match(pending.querySelector('.exchange-header-status').textContent, /No status/);
+  assert.equal(pending.querySelector('.exchange-header-duration'), null);
+
   const empty = ctx.buildExchangeHeader({ empty: true, clientAddress: 'Select a request above to inspect its payloads and timing.' });
   assert.equal(empty.querySelector('.exchange-header-empty').textContent, 'Select a request above to inspect its payloads and timing.');
+});
+
+test('split pane fits the list to its rows until the splitter is dragged', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  const workspace = ctx.document.getElementById('route-workspace');
+  const splitVars = {};
+  workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
+
+  assert.equal(ctx.getStoredSplitRatio(), null);
+  assert.equal(ctx.applySplitRatio(ctx.getStoredSplitRatio(), false), null);
+  assert.ok(workspace.classList.contains('split-auto'));
+
+  assert.equal(ctx.applySplitRatio(0.4), 0.4);
+  assert.equal(workspace.classList.contains('split-auto'), false);
+  assert.equal(splitVars['--split-list'], '0.4fr');
+  assert.equal(ctx.getStoredSplitRatio(), 0.4);
+});
+
+test('arrow keys select the next request row', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildRequestTableElement([
+    requestRow({ sessionId: 's-1', exchangeIndex: 0 }),
+    requestRow({ sessionId: 's-2', exchangeIndex: 0 })
+  ], 's-1', 0);
+  ctx.document.getElementById('request-table').replaceChildren(table);
+  const rows = ctx.document.querySelectorAll('tr.session-entry');
+  let prevented = false;
+  const selected = [];
+  const event = { key: 'ArrowDown', target: rows[0], preventDefault: () => { prevented = true; } };
+
+  const handled = ctx.moveListFocus(event, 'tr.session-entry', { select: true, onSelect: row => selected.push(row.dataset.sessionId) });
+
+  assert.equal(handled, true);
+  assert.equal(prevented, true);
+  assert.deepEqual(selected, ['s-2']);
+});
+
+test('platformModifierLabel returns ⌘ on macOS', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.platformModifierLabel('MacIntel'), '\u2318');
+  assert.equal(ctx.platformModifierLabel('macOS'), '\u2318');
+  assert.equal(ctx.platformModifierLabel('Win32'), 'Ctrl');
+  assert.equal(ctx.platformModifierLabel(''), 'Ctrl');
+});
+
+test('palette includes request actions for the selected request', () => {
+  const ctx = loadWebHelpers();
+  const base = {
+    activeRoute: 'route-a',
+    activeSession: 's-1',
+    activeExchangeIndex: 0,
+    lastLoadedSession: { sessionId: 's-1', routeId: 'route-a' },
+    allSessions: [{ sessionId: 's-1', routeId: 'route-a', startedAt: '2026-12-17T01:00:00Z', pendingCount: 1 }]
+  };
+
+  const held = ctx.buildPaletteCommands({ ...base, activePendingIds: ['p-1'] }).map(command => command.label);
+  assert.ok(held.includes('Forward pending request'));
+  assert.ok(held.includes('Drop pending request'));
+  assert.ok(held.includes('Copy as cURL'));
+  assert.ok(held.includes('Go to pending request'));
+  assert.equal(held.includes('Send via proxy'), false);
+
+  const done = ctx.buildPaletteCommands({
+    ...base,
+    activePendingIds: [],
+    allSessions: [{ ...base.allSessions[0], pendingCount: 0 }]
+  }).map(command => command.label);
+  assert.ok(done.includes('Send via proxy'));
+  assert.equal(done.includes('Forward pending request'), false);
+  assert.equal(done.includes('Go to pending request'), false);
+
+  const none = ctx.buildPaletteCommands({}).map(command => command.label);
+  assert.equal(none.includes('Copy as cURL'), false);
 });

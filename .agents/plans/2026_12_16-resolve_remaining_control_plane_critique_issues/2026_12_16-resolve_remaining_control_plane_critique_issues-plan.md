@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-17T02:06:00Z"
+last_implementation_at: "2026-12-17T02:16:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -188,22 +188,22 @@ The split view gives its space to the content. Requests can be walked with the a
 
 #### To-do
 
-- [ ] Remove `buildRouteActivitySummary`, compact `buildExchangeHeader` to one line, and make `.request-toolbar` sticky.
-- [ ] Add the split auto mode to `workspace-split.js` and its CSS.
-- [ ] Make the arrow keys select request rows, retarget `/`, and add `platformModifierLabel` to the shortcuts dialog.
-- [ ] Add visible labels to the sidebar header buttons.
-- [ ] Add `activePendingIds` and the request-level palette commands.
-- [ ] Add and update the web tests listed above.
-- [ ] Add `### UI improvements` entries to [CHANGELOG.md](../../../CHANGELOG.md).
-- [ ] Rebuild the jar and run a smoke test in the browser:
+- [x] Remove `buildRouteActivitySummary`, compact `buildExchangeHeader` to one line, and make `.request-toolbar` sticky.
+- [x] Add the split auto mode to `workspace-split.js` and its CSS.
+- [x] Make the arrow keys select request rows, retarget `/`, and add `platformModifierLabel` to the shortcuts dialog.
+- [x] Add visible labels to the sidebar header buttons.
+- [x] Add `activePendingIds` and the request-level palette commands.
+- [x] Add and update the web tests listed above.
+- [x] Add `### UI improvements` entries to [CHANGELOG.md](../../../CHANGELOG.md).
+- [x] Rebuild the jar and run a smoke test in the browser:
   1. With 5 requests, check that the list pane fits its rows.
   2. Drag the splitter and check that the ratio is stored.
   3. Walk the rows with ↑ and ↓.
   4. Press `/` and check that the request filter gets focus.
   5. Check that the shortcuts dialog shows ⌘K on macOS.
   6. With a held request, run Forward from the palette.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: Clear Add Route form and honest Overview health
 
@@ -256,6 +256,6 @@ The Add Route form shows which fields are empty and required. The Overview count
 
 ## ⏭️ Next step
 
-Implement Phase 2: remove the duplicated chrome, let the list fit its rows, select requests with the arrow keys and add request actions to the palette.
+Implement Phase 3: make the Add Route form show what is required and make the Overview health labels honest.
 
-Held requests up front, turtles in the fast lane, and the first catch already on deck: 🐢 💨 🎣 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Held requests up front, turtles in the fast lane, the first catch on deck, and now steering with the arrow keys: 🐢 💨 🎣 🧭 (Turbotuga™, [Codely](https://codely.com)'s mascot).

@@ -13,24 +13,37 @@ function clampSplitRatio(value) {
   return Math.round(Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, ratio)) * 100) / 100;
 }
 
+/** Returns null until the user drags the splitter, so the list can fit its rows by default. */
 function getStoredSplitRatio() {
   try {
-    return clampSplitRatio(localStorage.getItem(SPLIT_RATIO_STORAGE_KEY));
+    const stored = localStorage.getItem(SPLIT_RATIO_STORAGE_KEY);
+    return stored === null || stored === undefined || stored === '' ? null : clampSplitRatio(stored);
   } catch (error) {
-    return SPLIT_RATIO_DEFAULT;
+    return null;
   }
 }
 
+/**
+ * A null ratio means auto mode: the list pane takes the height of its rows, up to half the
+ * workspace, and the detail gets the rest. A number fixes the split and leaves auto mode.
+ */
 function applySplitRatio(value, persist = true) {
-  const ratio = clampSplitRatio(value);
   const workspace = document.getElementById('route-workspace');
   const splitter = document.getElementById('workspace-splitter');
+  if (value === null || value === undefined) {
+    if (workspace) workspace.classList.add('split-auto');
+    if (splitter) splitter.setAttribute('aria-valuetext', 'Fit to the request list');
+    return null;
+  }
+  const ratio = clampSplitRatio(value);
   if (workspace) {
+    workspace.classList.remove('split-auto');
     workspace.style.setProperty('--split-list', `${ratio}fr`);
     workspace.style.setProperty('--split-detail', `${(1 - ratio).toFixed(4)}fr`);
   }
   if (splitter) {
     splitter.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
+    if (typeof splitter.removeAttribute === 'function') splitter.removeAttribute('aria-valuetext');
   }
   if (persist) {
     try {
@@ -40,6 +53,13 @@ function applySplitRatio(value, persist = true) {
     }
   }
   return ratio;
+}
+
+function measuredSplitRatio(workspace) {
+  const list = document.getElementById('request-table');
+  const bounds = workspace.getBoundingClientRect();
+  if (!list || !bounds.height) return SPLIT_RATIO_DEFAULT;
+  return clampSplitRatio(list.getBoundingClientRect().height / bounds.height);
 }
 
 function initWorkspaceSplitter() {
@@ -69,6 +89,7 @@ function initWorkspaceSplitter() {
   splitter.addEventListener('pointercancel', finishDrag);
 
   splitter.addEventListener('keydown', event => {
+    if (ratio === null) ratio = measuredSplitRatio(workspace);
     const steps = {
       ArrowUp: ratio - SPLIT_RATIO_KEYBOARD_STEP,
       ArrowDown: ratio + SPLIT_RATIO_KEYBOARD_STEP,
