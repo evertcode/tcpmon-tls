@@ -7,3 +7,4 @@ tcpmon.yaml
 /.vscode/
 *.iml
 /.playwright-mcp/
+/.impeccable/
