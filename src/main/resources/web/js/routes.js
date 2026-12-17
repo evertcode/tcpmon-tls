@@ -854,9 +854,21 @@ function buildInterceptToggle(routeId, enabled) {
   return button;
 }
 
+/** Newest first, so the badge leads to the request whose client has waited the least. */
+function findNewestPendingSession(sessions) {
+  const pending = (sessions || []).filter(session => Number(session.pendingCount || 0) > 0);
+  if (!pending.length) return null;
+  return pending.reduce((newest, session) =>
+    String(session.startedAt || '') > String(newest.startedAt || '') ? session : newest);
+}
+
 function buildRoutePendingBadge(pending) {
-  const badge = document.createElement('div');
+  const badge = document.createElement('button');
+  badge.type = 'button';
   badge.className = `route-pending-badge${pending >= 3 ? ' high' : ''}`;
+  badge.dataset.action = 'jump-to-pending';
+  badge.setAttribute('aria-label', `Go to pending request (${pending} pending)`);
+  badge.title = 'Go to pending request';
 
   const label = document.createElement('span');
   label.className = 'route-pending-label';

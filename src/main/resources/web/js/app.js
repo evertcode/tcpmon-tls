@@ -464,6 +464,9 @@ function bindUiEvents() {
       case 'toggle-route-intercept':
         await toggleRouteIntercept(actionEl.dataset.routeId, actionEl.dataset.enabled !== 'true');
         break;
+      case 'jump-to-pending':
+        await jumpToNewestPending();
+        break;
       case 'show-edit-pending':
         showEdit(
           actionEl.dataset.pendingId,

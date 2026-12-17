@@ -9,6 +9,16 @@ created_by:
     name: "Claude Opus"
     version: "5.5"
     reasoning_effort: "low"
+
+implemented_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.5"
+    reasoning_effort: "low"
+
+last_implementation_at: "2026-12-17T02:06:00Z"
+has_completed_all_phases: "false"
 ---
 
 # Resolve the remaining control plane critique issues
@@ -127,19 +137,19 @@ A held request is visible and can be resolved without scrolling. The Pending bad
 
 #### To-do
 
-- [ ] Add `#exchange-intercept` to `index.html`, and render the panel there with `renderInterceptPanel(data)`. Remove it from `renderEventsAndEditor`.
-- [ ] Swap the intercept action hierarchy, and update the panel status copy.
-- [ ] Hide the replay actions while the request is held, and show the replay note.
-- [ ] Add `findNewestPendingSession`, turn the Pending badge into the jump button, and add `jumpToNewestPending`.
-- [ ] Refresh the session list immediately after a forward or a drop.
-- [ ] Add the web tests listed above.
-- [ ] Add `### UI improvements` entries to [CHANGELOG.md](../../../CHANGELOG.md).
-- [ ] Rebuild the jar and run a smoke test in the browser:
+- [x] Add `#exchange-intercept` to `index.html`, and render the panel there with `renderInterceptPanel(data)`. Remove it from `renderEventsAndEditor`.
+- [x] Swap the intercept action hierarchy, and update the panel status copy.
+- [x] Hide the replay actions while the request is held, and show the replay note.
+- [x] Add `findNewestPendingSession`, turn the Pending badge into the jump button, and add `jumpToNewestPending`.
+- [x] Refresh the session list immediately after a forward or a drop.
+- [x] Add the web tests listed above.
+- [x] Add `### UI improvements` entries to [CHANGELOG.md](../../../CHANGELOG.md).
+- [x] Rebuild the jar and run a smoke test in the browser:
   1. Turn Intercept on, send a request and use the Pending badge.
   2. Check that the panel sits under the header with Forward original as primary.
   3. Drop the request and check that the panel and the Pending count clear.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: Less chrome, keyboard navigation and request actions in the palette
 
@@ -246,6 +256,6 @@ The Add Route form shows which fields are empty and required. The Overview count
 
 ## ⏭️ Next step
 
-Implement Phase 1: move the intercept panel under the exchange header and make the Pending badge jump to the newest held request.
+Implement Phase 2: remove the duplicated chrome, let the list fit its rows, select requests with the arrow keys and add request actions to the palette.
 
-Held requests up front, turtles in the fast lane: 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Held requests up front, turtles in the fast lane, and the first catch already on deck: 🐢 💨 🎣 (Turbotuga™, [Codely](https://codely.com)'s mascot).

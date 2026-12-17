@@ -4,6 +4,14 @@ function renderRequestActions(data, exchangeIndex) {
   }
   const actions = document.createElement('div');
   actions.className = 'payload-actions';
+  if (livePendingEvents(data).length) {
+    // Replaying a copy while the original is still held would send the request twice.
+    const note = document.createElement('p');
+    note.className = 'muted payload-actions-note';
+    note.textContent = 'Replay is available after this request is forwarded or dropped.';
+    actions.appendChild(note);
+    return actions;
+  }
   const replayDataset = {
     routeId: data.routeId,
     sessionId: data.sessionId,
@@ -385,6 +393,8 @@ function renderHeadersTable(headers, decoded, isRequest) {
 
 function showEdit(pendingId, decodedPayload, base64Value) {
   const editor = document.getElementById('editor');
+  if (!editor) return;
+  editor.dataset.pendingId = pendingId;
   if (decodedPayload?.isHttp) {
     const request = decodedPayload.request || {};
     editor.replaceChildren(buildHttpEditorCard(pendingId, request, decodedPayload));
@@ -401,6 +411,7 @@ async function releasePending(pendingId) {
       body: '{}'
     });
     setStatus('success', `Pending payload ${pendingId} forwarded`);
+    refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
   }
@@ -414,9 +425,28 @@ async function dropPending(pendingId) {
       body: '{}'
     });
     setStatus('success', 'Request dropped');
+    refreshAfterPendingResolved();
   } catch (error) {
     setStatus('error', error.message);
   }
+}
+
+/** The server event can lag behind the response, so refresh the Pending count and the panel now. */
+function refreshAfterPendingResolved() {
+  if (typeof scheduleListRefresh === 'function') scheduleListRefresh();
+  const activeSession = getState('activeSession');
+  if (activeSession) loadSessionDetails(activeSession).catch(() => {});
+}
+
+/** Selects the most recent held request on the active route and puts focus on its main action. */
+async function jumpToNewestPending() {
+  const session = findNewestPendingSession(sessionsForActiveRoute());
+  if (!session) {
+    setStatus('info', 'No request is held on this route.');
+    return;
+  }
+  await selectSession(session.sessionId, 0);
+  document.querySelector('#exchange-intercept [data-action="release-pending"]')?.focus();
 }
 
 async function toggleRouteIntercept(routeId, enabled) {

@@ -1213,6 +1213,84 @@ test('livePendingEvents ignores payloads that were dropped or released', () => {
   assert.deepEqual(Array.from(ctx.livePendingEvents({ events }), e => e.pendingId), ['p-2']);
 });
 
+test('intercept panel renders under the exchange header with Forward original as primary', () => {
+  const ctx = loadWebHelpers();
+  const data = {
+    sessionId: 's-1',
+    events: [{ type: 'PAYLOAD', pendingId: 'p-1', direction: 'CLIENT_TO_TARGET', decoded: { startLine: 'GET /held HTTP/1.1' } }],
+    pendingPayloads: [{ pendingId: 'p-1' }]
+  };
+
+  ctx.renderInterceptPanel(data);
+  const container = ctx.document.getElementById('exchange-intercept');
+  const panel = container.querySelector('.intercept-panel');
+  assert.ok(panel, 'panel is mounted in #exchange-intercept');
+  assert.match(panel.textContent, /Held by the proxy\. The client is waiting\./);
+  const forward = panel.querySelector('[data-action="release-pending"]');
+  const edit = panel.querySelector('[data-action="show-edit-pending"]');
+  assert.equal(forward.className, 'primary');
+  assert.equal(edit.className, 'secondary');
+  assert.equal(panel.querySelector('[data-action="drop-pending"]').className, 'danger');
+  assert.ok(container.querySelector('#editor'), 'the edit form opens next to the panel');
+
+  ctx.renderEventsAndEditor(data);
+  assert.equal(ctx.document.getElementById('events-and-editor').querySelector('.intercept-panel'), null);
+
+  ctx.renderInterceptPanel({ ...data, pendingPayloads: [] });
+  assert.equal(container.children.length, 0);
+});
+
+test('renderRequestActions hides replay while the request is held', () => {
+  const ctx = loadWebHelpers();
+  const held = {
+    sessionId: 's-1',
+    routeId: 'route-a',
+    events: [{ type: 'PAYLOAD', pendingId: 'p-1' }],
+    pendingPayloads: [{ pendingId: 'p-1' }]
+  };
+
+  const actions = ctx.renderRequestActions(held, 0);
+  assert.equal(actions.querySelector('[data-action="replay-payload"]'), null);
+  assert.match(actions.textContent, /Replay is available after this request is forwarded or dropped\./);
+
+  const released = ctx.renderRequestActions({ ...held, pendingPayloads: [] }, 0);
+  assert.equal(released.querySelectorAll('[data-action="replay-payload"]').length, 2);
+});
+
+test('findNewestPendingSession returns the most recent session with pending payloads', () => {
+  const ctx = loadWebHelpers();
+  const sessions = [
+    { sessionId: 'old', startedAt: '2026-12-17T01:00:00Z', pendingCount: 1 },
+    { sessionId: 'new', startedAt: '2026-12-17T01:05:00Z', pendingCount: 2 },
+    { sessionId: 'newest-done', startedAt: '2026-12-17T01:09:00Z', pendingCount: 0 }
+  ];
+
+  assert.equal(ctx.findNewestPendingSession(sessions).sessionId, 'new');
+  assert.equal(ctx.findNewestPendingSession([{ sessionId: 'x', pendingCount: 0 }]), null);
+  assert.equal(ctx.findNewestPendingSession([]), null);
+});
+
+test('pending badge jumps to the newest pending request', async () => {
+  const ctx = loadWebHelpers();
+  const badge = ctx.buildRoutePendingBadge(2);
+  assert.equal(badge.tagName, 'button');
+  assert.equal(badge.dataset.action, 'jump-to-pending');
+  assert.match(badge.getAttribute('aria-label'), /Go to pending request/);
+
+  ctx.patchState({
+    activeRoute: 'route-a',
+    allSessions: [
+      { sessionId: 's-old', routeId: 'route-a', startedAt: '2026-12-17T01:00:00Z', pendingCount: 1 },
+      { sessionId: 's-new', routeId: 'route-a', startedAt: '2026-12-17T01:02:00Z', pendingCount: 1 },
+      { sessionId: 's-other', routeId: 'route-b', startedAt: '2026-12-17T01:03:00Z', pendingCount: 1 }
+    ]
+  });
+  const selected = [];
+  ctx.selectSession = async (sessionId, exchangeIndex) => { selected.push([sessionId, exchangeIndex]); };
+  await ctx.jumpToNewestPending();
+  assert.deepEqual(selected, [['s-new', 0]]);
+});
+
 test('humanizeDirection maps CLIENT_TO_TARGET and TARGET_TO_CLIENT', () => {
   const ctx = loadWebHelpers();
 

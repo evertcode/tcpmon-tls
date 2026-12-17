@@ -909,6 +909,31 @@ button.action-edit {
 .route-pending-badge.high {
   border-color: rgba(194, 65, 12, 0.28);
 }
+button.route-pending-badge {
+  gap: var(--space-1);
+  color: var(--text);
+  font-weight: 400;
+  box-shadow: none;
+  cursor: pointer;
+}
+button.route-pending-badge:hover:not(:disabled) {
+  background: var(--surface-2);
+  border-color: var(--border-strong);
+  transform: none;
+}
+#exchange-intercept:not(:empty) {
+  margin-bottom: var(--space-3);
+}
+#exchange-intercept .intercept-panel {
+  margin-bottom: 0;
+}
+#exchange-intercept #editor:not(:empty) {
+  margin-top: var(--space-3);
+}
+.payload-actions-note {
+  margin: 0;
+  font-size: var(--text-sm);
+}
 .route-pending-badge.high .route-pending-value {
   color: var(--danger);
 }

@@ -20,6 +20,7 @@ async function loadSessionDetails(sessionId) {
   const selectedExchangeIndex = getState('activeExchangeIndex');
   const activeExchange = exchanges[selectedExchangeIndex] || {};
   await hydrateExchangeBodies(data, activeExchange, selectedExchangeIndex);
+  renderInterceptPanel(data);
   renderPayloads(activeExchange, data);
   renderEventsAndEditor(data);
 }
@@ -711,7 +712,6 @@ function renderEventsAndEditor(data) {
   const eventsExpanded = getState('eventsExpanded');
   const exchanges = data.exchanges || [];
   const events = data.events || [];
-  const pendingEvents = livePendingEvents(data);
   const startMs = data.startedAt ? new Date(data.startedAt).getTime() : null;
   const endMs = data.endedAt ? new Date(data.endedAt).getTime() : null;
   const durLabel = (startMs && endMs && endMs > startMs)
@@ -734,28 +734,38 @@ function renderEventsAndEditor(data) {
   const summaryMeta = document.createElement('span');
   summaryMeta.className = 'muted';
   summaryMeta.appendChild(document.createTextNode(`${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`));
-  if (pendingEvents.length) {
-    const badge = document.createElement('span');
-    badge.style.color = 'var(--warn)';
-    badge.style.fontWeight = '700';
-    badge.textContent = ` · ${pendingEvents.length} intercepted`;
-    summaryMeta.appendChild(badge);
-  }
   summary.append(summaryTitle, summaryMeta);
 
   const body = document.createElement('div');
   body.className = 'events-body';
   body.appendChild(buildExchangeButtons(exchanges));
-  if (pendingEvents.length) {
-    body.appendChild(buildInterceptPanel(pendingEvents));
-  }
   body.appendChild(htmlToFragment(renderWaterfall(data)));
 
   details.append(summary, body);
+  container.replaceChildren(details);
+}
 
-  const editor = document.createElement('div');
+/**
+ * A held request blocks a real client, so its actions sit right under the exchange header
+ * instead of at the bottom of the Timing card. The edit form opens in the same place.
+ */
+function renderInterceptPanel(data) {
+  const container = document.getElementById('exchange-intercept');
+  if (!container) return;
+  const pendingEvents = livePendingEvents(data);
+  if (!pendingEvents.length) {
+    container.replaceChildren();
+    return;
+  }
+  const heldIds = new Set(pendingEvents.map(event => event.pendingId));
+  const previousEditor = document.getElementById('editor');
+  const keepEditor = previousEditor
+    && previousEditor.dataset.pendingId
+    && heldIds.has(previousEditor.dataset.pendingId)
+    && container.contains(previousEditor);
+  const editor = keepEditor ? previousEditor : document.createElement('div');
   editor.id = 'editor';
-  container.replaceChildren(details, editor);
+  container.replaceChildren(buildInterceptPanel(pendingEvents), editor);
 }
 
 function buildInterceptPanel(pendingEvents) {
@@ -772,7 +782,7 @@ function buildInterceptPanel(pendingEvents) {
 
   const subtitle = document.createElement('span');
   subtitle.className = 'muted';
-  subtitle.textContent = 'Waiting for your action';
+  subtitle.textContent = 'Held by the proxy. The client is waiting.';
 
   header.append(title, subtitle);
   panel.appendChild(header);
@@ -793,11 +803,7 @@ function renderTimelineItem(event) {
   const detail = cfg.detail
     ? `<div class="tl-detail">${escapeHtml(cfg.detail)}</div>`
     : '';
-  const pendingActions = event.pendingId ? `
-    <div class="timeline-actions">
-      <button class="secondary" data-action="release-pending" data-pending-id="${escapeAttr(event.pendingId)}">Forward original</button>
-      <button class="primary" data-action="show-edit-pending" data-pending-id="${escapeAttr(event.pendingId)}" data-decoded-payload='${escapeAttr(JSON.stringify(event.decoded || null))}' data-base64-value="${escapeAttr(event.details?.base64 || '')}">Edit and forward</button>
-    </div>` : '';
+  const pendingActions = '';
   return `
     <div class="tl-item">
       <div class="tl-dot ${cfg.dotClass}">${cfg.icon}</div>
@@ -835,7 +841,7 @@ function buildInterceptItem(event, preview) {
   const actions = document.createElement('div');
   actions.className = 'intercept-actions';
   actions.append(
-    buildPendingActionButton('secondary', 'release-pending', event.pendingId, 'Forward original'),
+    buildPendingActionButton('primary', 'release-pending', event.pendingId, 'Forward original'),
     buildEditPendingButton(event),
     buildPendingActionButton('danger', 'drop-pending', event.pendingId, 'Drop')
   );
@@ -854,7 +860,7 @@ function buildPendingActionButton(className, action, pendingId, label) {
 }
 
 function buildEditPendingButton(event) {
-  const button = buildPendingActionButton('primary', 'show-edit-pending', event.pendingId, 'Edit and forward');
+  const button = buildPendingActionButton('secondary', 'show-edit-pending', event.pendingId, 'Edit and forward');
   button.dataset.decodedPayload = JSON.stringify(event.decoded || null);
   button.dataset.base64Value = event.details?.base64 || '';
   return button;
@@ -1109,6 +1115,7 @@ function restoreEventsScroll() {
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren(buildEmptyState(message, hint));
   document.getElementById('events-and-editor').replaceChildren();
 }
@@ -1123,6 +1130,7 @@ function renderEmptyState(message) {
   document.getElementById('request-table').replaceChildren();
   document.getElementById('exchange-header')?.replaceChildren();
   document.getElementById('exchange-notes')?.replaceChildren();
+  document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren();
   document.getElementById('events-and-editor').replaceChildren();
 }
