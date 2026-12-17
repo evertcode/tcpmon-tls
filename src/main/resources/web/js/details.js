@@ -84,8 +84,7 @@ function buildTlsPanel(data) {
   if (!inbound.protocol && !inbound.cipherSuite && !outbound.protocol && !outbound.cipherSuite) return null;
 
   const details = document.createElement('details');
-  details.className = 'route-card';
-  details.style.marginBottom = '12px';
+  details.className = 'route-card tls-panel';
 
   const summary = document.createElement('summary');
   summary.className = 'tls-panel-summary';
@@ -95,8 +94,7 @@ function buildTlsPanel(data) {
   title.textContent = 'TLS';
 
   const subtitle = document.createElement('span');
-  subtitle.className = 'muted';
-  subtitle.style.fontSize = '11px';
+  subtitle.className = 'muted tls-panel-subtitle';
   subtitle.textContent = `${inbound.protocol || ''}${inbound.protocol && outbound.protocol ? ' / ' : ''}${inbound.protocol !== outbound.protocol ? outbound.protocol || '' : ''}`;
   summary.append(title, subtitle);
 
@@ -302,7 +300,10 @@ function buildPayloadEmptySection(message) {
   return section;
 }
 
-function buildStartLineSection(text, reserveMetricSpace = false) {
+function buildStartLineSection(text, options = false) {
+  const reserveMetricSpace = typeof options === 'object' && options !== null
+    ? Boolean(options.showTtfbSpacer)
+    : Boolean(options);
   const section = document.createElement('div');
   section.className = 'payload-section';
   const label = document.createElement('span');
@@ -340,6 +341,9 @@ function buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadH
 }
 
 function buildBodyViewer(text, mode, label = 'Payload body') {
+  const ariaLabel = typeof label === 'object' && label !== null
+    ? (label.ariaLabel || 'Payload body')
+    : (label || 'Payload body');
   const root = document.createElement('div');
   root.className = 'body-viewer';
   root.dataset.mode = mode;
@@ -352,9 +356,8 @@ function buildBodyViewer(text, mode, label = 'Payload body') {
 
   const code = document.createElement('div');
   code.className = 'body-viewer-code';
-  code.setAttribute('role', 'textbox');
-  code.setAttribute('aria-readonly', 'true');
-  code.setAttribute('aria-label', label);
+  code.setAttribute('role', 'region');
+  code.setAttribute('aria-label', ariaLabel);
   code.tabIndex = 0;
 
   scroll.append(gutter, code);
@@ -408,8 +411,9 @@ function buildBodyViewerGutterLine(root, index, range, isCollapsed, mode) {
   toggle.type = 'button';
   toggle.className = 'body-viewer-fold-toggle';
   toggle.textContent = isCollapsed ? '+' : '-';
-  toggle.title = isCollapsed ? 'Expand block' : 'Collapse block';
-  toggle.setAttribute('aria-label', `${isCollapsed ? 'Expand' : 'Collapse'} block at line ${index + 1}`);
+  toggle.title = isCollapsed ? 'Expand section' : 'Collapse section';
+  toggle.setAttribute('aria-expanded', String(!isCollapsed));
+  toggle.setAttribute('aria-label', `${isCollapsed ? 'Expand' : 'Collapse'} section at line ${index + 1}`);
   toggle.addEventListener('click', () => {
     const collapsed = root._bodyViewerCollapsed || new Set();
     if (collapsed.has(index)) {
@@ -624,7 +628,7 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
     head.appendChild(toolbar);
   }
 
-  const viewer = buildBodyViewer(bodyText, viewerMode);
+  const viewer = buildBodyViewer(bodyText, viewerMode, isRequest ? 'Request body' : 'Response body');
 
   if (bodyTruncated) {
     const expandBtn = document.createElement('button');
@@ -693,13 +697,11 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
   const isRequest = title === 'Request';
   const sessionId = data?.sessionId || '';
   const exchangeIndex = getState('activeExchangeIndex') || 0;
-  let ttfb = null;
-  if (title === 'Response' && data && Array.isArray(data.events)) {
-    ttfb = calcTtfb(data.events);
-  }
+  const responseTtfb = data && Array.isArray(data.events) ? calcTtfb(data.events) : null;
+  const ttfb = title === 'Response' ? responseTtfb : null;
   article.append(
     buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked)),
-    buildStartLineSection(decoded.startLine || 'No HTTP start line', isRequest)
+    buildStartLineSection(decoded.startLine || 'No HTTP start line', { showTtfbSpacer: isRequest && responseTtfb != null })
   );
   article.append(
     buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded),
@@ -907,28 +909,6 @@ function buildInterceptPanel(pendingEvents) {
   return panel;
 }
 
-function renderTimelineItem(event) {
-  const cfg = timelineConfig(event);
-  const time = formatTime(event.timestamp);
-  const detail = cfg.detail
-    ? `<div class="tl-detail">${escapeHtml(cfg.detail)}</div>`
-    : '';
-  const pendingActions = '';
-  return `
-    <div class="tl-item">
-      <div class="tl-dot ${cfg.dotClass}">${cfg.icon}</div>
-      <div class="tl-body">
-        <div class="tl-label">
-          <strong>${escapeHtml(cfg.label)}</strong>
-          <span class="muted timeline-time">${escapeHtml(time)}</span>
-        </div>
-        ${detail}
-        ${pendingActions}
-      </div>
-    </div>
-  `;
-}
-
 function buildInterceptItem(event, preview) {
   const item = document.createElement('div');
   item.className = 'intercept-item';
@@ -1111,9 +1091,7 @@ function buildExchangeDiff(exchanges) {
   }
   if (!rows.length) {
     const empty = document.createElement('div');
-    empty.className = 'muted';
-    empty.style.fontSize = '12px';
-    empty.style.marginBottom = '10px';
+    empty.className = 'muted diff-empty';
     empty.textContent = 'No differences between Exchange 1 and Exchange 2.';
     return empty;
   }
@@ -1128,7 +1106,7 @@ function buildExchangeDiff(exchanges) {
   const headerRow = document.createElement('tr');
   headerRow.className = 'diff-header-row';
   headerRow.append(
-    buildDiffHeader('Field', '28%'),
+    buildDiffHeader('Field', 'diff-field-col'),
     buildDiffHeader('Exchange 1'),
     buildDiffHeader('Exchange 2')
   );
@@ -1141,10 +1119,10 @@ function buildExchangeDiff(exchanges) {
   return wrap;
 }
 
-function buildDiffHeader(label, width = null) {
+function buildDiffHeader(label, extraClass = '') {
   const th = document.createElement('th');
-  if (width) {
-    th.style.width = width;
+  if (extraClass) {
+    th.className = extraClass;
   }
   th.textContent = label;
   return th;
@@ -1218,22 +1196,6 @@ function setEventsExpanded(open) {
   setState('eventsExpanded', open);
 }
 
-function setEventsScroll(value) {
-  setState('eventsScrollTop', value);
-}
-
-function restoreEventsScroll() {
-  if (!getState('eventsExpanded')) {
-    return;
-  }
-  requestAnimationFrame(() => {
-    const list = document.getElementById('events-list');
-    if (list) {
-      list.scrollTop = getState('eventsScrollTop');
-    }
-  });
-}
-
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
   clearInterceptHoldTimer();
   setState('activePendingIds', []);
@@ -1261,13 +1223,4 @@ function renderEmptyState(message) {
   document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren();
   document.getElementById('events-and-editor').replaceChildren();
-}
-
-function buildEmptyStateHint(text) {
-  const hint = document.createElement('span');
-  hint.className = 'muted';
-  hint.style.fontSize = '11px';
-  hint.style.textAlign = 'center';
-  hint.textContent = text;
-  return hint;
 }

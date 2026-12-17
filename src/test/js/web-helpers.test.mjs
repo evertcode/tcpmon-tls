@@ -2733,3 +2733,78 @@ test('request table re-renders and intercept toggle preserve keyboard focus inst
     .querySelector('[data-action="toggle-route-intercept"]');
   assert.equal(interceptBtn.focused, true);
 });
+
+test('buildBodyViewer sets distinct Request body and Response body aria-labels, uses role="region", and toggles aria-expanded on fold buttons', () => {
+  const ctx = loadWebHelpers();
+  const reqBody = '{\n  "items": [\n    {\n      "id": 1\n    }\n  ]\n}';
+  const jsonDecoded = { isHttp: true, bodyText: reqBody, headers: [{ name: 'Content-Type', value: 'application/json' }] };
+  const reqSection = ctx.buildPayloadBodySection(reqBody, true, true, false, 's-1', 0, jsonDecoded, true);
+  const resSection = ctx.buildPayloadBodySection('{\n  "ok": true\n}', true, false, false, 's-1', 0, jsonDecoded, true);
+
+  const reqCode = reqSection.querySelector('.body-viewer-code');
+  const resCode = resSection.querySelector('.body-viewer-code');
+  assert.equal(reqCode.getAttribute('role'), 'region');
+  assert.equal(reqCode.getAttribute('aria-label'), 'Request body');
+  assert.equal(resCode.getAttribute('role'), 'region');
+  assert.equal(resCode.getAttribute('aria-label'), 'Response body');
+
+  const foldBtn = reqSection.querySelector('.body-viewer-fold-toggle');
+  assert.ok(foldBtn);
+  assert.equal(foldBtn.getAttribute('aria-expanded'), 'true');
+  foldBtn.listeners.click();
+  const collapsedBtn = reqSection.querySelector('.body-viewer-fold-toggle');
+  assert.equal(collapsedBtn.getAttribute('aria-expanded'), 'false');
+});
+
+test('buildStartLineSection and buildPayloadCard only render .payload-startline-spacer when Response TTFB is present', () => {
+  const ctx = loadWebHelpers();
+  const withoutTtfb = ctx.buildPayloadCard('Request', {
+    direction: 'CLIENT_TO_TARGET',
+    decoded: { startLine: 'GET /health HTTP/1.1', headers: [] }
+  }, 'CLIENT_TO_TARGET', { sessionId: 's-1', events: [] });
+  assert.equal(withoutTtfb.querySelector('.payload-startline-spacer'), null);
+
+  const withTtfb = ctx.buildPayloadCard('Request', {
+    direction: 'CLIENT_TO_TARGET',
+    decoded: { startLine: 'GET /health HTTP/1.1', headers: [] }
+  }, 'CLIENT_TO_TARGET', {
+    sessionId: 's-1',
+    events: [
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-17T10:00:00.000Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T10:00:00.045Z' }
+    ]
+  });
+  assert.ok(withTtfb.querySelector('.payload-startline-spacer'));
+});
+
+test('buildExchangeHeader sets aria-controls="session-notes" only when notesOpen is true', () => {
+  const ctx = loadWebHelpers();
+  const selection = {
+    empty: false,
+    requestMethod: 'GET',
+    requestPath: '/orders',
+    statusCode: '200',
+    durationMs: 18,
+    notes: ''
+  };
+  const closedHeader = ctx.buildExchangeHeader(selection, false, null);
+  const closedBtn = closedHeader.querySelector('[data-action="toggle-session-notes"]');
+  assert.equal(closedBtn.getAttribute('aria-expanded'), 'false');
+  assert.equal(closedBtn.getAttribute('aria-controls'), null);
+
+  const openHeader = ctx.buildExchangeHeader(selection, true, null);
+  const openBtn = openHeader.querySelector('[data-action="toggle-session-notes"]');
+  assert.equal(openBtn.getAttribute('aria-expanded'), 'true');
+  assert.equal(openBtn.getAttribute('aria-controls'), 'session-notes');
+});
+
+test('app.css defines 4-row .payload-card grid, >= 24px fold targets, 1-column .tls-section at <=760px, and color-mix() tokens', () => {
+  const css = fs.readFileSync(path.resolve('src/main/resources/web/styles/app.css'), 'utf8');
+  assert.match(css, /\.payload-card\s*\{[^}]*grid-template-rows:\s*auto auto auto 1fr;/);
+  assert.match(css, /\.body-viewer-fold-toggle\s*\{[^}]*min-width:\s*24px;[^}]*min-height:\s*24px;/);
+  assert.match(css, /@media\s*\(max-width:\s*760px\)\s*\{[\s\S]*?\.tls-section\s*\{\s*grid-template-columns:\s*1fr;/);
+  assert.match(css, /\.diff-row-changed\s*\{\s*background:\s*color-mix\(/);
+  assert.match(css, /\.route-pending-badge\.high\s*\{\s*border-color:\s*color-mix\(/);
+  assert.equal(css.includes('.route-selection-panel'), false);
+  assert.equal(css.includes('.tl-item'), false);
+});

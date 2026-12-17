@@ -1069,7 +1069,9 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   noteButton.className = `utility exchange-note-toggle${selection.notes ? ' has-note' : ''}`;
   noteButton.dataset.action = 'toggle-session-notes';
   noteButton.setAttribute('aria-expanded', String(notesOpen));
-  noteButton.setAttribute('aria-controls', 'session-notes');
+  if (notesOpen) {
+    noteButton.setAttribute('aria-controls', 'session-notes');
+  }
   noteButton.title = selection.notes ? 'This request has a note' : 'Add a note to this request';
   setButtonContent(noteButton, 'Note', 'edit');
 

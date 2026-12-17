@@ -47,6 +47,20 @@ function buildPayloadActionsMenu() {
   );
 
   menu.append(summary, items);
+  menu.addEventListener('toggle', () => {
+    if (!menu.open || typeof window === 'undefined' || window.innerWidth <= 760 || typeof summary.getBoundingClientRect !== 'function') {
+      items.style.position = '';
+      items.style.top = '';
+      items.style.right = '';
+      items.style.bottom = '';
+      return;
+    }
+    const rect = summary.getBoundingClientRect();
+    items.style.position = 'fixed';
+    items.style.top = `${Math.round(rect.bottom + 6)}px`;
+    items.style.right = `${Math.max(8, Math.round(window.innerWidth - rect.right))}px`;
+    items.style.bottom = 'auto';
+  });
   return menu;
 }
 

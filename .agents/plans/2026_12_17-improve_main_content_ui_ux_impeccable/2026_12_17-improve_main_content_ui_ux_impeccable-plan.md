@@ -17,8 +17,8 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T17:18:00Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-17T17:28:00Z"
+has_completed_all_phases: "true"
 ---
 
 # Improve `#main-content` UI/UX with Impeccable Operate-Mode Craft
@@ -142,19 +142,19 @@ Complete the Impeccable Operate-mode polish on the exchange detail pane (`#excha
   - `app.css defines 4-row .payload-card grid, >= 24px fold button hit targets, 1-column .tls-section at <=760px, and color-mix() tokens for .diff-row-changed and .route-pending-badge.high`
 
 #### To-do Actions
-- [ ] Refine `#exchange-header` and `.payload-actions-menu-items` in [app.css](src/main/resources/web/styles/app.css) and [actions.js](src/main/resources/web/js/actions.js) so actions stay on a crisp single row on `1181px-1360px` viewports and the `More` menu escapes `.workspace-detail` scroll clipping cleanly (e.g., popover/fixed positioning or overflow-safe placement).
-- [ ] Fix `.payload-card` `grid-template-rows` in [app.css](src/main/resources/web/styles/app.css) (remove stale 5th track) and update `buildPayloadCard` / `buildStartLineSection` in [details.js](src/main/resources/web/js/details.js) to render `.payload-startline-spacer` only when the Response card actually shows TTFB.
-- [ ] Harden accessibility in [details.js](src/main/resources/web/js/details.js), [routes.js](src/main/resources/web/js/routes.js), and [app.css](src/main/resources/web/styles/app.css): pass distinct `"Request body"` / `"Response body"` labels to `buildBodyViewer`, switch `role="textbox"` to `role="region"` with `tabindex="0"`, expand `.body-viewer-fold-toggle` hit area to `>= 24x24px` with `aria-expanded` state updates, and set `aria-controls="session-notes"` on `noteButton` only when `notesOpen` is true.
-- [ ] Fix responsive and token-fidelity issues in [app.css](src/main/resources/web/styles/app.css): collapse `.tls-section` to `1fr` at `<= 760px`, clean up `.sidebar` `grid-template-rows` at `<= 1180px`, and replace hardcoded `rgba(...)` in `.diff-row-changed` and `.route-pending-badge.high` with `color-mix()` semantic tokens.
-- [ ] Remove dead CSS/JS remnants (`.route-selection-panel`, `.timeline`/`.tl-*`, unused `details.js` helpers) and replace inline `style` attributes in [details.js](src/main/resources/web/js/details.js) with CSS utility classes, then record user-facing improvements under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
-- [ ] Add and update unit/DOM-harness tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering body viewer accessibility, conditional TTFB spacer, `noteButton` `aria-controls`, responsive CSS rules, and `color-mix()` token usage.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Refine `#exchange-header` and `.payload-actions-menu-items` in [app.css](src/main/resources/web/styles/app.css) and [actions.js](src/main/resources/web/js/actions.js) so actions stay on a crisp single row on `1181px-1360px` viewports and the `More` menu escapes `.workspace-detail` scroll clipping cleanly (e.g., popover/fixed positioning or overflow-safe placement).
+- [x] Fix `.payload-card` `grid-template-rows` in [app.css](src/main/resources/web/styles/app.css) (remove stale 5th track) and update `buildPayloadCard` / `buildStartLineSection` in [details.js](src/main/resources/web/js/details.js) to render `.payload-startline-spacer` only when the Response card actually shows TTFB.
+- [x] Harden accessibility in [details.js](src/main/resources/web/js/details.js), [routes.js](src/main/resources/web/js/routes.js), and [app.css](src/main/resources/web/styles/app.css): pass distinct `"Request body"` / `"Response body"` labels to `buildBodyViewer`, switch `role="textbox"` to `role="region"` with `tabindex="0"`, expand `.body-viewer-fold-toggle` hit area to `>= 24x24px` with `aria-expanded` state updates, and set `aria-controls="session-notes"` on `noteButton` only when `notesOpen` is true.
+- [x] Fix responsive and token-fidelity issues in [app.css](src/main/resources/web/styles/app.css): collapse `.tls-section` to `1fr` at `<= 760px`, clean up `.sidebar` `grid-template-rows` at `<= 1180px`, and replace hardcoded `rgba(...)` in `.diff-row-changed` and `.route-pending-badge.high` with `color-mix()` semantic tokens.
+- [x] Remove dead CSS/JS remnants (`.route-selection-panel`, `.timeline`/`.tl-*`, unused `details.js` helpers) and replace inline `style` attributes in [details.js](src/main/resources/web/js/details.js) with CSS utility classes, then record user-facing improvements under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+- [x] Add and update unit/DOM-harness tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering body viewer accessibility, conditional TTFB spacer, `noteButton` `aria-controls`, responsive CSS rules, and `color-mix()` token usage.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
 ## Next step
 
-Implement Phase 3 to polish the exchange detail pane, harden payload and body-viewer accessibility, fix responsive breakpoints, and replace hardcoded colors with semantic `color-mix()` tokens.
+All phases are complete; review and commit Phase 3 changes to finish the `#main-content` UI/UX refinement.
 
-Keyboard navigation locked in at full speed by ⌨️ 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Every pixel polished and shipped across the finish line by ✨ ⌨️ 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
