@@ -513,6 +513,7 @@ function bindUiEvents() {
         event.stopPropagation();
         await confirmDeleteRoute(actionEl.dataset.routeId);
         break;
+      case 'confirm-dialog-action':
       case 'confirm-delete-route':
         event.stopPropagation();
         await runConfirmDialogAction();
@@ -779,21 +780,6 @@ function getOpenModal() {
   const open = [...document.querySelectorAll('.modal-overlay')]
     .filter(modal => modal.style.display !== 'none');
   return open.length ? open[open.length - 1] : null;
-}
-
-function trapModalFocus(event, modal) {
-  const focusable = [...modal.querySelectorAll('button, input, select, textarea, [tabindex]:not([tabindex="-1"])')]
-    .filter(el => !el.disabled && el.offsetParent !== null);
-  if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
-  if (event.shiftKey && document.activeElement === first) {
-    event.preventDefault();
-    last.focus();
-  } else if (!event.shiftKey && document.activeElement === last) {
-    event.preventDefault();
-    first.focus();
-  }
 }
 
 function setStatus(type, text) {

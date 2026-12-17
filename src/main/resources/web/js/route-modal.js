@@ -580,6 +580,8 @@ function requestCloseRouteModal() {
     message: 'Discard changes to this route?',
     confirmLabel: 'Discard',
     cancelLabel: 'Keep editing',
+    tone: 'danger',
+    iconName: '',
     onConfirm: () => {
       closeConfirmModal();
       closeRouteModal();
@@ -865,9 +867,25 @@ async function submitRouteForm() {
   }
 }
 
-function showConfirmDialog({ title, message, confirmLabel = 'Confirm', cancelLabel = 'Cancel', onConfirm } = {}) {
+function showConfirmModalError(message) {
+  const el = document.getElementById('confirm-modal-error');
+  if (!el) return;
+  el.textContent = message || '';
+  el.style.display = message ? 'block' : 'none';
+}
+
+function showConfirmDialog({
+  title,
+  message,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'danger',
+  iconName = '',
+  onConfirm
+} = {}) {
   confirmModalOpenerEl = document.activeElement;
   confirmModalAction = typeof onConfirm === 'function' ? onConfirm : null;
+  showConfirmModalError('');
   document.getElementById('confirm-modal-title').textContent = title || 'Confirm action';
   document.getElementById('confirm-modal-message').textContent = message || '';
   const cancelBtn = document.getElementById('confirm-modal-cancel-btn');
@@ -875,7 +893,14 @@ function showConfirmDialog({ title, message, confirmLabel = 'Confirm', cancelLab
   const confirmBtn = document.getElementById('confirm-modal-confirm-btn');
   if (confirmBtn) {
     confirmBtn.disabled = false;
-    confirmBtn.textContent = confirmLabel;
+    confirmBtn.classList.remove('danger', 'primary', 'secondary');
+    const resolvedTone = tone === 'primary' ? 'primary' : tone === 'secondary' ? 'secondary' : 'danger';
+    confirmBtn.classList.add(resolvedTone);
+    if (typeof setButtonContent === 'function') {
+      setButtonContent(confirmBtn, confirmLabel, iconName);
+    } else {
+      confirmBtn.textContent = confirmLabel;
+    }
   }
   const modal = document.getElementById('confirm-modal');
   modal.style.display = 'flex';
@@ -899,6 +924,8 @@ async function confirmDeleteRoute(routeId) {
     message: `Delete route "${routeId}"? This stops the listener immediately. Captured sessions remain available.`,
     confirmLabel: 'Delete route',
     cancelLabel: 'Cancel',
+    tone: 'danger',
+    iconName: 'trash',
     onConfirm: deleteConfirmedRoute
   });
 }
@@ -907,6 +934,7 @@ function closeConfirmModal() {
   const modal = document.getElementById('confirm-modal');
   modal.style.display = 'none';
   modal.setAttribute('aria-hidden', 'true');
+  showConfirmModalError('');
   pendingDeleteRouteId = null;
   confirmModalAction = null;
   if (confirmModalOpenerEl && typeof confirmModalOpenerEl.focus === 'function') {
@@ -918,9 +946,14 @@ function closeConfirmModal() {
 async function deleteConfirmedRoute() {
   const routeId = pendingDeleteRouteId;
   if (!routeId) return;
+  showConfirmModalError('');
   const confirmBtn = document.getElementById('confirm-modal-confirm-btn');
   confirmBtn.disabled = true;
-  confirmBtn.textContent = 'Deleting...';
+  if (typeof setButtonContent === 'function') {
+    setButtonContent(confirmBtn, 'Deleting...', 'trash');
+  } else {
+    confirmBtn.textContent = 'Deleting...';
+  }
   try {
     await fetchJson('/api/routes/' + encodeURIComponent(routeId), { method: 'DELETE' });
     closeConfirmModal();
@@ -943,7 +976,11 @@ async function deleteConfirmedRoute() {
     setStatus('success', 'Route "' + routeId + '" deleted.');
   } catch (err) {
     confirmBtn.disabled = false;
-    confirmBtn.textContent = 'Delete route';
-    setStatus('error', err.message || 'Failed to delete route.');
+    if (typeof setButtonContent === 'function') {
+      setButtonContent(confirmBtn, 'Delete route', 'trash');
+    } else {
+      confirmBtn.textContent = 'Delete route';
+    }
+    showConfirmModalError(err.message || 'Failed to delete route.');
   }
 }

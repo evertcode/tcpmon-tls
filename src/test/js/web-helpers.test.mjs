@@ -2164,3 +2164,116 @@ test('auth token modal resolves entered token and cancels cleanly', async () => 
   assert.equal(await cancelledToken, null);
   assert.equal(modal.style.display, 'none');
 });
+
+test('showConfirmDialog preserves icon markup and applies requested button tone', () => {
+  const ctx = loadWebHelpers();
+  const confirmBtn = ctx.document.getElementById('confirm-modal-confirm-btn');
+
+  ctx.showConfirmDialog({
+    title: 'Delete route',
+    message: 'Remove route api?',
+    confirmLabel: 'Delete route',
+    cancelLabel: 'Cancel',
+    tone: 'danger',
+    iconName: 'trash'
+  });
+  assert.equal(confirmBtn.classList.contains('danger'), true);
+  assert.equal(confirmBtn.classList.contains('primary'), false);
+  assert.ok(confirmBtn.querySelector('svg'));
+  assert.equal(confirmBtn.textContent, 'Delete route');
+
+  ctx.showConfirmDialog({
+    title: 'Apply change',
+    message: 'Proceed?',
+    confirmLabel: 'Apply',
+    cancelLabel: 'Cancel',
+    tone: 'primary',
+    iconName: ''
+  });
+  assert.equal(confirmBtn.classList.contains('primary'), true);
+  assert.equal(confirmBtn.classList.contains('danger'), false);
+  assert.equal(confirmBtn.querySelector('svg'), null);
+  assert.equal(confirmBtn.textContent, 'Apply');
+});
+
+test('trapModalFocus includes details summary elements and ignores hidden descendants', () => {
+  const ctx = loadWebHelpers();
+
+  const modal = ctx.document.createElement('div');
+  const firstBtn = ctx.document.createElement('button');
+  const details = ctx.document.createElement('details');
+  details.open = false;
+  const summary = ctx.document.createElement('summary');
+  const hiddenInput = ctx.document.createElement('input');
+  details.append(summary, hiddenInput);
+  modal.append(firstBtn, details);
+
+  let focused = null;
+  firstBtn.focus = () => { focused = firstBtn; };
+  summary.focus = () => { focused = summary; };
+  hiddenInput.focus = () => { focused = hiddenInput; };
+
+  let prevented = false;
+  ctx.document.activeElement = firstBtn;
+  ctx.trapModalFocus({ shiftKey: true, preventDefault: () => { prevented = true; } }, modal);
+  assert.equal(prevented, true);
+  assert.equal(focused, summary);
+
+  prevented = false;
+  focused = null;
+  ctx.document.activeElement = summary;
+  ctx.trapModalFocus({ shiftKey: false, preventDefault: () => { prevented = true; } }, modal);
+  assert.equal(prevented, true);
+  assert.equal(focused, firstBtn);
+});
+
+test('setFieldInvalid and clearFieldInvalid preserve existing aria-describedby ids', () => {
+  const ctx = loadWebHelpers();
+  const group = ctx.document.createElement('div');
+  group.className = 'form-group';
+  const input = ctx.document.createElement('input');
+  input.id = 'rm-id';
+  input.setAttribute('aria-describedby', 'rm-id-help');
+  group.appendChild(input);
+
+  ctx.setFieldInvalid(input, 'Route ID is required.');
+  assert.equal(input.getAttribute('aria-invalid'), 'true');
+  assert.equal(input.getAttribute('aria-describedby'), 'rm-id-help rm-id-error');
+
+  ctx.setFieldInvalid(input, 'Route ID must be unique.');
+  assert.equal(input.getAttribute('aria-describedby'), 'rm-id-help rm-id-error');
+  assert.equal(group.querySelector('.field-error').textContent, 'Route ID must be unique.');
+
+  ctx.clearFieldInvalid(input);
+  assert.equal(input.getAttribute('aria-invalid'), null);
+  assert.equal(input.getAttribute('aria-describedby'), 'rm-id-help');
+  assert.equal(group.querySelector('.field-error'), null);
+});
+
+test('modal stylesheets elevate status banner above modal overlays and pin modal scroll container', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles/app.css'), 'utf8');
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+
+  const statusBannerMatch = css.match(/#status-banner\s*\{[^}]*z-index:\s*(\d+)/);
+  const modalOverlayMatch = css.match(/\.modal-overlay\s*\{[^}]*z-index:\s*(\d+)/);
+  assert.ok(statusBannerMatch && modalOverlayMatch);
+  assert.ok(Number(statusBannerMatch[1]) > Number(modalOverlayMatch[1]));
+
+  const modalBoxMatch = css.match(/\.modal-box\s*\{([^}]*)\}/);
+  assert.ok(modalBoxMatch);
+  assert.match(modalBoxMatch[1], /display:\s*flex/);
+  assert.match(modalBoxMatch[1], /flex-direction:\s*column/);
+  assert.match(modalBoxMatch[1], /overflow:\s*hidden/);
+  assert.match(modalBoxMatch[1], /box-shadow:\s*var\(--elevation-3\)/);
+
+  for (const errorId of [
+    'route-modal-error',
+    'confirm-modal-error',
+    'replay-edit-modal-error',
+    'request-builder-modal-error',
+    'auth-token-modal-error'
+  ]) {
+    assert.match(html, new RegExp(`id="${errorId}"[^>]*role="alert"`));
+  }
+  assert.match(html, /id="confirm-modal-confirm-btn"[^>]*data-action="confirm-dialog-action"/);
+});

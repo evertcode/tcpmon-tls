@@ -9,6 +9,16 @@ created_by:
     name: "Gemini"
     version: "4"
     reasoning_effort: "medium"
+
+implemented_by:
+  tool: "Antigravity"
+  model:
+    name: "Gemini"
+    version: "4"
+    reasoning_effort: "medium"
+
+last_implementation_at: "2026-12-17T16:36:15Z"
+has_completed_all_phases: false
 ---
 
 # Redesign Modal Forms for Operate-Mode Craft
@@ -60,17 +70,17 @@ Establish a single, cohesive visual and accessibility foundation shared by all m
 
 **To-do actions:**
 
-- [ ] Raise `#status-banner` to `z-index: 1200` in [src/main/resources/web/styles/app.css](src/main/resources/web/styles/app.css) and add inline `.modal-error` (`role="alert"`, `hidden`) containers to `#confirm-modal`, `#replay-edit-modal`, `#request-builder-modal`, and `#auth-token-modal` in [src/main/resources/web/index.html](src/main/resources/web/index.html) (`F1`).
-- [ ] Consolidate fragmented `.modal-overlay`, `.modal-box`, `.modal-hdr`, `.modal-tabs`, `.modal-body`, `.modal-actions`, and `.tls-subsection` rules into one canonical modal section in [src/main/resources/web/styles/app.css](src/main/resources/web/styles/app.css), replacing hardcoded light-mode `rgba(...)` values (`button.secondary`, `.modal-error`, `[aria-invalid="true"]`, `.modal-overlay`) with CSS tokens and `color-mix()` (`F23`).
-- [ ] Convert `.modal-box` to a flex column (`display: flex; flex-direction: column; overflow: hidden; max-height: 90vh`) with `box-shadow: var(--elevation-3)`, pinned `.modal-hdr` / `.modal-tabs` at top, `.modal-body` as the sole `overflow-y: auto` scroll region, pinned `.modal-actions` footer with a top border, and remove `position: sticky` from `.form-section-hdr` (`F7`, `F8`).
-- [ ] Replace uniform 11px uppercase micro-caps on modal labels and section headings: style `.form-group label` and `.field-group-label` in sentence-case `12px` (`font-weight: 500`, `color: var(--text)`), style `.form-section-hdr` as `13px` semibold `var(--text)` without the `::after` hairline, unify modal title font size without inline `style="..."`, and give `.modal-close-btn` a minimum `32x32px` hit target (`F5`, `F6`, `F23`, `F25`).
-- [ ] Unify modal form controls (`input`, `select`, `textarea`) so all code/protocol fields share `IBM Plex Mono`, consistent padding/radius, crisp `--surface` background against `--surface-2` panels (fixing dark-mode `.tls-subsection` contrast), explicit `:disabled` styling, and reset `transform: none; border-radius: 0` on `.modal-tab:hover` (`F6`, `F7`, `F14`, `F23`).
-- [ ] Fix `<760px` responsive modal rules so `.confirm-modal-box` stretches cleanly with full-bleed consistency, `.header-pair-row` stacks cleanly, and `.modal-actions` wraps cleanly without horizontal overflow (`F25`).
-- [ ] Update `showConfirmDialog()` in [src/main/resources/web/js/route-modal.js](src/main/resources/web/js/route-modal.js) and its wiring in [src/main/resources/web/js/app.js](src/main/resources/web/js/app.js) to accept `tone` and `iconName`, render via `setButtonContent()`, use `data-action="confirm-dialog-action"`, and surface deletion errors inline inside `#confirm-modal` (`F1`, `F21`).
-- [ ] Update `trapModalFocus()` in [src/main/resources/web/js/app.js](src/main/resources/web/js/app.js) to include `summary` and `a[href]`, and update `setFieldInvalid()` / `clearFieldInvalid()` in [src/main/resources/web/js/utils.js](src/main/resources/web/js/utils.js) to preserve static `aria-describedby` token lists (`F20`).
-- [ ] Add unit tests in [src/test/js/web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering `showConfirmDialog`, `trapModalFocus`, `aria-describedby` preservation, and modal error/z-index markup contracts.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Raise `#status-banner` to `z-index: 1200` in [src/main/resources/web/styles/app.css](src/main/resources/web/styles/app.css) and add inline `.modal-error` (`role="alert"`, `hidden`) containers to `#confirm-modal`, `#replay-edit-modal`, `#request-builder-modal`, and `#auth-token-modal` in [src/main/resources/web/index.html](src/main/resources/web/index.html) (`F1`).
+- [x] Consolidate fragmented `.modal-overlay`, `.modal-box`, `.modal-hdr`, `.modal-tabs`, `.modal-body`, `.modal-actions`, and `.tls-subsection` rules into one canonical modal section in [src/main/resources/web/styles/app.css](src/main/resources/web/styles/app.css), replacing hardcoded light-mode `rgba(...)` values (`button.secondary`, `.modal-error`, `[aria-invalid="true"]`, `.modal-overlay`) with CSS tokens and `color-mix()` (`F23`).
+- [x] Convert `.modal-box` to a flex column (`display: flex; flex-direction: column; overflow: hidden; max-height: 90vh`) with `box-shadow: var(--elevation-3)`, pinned `.modal-hdr` / `.modal-tabs` at top, `.modal-body` as the sole `overflow-y: auto` scroll region, pinned `.modal-actions` footer with a top border, and remove `position: sticky` from `.form-section-hdr` (`F7`, `F8`).
+- [x] Replace uniform 11px uppercase micro-caps on modal labels and section headings: style `.form-group label` and `.field-group-label` in sentence-case `12px` (`font-weight: 500`, `color: var(--text)`), style `.form-section-hdr` as `13px` semibold `var(--text)` without the `::after` hairline, unify modal title font size without inline `style="..."`, and give `.modal-close-btn` a minimum `32x32px` hit target (`F5`, `F6`, `F23`, `F25`).
+- [x] Unify modal form controls (`input`, `select`, `textarea`) so all code/protocol fields share `IBM Plex Mono`, consistent padding/radius, crisp `--surface` background against `--surface-2` panels (fixing dark-mode `.tls-subsection` contrast), explicit `:disabled` styling, and reset `transform: none; border-radius: 0` on `.modal-tab:hover` (`F6`, `F7`, `F14`, `F23`).
+- [x] Fix `<760px` responsive modal rules so `.confirm-modal-box` stretches cleanly with full-bleed consistency, `.header-pair-row` stacks cleanly, and `.modal-actions` wraps cleanly without horizontal overflow (`F25`).
+- [x] Update `showConfirmDialog()` in [src/main/resources/web/js/route-modal.js](src/main/resources/web/js/route-modal.js) and its wiring in [src/main/resources/web/js/app.js](src/main/resources/web/js/app.js) to accept `tone` and `iconName`, render via `setButtonContent()`, use `data-action="confirm-dialog-action"`, and surface deletion errors inline inside `#confirm-modal` (`F1`, `F21`).
+- [x] Update `trapModalFocus()` in [src/main/resources/web/js/app.js](src/main/resources/web/js/app.js) to include `summary` and `a[href]`, and update `setFieldInvalid()` / `clearFieldInvalid()` in [src/main/resources/web/js/utils.js](src/main/resources/web/js/utils.js) to preserve static `aria-describedby` token lists (`F20`).
+- [x] Add unit tests in [src/test/js/web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering `showConfirmDialog`, `trapModalFocus`, `aria-describedby` preservation, and modal error/z-index markup contracts.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -156,6 +166,6 @@ Complete the modal overhaul across `#replay-edit-modal`, `#request-builder-modal
 
 ## Next step
 
-Implement Phase 1 (`Shared Modal Chrome, Craft Floor & Error Infrastructure`) to establish the shared modal layout, elevation, typography, focus-trap, and error-visibility foundation.
+Implement Phase 2 (`Route Modal Redesign (Topology, Semantic Grids & TLS Ergonomics)`) to rebuild `#route-modal` with `<form novalidate>`, route-flow topology header, 3 tabs (`Connection | TLS | Behavior`), segmented TLS credential toggles, and semantic grids.
 
-Plan engineered with precision by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Phase 1 modal foundation forged with [Codely](https://codely.com) craft. 🧱 < 🐢 💨

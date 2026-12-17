@@ -91,18 +91,17 @@
     <div class="modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
-          <strong id="route-modal-title" style="font-size:15px;">Add Route</strong>
+          <strong id="route-modal-title">Add Route</strong>
           <div id="route-modal-summary" class="route-modal-summary" aria-live="polite"></div>
         </div>
         <button id="route-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
+      <div class="modal-tabs" role="tablist" aria-label="Route settings">
+        <button type="button" id="route-modal-tab-btn-connection" class="modal-tab" role="tab" aria-selected="true" aria-controls="route-modal-tab-connection">Connection</button>
+        <button type="button" id="route-modal-tab-btn-behavior" class="modal-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="route-modal-tab-behavior">Behavior<span id="route-modal-tab-behavior-dot" class="modal-tab-dot"></span></button>
+      </div>
       <div class="modal-body">
         <div id="route-modal-error" class="modal-error" role="alert"></div>
-
-        <div class="modal-tabs" role="tablist" aria-label="Route settings">
-          <button type="button" id="route-modal-tab-btn-connection" class="modal-tab" role="tab" aria-selected="true" aria-controls="route-modal-tab-connection">Connection</button>
-          <button type="button" id="route-modal-tab-btn-behavior" class="modal-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="route-modal-tab-behavior">Behavior<span id="route-modal-tab-behavior-dot" class="modal-tab-dot"></span></button>
-        </div>
 
         <div id="route-modal-tab-connection" role="tabpanel" aria-labelledby="route-modal-tab-btn-connection">
           <div class="form-group" style="margin-top:12px;">
@@ -390,11 +389,10 @@
             <span id="rm-mock-hit-count" class="label-hint mock-hit-count"></span>
           </div>
         </div>
-
-        <div class="modal-actions" id="route-modal-actions">
-          <button id="route-modal-cancel-btn" class="secondary">Cancel</button>
-          <button id="route-modal-save-btn" class="primary">Save</button>
-        </div>
+      </div>
+      <div class="modal-actions" id="route-modal-actions">
+        <button id="route-modal-cancel-btn" class="secondary">Cancel</button>
+        <button id="route-modal-save-btn" class="primary">Save</button>
       </div>
     </div>
   </div>
@@ -406,11 +404,12 @@
         <button id="confirm-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
       <div class="modal-body">
+        <div id="confirm-modal-error" class="modal-error" role="alert"></div>
         <p id="confirm-modal-message" class="confirm-modal-message"></p>
-        <div class="modal-actions">
-          <button id="confirm-modal-cancel-btn" class="secondary">Cancel</button>
-          <button id="confirm-modal-confirm-btn" class="danger" data-action="confirm-delete-route" data-icon="trash" data-icon-label="Delete route"></button>
-        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="confirm-modal-cancel-btn" class="secondary">Cancel</button>
+        <button id="confirm-modal-confirm-btn" class="danger" data-action="confirm-dialog-action" data-icon="trash" data-icon-label="Delete route"></button>
       </div>
     </div>
   </div>
@@ -442,6 +441,7 @@
         <button id="replay-edit-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
       <div class="modal-body replay-edit-modal-body">
+        <div id="replay-edit-modal-error" class="modal-error" role="alert"></div>
         <div class="editor-grid">
           <div id="replay-edit-summary" class="route-modal-summary" aria-live="polite"></div>
           <div class="form-row">
@@ -475,11 +475,11 @@
             <textarea id="replay-edit-body" rows="10" placeholder="Body"></textarea>
           </div>
         </div>
-        <div class="modal-actions">
-          <button id="replay-edit-cancel-btn" class="secondary">Cancel</button>
-          <button class="secondary" data-action="submit-replay-edit" data-destination="target">Send to target</button>
-          <button class="primary" data-action="submit-replay-edit" data-destination="listener">Send via proxy</button>
-        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="replay-edit-cancel-btn" class="secondary">Cancel</button>
+        <button class="secondary" data-action="submit-replay-edit" data-destination="target">Send to target</button>
+        <button class="primary" data-action="submit-replay-edit" data-destination="listener">Send via proxy</button>
       </div>
     </div>
   </div>
@@ -493,6 +493,7 @@
         <button id="request-builder-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
       <div class="modal-body request-builder-modal-body">
+        <div id="request-builder-modal-error" class="modal-error" role="alert"></div>
         <div class="editor-grid">
           <select id="rb-route-select" aria-label="Route"></select>
           <div id="rb-summary" class="route-modal-summary" aria-live="polite"></div>
@@ -528,11 +529,11 @@
           </div>
         </div>
         <section id="rb-response" class="rb-response" aria-live="polite" hidden></section>
-        <div class="modal-actions">
-          <button id="request-builder-cancel-btn" class="secondary">Close</button>
-          <button class="secondary" data-action="submit-request-builder" data-destination="target">Send to target</button>
-          <button class="primary" data-action="submit-request-builder" data-destination="listener">Send via proxy</button>
-        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="request-builder-cancel-btn" class="secondary">Close</button>
+        <button class="secondary" data-action="submit-request-builder" data-destination="target">Send to target</button>
+        <button class="primary" data-action="submit-request-builder" data-destination="listener">Send via proxy</button>
       </div>
     </div>
   </div>
@@ -548,9 +549,9 @@
       <div class="modal-body har-import-modal-body">
         <p class="har-import-hint">Choose which captured request to open in the request builder.</p>
         <div id="har-import-entry-list" class="har-entry-list"></div>
-        <div class="modal-actions">
-          <button id="har-import-cancel-btn" class="secondary">Cancel</button>
-        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="har-import-cancel-btn" class="secondary">Cancel</button>
       </div>
     </div>
   </div>
@@ -591,14 +592,15 @@
         <button id="auth-token-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
       <div class="modal-body">
+        <div id="auth-token-modal-error" class="modal-error" role="alert"></div>
         <div class="form-group">
           <label for="auth-token-input">API token</label>
           <input type="password" id="auth-token-input" autocomplete="current-password" placeholder="Enter control plane API token">
         </div>
-        <div class="modal-actions">
-          <button id="auth-token-cancel-btn" type="button" class="secondary">Cancel</button>
-          <button id="auth-token-submit-btn" type="button" class="primary">Sign in</button>
-        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="auth-token-cancel-btn" type="button" class="secondary">Cancel</button>
+        <button id="auth-token-submit-btn" type="button" class="primary">Sign in</button>
       </div>
     </div>
   </div>

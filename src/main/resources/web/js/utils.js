@@ -597,6 +597,13 @@ function activeFilterSummary() {
   return parts.join(', ');
 }
 
+function getDescribedByTokens(field) {
+  const raw = field && typeof field.getAttribute === 'function'
+    ? String(field.getAttribute('aria-describedby') || '').trim()
+    : '';
+  return raw ? raw.split(/\s+/).filter(Boolean) : [];
+}
+
 function setFieldInvalid(field, message) {
   if (!field) return;
   field.setAttribute('aria-invalid', 'true');
@@ -604,29 +611,73 @@ function setFieldInvalid(field, message) {
   if (details) details.open = true;
   const group = field.closest ? field.closest('.form-group') : null;
   if (!group) return;
+  const id = field.id ? `${field.id}-error` : '';
   const existing = group.querySelector ? group.querySelector('.field-error') : null;
   if (existing) {
     existing.textContent = message;
-    return;
+  } else {
+    const error = document.createElement('div');
+    error.className = 'field-error';
+    error.textContent = message;
+    if (id) {
+      error.id = id;
+    }
+    group.appendChild(error);
   }
-  const error = document.createElement('div');
-  error.className = 'field-error';
-  error.textContent = message;
-  const id = field.id ? `${field.id}-error` : '';
   if (id) {
-    error.id = id;
-    field.setAttribute('aria-describedby', id);
+    const tokens = getDescribedByTokens(field);
+    if (!tokens.includes(id)) {
+      tokens.push(id);
+      field.setAttribute('aria-describedby', tokens.join(' '));
+    }
   }
-  group.appendChild(error);
 }
 
 function clearFieldInvalid(field) {
   if (!field) return;
   field.removeAttribute('aria-invalid');
-  field.removeAttribute('aria-describedby');
+  const id = field.id ? `${field.id}-error` : '';
+  if (id) {
+    const remaining = getDescribedByTokens(field).filter(token => token !== id);
+    if (remaining.length) {
+      field.setAttribute('aria-describedby', remaining.join(' '));
+    } else {
+      field.removeAttribute('aria-describedby');
+    }
+  }
   const group = field.closest ? field.closest('.form-group') : null;
   const error = group && group.querySelector ? group.querySelector('.field-error') : null;
   if (error) error.remove();
+}
+
+function isInsideClosedDetails(el) {
+  let node = el ? (el.parentElement || el.parentNode) : null;
+  while (node) {
+    if (String(node.tagName || '').toLowerCase() === 'details' && !node.open) {
+      if (String(el.tagName || '').toLowerCase() === 'summary' && (el.parentElement || el.parentNode) === node) {
+        node = node.parentElement || node.parentNode;
+        continue;
+      }
+      return true;
+    }
+    node = node.parentElement || node.parentNode;
+  }
+  return false;
+}
+
+function trapModalFocus(event, modal) {
+  const focusable = [...modal.querySelectorAll('button, input, select, textarea, summary, a[href], [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !el.disabled && el.offsetParent !== null && !isInsideClosedDetails(el));
+  if (!focusable.length) return;
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
 }
 
 function detectPlatform() {
