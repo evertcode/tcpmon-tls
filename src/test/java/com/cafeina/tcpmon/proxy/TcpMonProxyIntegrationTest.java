@@ -9,6 +9,7 @@ import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TlsMaterial;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.UiConfig;
+import com.cafeina.tcpmon.session.PendingPayload;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.util.JsonSupport;
 import io.netty.bootstrap.ServerBootstrap;
@@ -42,6 +43,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TcpMonProxyIntegrationTest {
@@ -56,7 +58,7 @@ class TcpMonProxyIntegrationTest {
             RouteConfig route = new RouteConfig("default",
                     new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
                     new TargetConfig("127.0.0.1", echoServer.port(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
-                    0, 0, null, null, List.of());
+                    0, 0, null, null, List.of(), false);
             ProxyConfig config = new ProxyConfig(
                     new UiConfig("127.0.0.1", 0, false, null, null),
                     tempDir.resolve("plain-sessions"),
@@ -78,6 +80,104 @@ class TcpMonProxyIntegrationTest {
                 assertEquals(1, store.listSessions().size());
             }
         }
+    }
+
+    @Test
+    void pausesRequestWhenRouteInterceptEnabledAndGlobalModeNone() throws Exception {
+        String request = "GET /orders HTTP/1.1\r\nHost: backend\r\n\r\n";
+        withInterceptingRoute("route-intercept", null, null, (store, proxyPort) -> {
+            try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                socket.setSoTimeout(500);
+                send(socket, request);
+                PendingPayload pending = awaitPending(store);
+                assertThrows(java.net.SocketTimeoutException.class, () -> socket.getInputStream().read());
+
+                assertTrue(store.releasePending(pending.pendingId(), null));
+                socket.setSoTimeout(3_000);
+                assertEquals(request, readText(socket, request.length()));
+            }
+        });
+    }
+
+    @Test
+    void routeInterceptRespectsMethodAndPathFilter() throws Exception {
+        String passthrough = "GET /health HTTP/1.1\r\nHost: backend\r\n\r\n";
+        String matching = "POST /orders HTTP/1.1\r\nHost: backend\r\nContent-Length: 0\r\n\r\n";
+        withInterceptingRoute("route-filtered", "POST", "/orders", (store, proxyPort) -> {
+            try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                socket.setSoTimeout(3_000);
+                send(socket, passthrough);
+                assertEquals(passthrough, readText(socket, passthrough.length()));
+            }
+            try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                socket.setSoTimeout(3_000);
+                send(socket, matching);
+                assertEquals(matching, new String(awaitPending(store).originalBytes(), StandardCharsets.UTF_8));
+            }
+        });
+    }
+
+    @Test
+    void droppedRequestClosesClientConnection() throws Exception {
+        withInterceptingRoute("route-drop", null, null, (store, proxyPort) -> {
+            try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                socket.setSoTimeout(3_000);
+                send(socket, "GET /orders HTTP/1.1\r\nHost: backend\r\n\r\n");
+                PendingPayload pending = awaitPending(store);
+
+                assertTrue(store.dropPending(pending.pendingId()));
+                assertEquals(-1, socket.getInputStream().read());
+            }
+        });
+    }
+
+    private interface InterceptScenario {
+        void run(SessionStore store, int proxyPort) throws Exception;
+    }
+
+    private void withInterceptingRoute(String id, String method, String pathContains, InterceptScenario scenario) throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve(id), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            RouteConfig route = new RouteConfig(id,
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", echoServer.port(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                    0, 0, method, pathContains, List.of(), true);
+            ProxyConfig config = new ProxyConfig(
+                    new UiConfig("127.0.0.1", 0, false, null, null),
+                    tempDir.resolve(id),
+                    InterceptMode.NONE,
+                    List.of("TLSv1.3", "TLSv1.2"),
+                    List.of());
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                scenario.run(store, proxyPort);
+            }
+        }
+    }
+
+    private static void send(Socket socket, String text) throws Exception {
+        OutputStream outputStream = socket.getOutputStream();
+        outputStream.write(text.getBytes(StandardCharsets.UTF_8));
+        outputStream.flush();
+    }
+
+    private static String readText(Socket socket, int length) throws Exception {
+        return new String(socket.getInputStream().readNBytes(length), StandardCharsets.UTF_8);
+    }
+
+    private static PendingPayload awaitPending(SessionStore store) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (System.nanoTime() < deadline) {
+            for (var session : store.listSessions()) {
+                List<PendingPayload> pending = store.pendingPayloads(String.valueOf(session.get("sessionId")));
+                if (!pending.isEmpty()) {
+                    return pending.getFirst();
+                }
+            }
+            Thread.sleep(20);
+        }
+        throw new AssertionError("No pending payload was captured");
     }
 
     @Test
@@ -124,7 +224,7 @@ class TcpMonProxyIntegrationTest {
                                     "PKCS12"),
                             List.of(),
                             List.of()),
-                    0, 0, null, null, List.of());
+                    0, 0, null, null, List.of(), false);
             ProxyConfig config = new ProxyConfig(
                     new UiConfig("127.0.0.1", 0, false, null, null),
                     tempDir.resolve("tls-sessions"),
@@ -200,6 +300,42 @@ class TcpMonProxyIntegrationTest {
     private static int freePort() throws Exception {
         try (ServerSocket socket = new ServerSocket(0)) {
             return socket.getLocalPort();
+        }
+    }
+
+    /** Echoes every byte back on each accepted connection until the peer closes it. */
+    private static final class StreamEchoServer implements AutoCloseable {
+        private final ServerSocket serverSocket = new ServerSocket(0);
+
+        StreamEchoServer() throws Exception {
+            Thread.ofVirtual().start(() -> {
+                while (!serverSocket.isClosed()) {
+                    try {
+                        Socket client = serverSocket.accept();
+                        Thread.ofVirtual().start(() -> echo(client));
+                    } catch (Exception ignored) {
+                        return;
+                    }
+                }
+            });
+        }
+
+        private static void echo(Socket client) {
+            try (client;
+                 InputStream inputStream = client.getInputStream();
+                 OutputStream outputStream = client.getOutputStream()) {
+                inputStream.transferTo(outputStream);
+            } catch (Exception ignored) {
+            }
+        }
+
+        int port() {
+            return serverSocket.getLocalPort();
+        }
+
+        @Override
+        public void close() throws Exception {
+            serverSocket.close();
         }
     }
 

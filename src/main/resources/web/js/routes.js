@@ -544,6 +544,16 @@ function buildRouteListItem(route, selectedRouteId) {
     side.appendChild(pendingPill);
   }
 
+  if (isRouteInterceptEnabled(route.routeId)) {
+    const interceptPill = document.createElement('span');
+    interceptPill.className = 'pill intercepting';
+    interceptPill.setAttribute('role', 'img');
+    interceptPill.setAttribute('aria-label', 'Intercepting');
+    interceptPill.title = 'Intercepting: requests on this route pause until you forward or drop them.';
+    interceptPill.appendChild(buildIcon('pause'));
+    side.appendChild(interceptPill);
+  }
+
   if (isOpen || isError) {
     const statusPill = document.createElement('span');
     statusPill.className = `pill ${statusClass}`;
@@ -701,7 +711,7 @@ function buildRouteHeaderTop(data) {
   top.className = 'route-header-top';
   top.append(
     buildRouteHeaderIdentity(data.routeId, data.listenerAddress, data.targetAddress),
-    buildRouteHeaderActions(data.pending || 0, data.showExport)
+    buildRouteHeaderActions(data.routeId, data.pending || 0, data.showExport)
   );
   return top;
 }
@@ -738,9 +748,10 @@ function buildRouteHeaderIdentity(routeId, listenerAddress, targetAddress) {
   return identity;
 }
 
-function buildRouteHeaderActions(pending, showExport) {
+function buildRouteHeaderActions(routeId, pending, showExport) {
   const actions = document.createElement('div');
   actions.className = 'route-header-actions';
+  actions.appendChild(buildInterceptToggle(routeId, isRouteInterceptEnabled(routeId)));
 
   const statusCluster = document.createElement('div');
   statusCluster.className = 'route-status-cluster';
@@ -761,6 +772,38 @@ function buildRouteHeaderActions(pending, showExport) {
   }
 
   return actions;
+}
+
+function isRouteInterceptEnabled(routeId, config = getState('proxyConfig')) {
+  const route = config && Array.isArray(config.routes) ? config.routes.find(r => r.id === routeId) : null;
+  return Boolean(route && route.interceptEnabled);
+}
+
+function replaceConfigRoute(config, updatedRoute) {
+  if (!config || !Array.isArray(config.routes) || !updatedRoute) return config;
+  return {
+    ...config,
+    routes: config.routes.map(route => (route.id === updatedRoute.id ? updatedRoute : route))
+  };
+}
+
+function interceptToastText(routeId, enabled) {
+  return `Intercept ${enabled ? 'on' : 'off'} for ${routeId}`;
+}
+
+function buildInterceptToggle(routeId, enabled) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = `utility intercept-toggle${enabled ? ' is-on' : ''}`;
+  button.dataset.action = 'toggle-route-intercept';
+  button.dataset.routeId = routeId;
+  button.dataset.enabled = String(enabled);
+  button.setAttribute('aria-pressed', String(enabled));
+  button.title = enabled
+    ? 'Requests on this route pause until you forward or drop them. Click to stop intercepting.'
+    : 'Pause requests on this route so you can inspect, edit, forward or drop them.';
+  setButtonContent(button, enabled ? 'Intercepting' : 'Intercept', 'pause');
+  return button;
 }
 
 function buildRoutePendingBadge(pending) {

@@ -15,6 +15,7 @@ Current release: `0.6.15`
 - HTTP `request/response` inspection from a local web UI
 - route-centric control plane with operational route health and active request context
 - interception, structured editing, and forwarding of requests
+- per-route interception toggle — switch a single route to intercept from the UI at runtime, without restarting
 - conditional interception per route — only pause requests matching a method/path filter, everything else forwards automatically
 - mock/stub responses per route — reply with a canned status, headers, and body without ever reaching the target, even if it's unreachable
 - per-route latency simulation — inject a fixed delay on the request and/or response leg to reproduce slow-network conditions
@@ -167,7 +168,7 @@ Both default to `0` (no delay, current behavior). The delay only applies to traf
 
 ### Conditional interception
 
-By default, `--intercept-mode` pauses **every** request/response on **every** route. Each route can narrow that down with an optional method/path filter in the **Conditional Interception** section:
+Requests pause on a route when `--intercept-mode` intercepts requests globally, or when the route's **Intercept** toggle is on (see [Interception](#interception)). Each route can narrow that down with an optional method/path filter in the **Conditional Interception** section:
 
 | Field | Description |
 |---|---|
@@ -370,6 +371,7 @@ For intercepted payloads:
 
 - `Forward original`
 - `Edit and forward`
+- `Drop` — discards the request without forwarding it and closes the client connection
 
 ### Request Builder
 
@@ -465,9 +467,23 @@ When a direction is intercepted:
 
 - the payload is not forwarded immediately
 - it stays pending in memory
-- you can forward it as-is or edit it from the UI
+- you can forward it as-is, edit it, or drop it from the UI
 
 `--intercept-mode` is a global switch across all routes. Each route can further narrow it down with a **Conditional Interception** method/path filter (see [Conditional interception](#conditional-interception)) so only requests matching that filter actually pause — everything else on the route forwards automatically.
+
+### Per-route interception
+
+Each route has an **Intercept** toggle in its header. Turning it on pauses requests on that route even when `--intercept-mode` is `NONE`; the route shows an **Intercepting** badge in the sidebar while it is on. The toggle is also available from the command palette (`Toggle intercept: <route>`) and through the API:
+
+```bash
+curl -X PUT http://127.0.0.1:8080/api/routes/orders-api/intercept \
+  -H 'Content-Type: application/json' \
+  -d '{"enabled": true}'
+```
+
+The setting is stored with the route and survives restarts. It applies immediately, without rebinding the listener, and only covers the request direction.
+
+A paused request can be dropped with `POST /api/pending/{pendingId}/drop`, which discards it and closes the client connection.
 
 ## Current limitations
 

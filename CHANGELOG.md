@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+- **Per-route interception toggle** — each route has an Intercept toggle in its header, in the command palette and at `PUT /api/routes/{id}/intercept`. It pauses that route's requests at runtime even when `--intercept-mode` is `NONE`, and an Intercepting badge marks the route in the sidebar. The setting is stored with the route and survives restarts
+- **Drop an intercepted request** — a paused request can now be discarded with the new Drop action or `POST /api/pending/{id}/drop`. Before, a paused request could only be forwarded, so the client hung until someone did
+
 ## [0.6.15] - 2026-08-21
 
 ### Features

@@ -817,7 +817,8 @@ function buildInterceptItem(event, preview) {
   actions.className = 'intercept-actions';
   actions.append(
     buildPendingActionButton('secondary', 'release-pending', event.pendingId, 'Forward original'),
-    buildEditPendingButton(event)
+    buildEditPendingButton(event),
+    buildPendingActionButton('danger', 'drop-pending', event.pendingId, 'Drop')
   );
 
   item.append(top, actions);

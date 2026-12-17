@@ -2803,3 +2803,28 @@ kbd {
     background: var(--surface-3);
   }
 }
+
+/* Per-route interception */
+.intercept-toggle.is-on {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  font-weight: 600;
+}
+
+.intercept-toggle.is-on:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+.pill.intercepting {
+  display: inline-flex;
+  align-items: center;
+  padding-inline: 4px;
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 30%, transparent);
+}
+.pill.intercepting svg {
+  width: 12px;
+  height: 12px;
+}

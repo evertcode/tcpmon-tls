@@ -1,6 +1,11 @@
 package com.cafeina.tcpmon.session;
 
+import com.cafeina.tcpmon.ClientAuthMode;
 import com.cafeina.tcpmon.Direction;
+import com.cafeina.tcpmon.ListenerConfig;
+import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.TargetConfig;
+import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.util.JsonSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -44,6 +49,85 @@ class SessionStoreTest {
             assertEquals("edited", new String(forwarded.get(), StandardCharsets.UTF_8));
             assertTrue(((java.util.List<?>) store.sessionDetails(sessionId).get("pendingPayloads")).isEmpty());
         }
+    }
+
+    @Test
+    void dropsPendingPayloadAndInvokesDropCallback() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            AtomicReference<byte[]> forwarded = new AtomicReference<>();
+            java.util.concurrent.atomic.AtomicBoolean dropped = new java.util.concurrent.atomic.AtomicBoolean();
+
+            PendingPayload pending = store.addPending(
+                    sessionId,
+                    Direction.CLIENT_TO_TARGET,
+                    "original".getBytes(StandardCharsets.UTF_8),
+                    forwarded::set,
+                    () -> dropped.set(true));
+
+            assertTrue(store.dropPending(pending.pendingId()));
+            assertTrue(dropped.get());
+            assertNull(forwarded.get());
+            assertTrue(((java.util.List<?>) store.sessionDetails(sessionId).get("pendingPayloads")).isEmpty());
+            assertFalse(store.releasePending(pending.pendingId(), null));
+        }
+    }
+
+    @Test
+    void dropPendingReturnsFalseForUnknownId() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            assertFalse(store.dropPending("p-unknown"));
+        }
+    }
+
+    @Test
+    void persistsRouteInterceptEnabledAcrossRestart() throws Exception {
+        Path storeDir = tempDir.resolve("route-intercept");
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            store.insertRoute(testRoute("route-a", true));
+        }
+        try (SessionStore reloaded = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            assertTrue(reloaded.loadRoutes().getFirst().interceptEnabled());
+            reloaded.updateRoute(testRoute("route-a", false));
+        }
+        try (SessionStore reloaded = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            assertFalse(reloaded.loadRoutes().getFirst().interceptEnabled());
+        }
+    }
+
+    @Test
+    void migratesToVersion13AddingInterceptEnabled() throws Exception {
+        Path storeDir = tempDir.resolve("v12-schema");
+        Path dbPath = storeDir.resolve("sessions.db");
+        try (SessionStore ignored = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            // creates the current schema
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+             Statement statement = connection.createStatement()) {
+            statement.execute("alter table routes drop column intercept_enabled");
+            statement.execute("pragma user_version = 12");
+            statement.execute("insert into routes (id, listener_port, target_host, target_port) values ('legacy', 9000, 'backend', 443)");
+        }
+
+        try (SessionStore migrated = new SessionStore(storeDir, JsonSupport.objectMapper());
+             var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+             Statement statement = connection.createStatement()) {
+            try (ResultSet version = statement.executeQuery("pragma user_version")) {
+                assertTrue(version.next());
+                assertEquals(13, version.getInt(1));
+            }
+            RouteConfig legacy = migrated.loadRoutes().getFirst();
+            assertEquals("legacy", legacy.id());
+            assertFalse(legacy.interceptEnabled());
+        }
+    }
+
+    private static RouteConfig testRoute(String id, boolean interceptEnabled) {
+        return new RouteConfig(
+                id,
+                new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                new TargetConfig("backend", 443, TransportMode.PLAIN, null, false, true, false, null, List.of(), List.of()),
+                0, 0, null, null, List.of(), interceptEnabled);
     }
 
     @Test
@@ -384,7 +468,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(12, version.getInt(1));
+                assertEquals(13, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -403,6 +487,7 @@ class SessionStoreTest {
                 assertTrue(names.contains("response_delay_ms"));
                 assertTrue(names.contains("intercept_method"));
                 assertTrue(names.contains("intercept_path_contains"));
+                assertTrue(names.contains("intercept_enabled"));
                 assertTrue(names.contains("mock_status_code"));
                 assertTrue(names.contains("mock_headers"));
             }

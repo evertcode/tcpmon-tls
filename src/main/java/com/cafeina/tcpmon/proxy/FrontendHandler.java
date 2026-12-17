@@ -143,7 +143,8 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                     sessionId,
                     Direction.CLIENT_TO_TARGET,
                     outboundPayload,
-                    bytes -> outboundChannel.writeAndFlush(Unpooled.wrappedBuffer(bytes)));
+                    bytes -> outboundChannel.writeAndFlush(Unpooled.wrappedBuffer(bytes)),
+                    () -> context.channel().close());
             sessionStore.recordPayloadAsync(
                     sessionId,
                     Direction.CLIENT_TO_TARGET,
@@ -168,7 +169,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
     }
 
     private boolean shouldIntercept(RouteConfig liveRoute, byte[] payload) {
-        if (!config.interceptMode().intercepts(Direction.CLIENT_TO_TARGET)) {
+        if (!config.interceptMode().intercepts(Direction.CLIENT_TO_TARGET) && !liveRoute.interceptEnabled()) {
             return false;
         }
         String method = liveRoute.interceptMethod();

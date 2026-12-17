@@ -10,5 +10,11 @@ public record RouteConfig(
         int responseDelayMs,
         String interceptMethod,
         String interceptPathContains,
-        List<MockRule> mockRules) {
+        List<MockRule> mockRules,
+        boolean interceptEnabled) {
+
+    public RouteConfig withInterceptEnabled(boolean enabled) {
+        return new RouteConfig(id, listener, target, requestDelayMs, responseDelayMs,
+                interceptMethod, interceptPathContains, mockRules, enabled);
+    }
 }

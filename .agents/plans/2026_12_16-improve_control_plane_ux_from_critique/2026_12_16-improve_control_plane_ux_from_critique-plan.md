@@ -9,6 +9,16 @@ created_by:
     name: "Claude Opus"
     version: "5.5"
     reasoning_effort: "low"
+
+implemented_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.5"
+    reasoning_effort: "low"
+
+last_implementation_at: "2026-12-17T01:10:00Z"
+has_completed_all_phases: "false"
 ---
 
 # Improve the control plane UX from the Impeccable critique
@@ -130,17 +140,17 @@ Make interception usable from the UI. A route can be switched to intercept at ru
 
 #### To-do
 
-- [ ] Add `interceptEnabled` to `RouteConfig` and update every construction site (main and test code).
-- [ ] Add `migrateToVersion13`, bump `SCHEMA_VERSION` to 13, and include `intercept_enabled` in `insertRoute`, `updateRoute`, `setRouteParams` and `mapRoute`, with the `SessionStoreTest` migration and persistence tests.
-- [ ] Update `FrontendHandler.shouldIntercept` to honor `route.interceptEnabled()` with the existing filters, with the integration tests.
-- [ ] Add `onDrop` to `PendingPayload`, wire it in `FrontendHandler`, and add `SessionStore.dropPending` with its tests.
-- [ ] Add `PUT /api/routes/{id}/intercept` and `POST /api/pending/{id}/drop` to `ControlPlaneServer`, serialize `interceptEnabled` in route payloads, and add the `ControlPlaneServerTest` cases.
-- [ ] Parse and keep `interceptEnabled` in `parseRouteFromJson`, so the full `PUT /api/routes/{id}` from the route modal does not reset it.
-- [ ] Add the Intercept toggle to the route header, the "Intercepting" badge to route list items, the Drop action to the pending panel ([actions.js](../../../src/main/resources/web/js/actions.js)) and the "Toggle intercept" palette command, with `web-helpers.test.mjs` tests.
-- [ ] Rewrite the Conditional Interception note in [index.html](../../../src/main/resources/web/index.html) and add the toast copy.
-- [ ] Add a `### Features` entry to [CHANGELOG.md](../../../CHANGELOG.md) and document per-route interception and Drop in the [README.md](../../../README.md) interception section.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `interceptEnabled` to `RouteConfig` and update every construction site (main and test code).
+- [x] Add `migrateToVersion13`, bump `SCHEMA_VERSION` to 13, and include `intercept_enabled` in `insertRoute`, `updateRoute`, `setRouteParams` and `mapRoute`, with the `SessionStoreTest` migration and persistence tests.
+- [x] Update `FrontendHandler.shouldIntercept` to honor `route.interceptEnabled()` with the existing filters, with the integration tests.
+- [x] Add `onDrop` to `PendingPayload`, wire it in `FrontendHandler`, and add `SessionStore.dropPending` with its tests.
+- [x] Add `PUT /api/routes/{id}/intercept` and `POST /api/pending/{id}/drop` to `ControlPlaneServer`, serialize `interceptEnabled` in route payloads, and add the `ControlPlaneServerTest` cases.
+- [x] Parse and keep `interceptEnabled` in `parseRouteFromJson`, so the full `PUT /api/routes/{id}` from the route modal does not reset it.
+- [x] Add the Intercept toggle to the route header, the "Intercepting" badge to route list items, the Drop action to the pending panel ([actions.js](../../../src/main/resources/web/js/actions.js)) and the "Toggle intercept" palette command, with `web-helpers.test.mjs` tests.
+- [x] Rewrite the Conditional Interception note in [index.html](../../../src/main/resources/web/index.html) and add the toast copy.
+- [x] Add a `### Features` entry to [CHANGELOG.md](../../../CHANGELOG.md) and document per-route interception and Drop in the [README.md](../../../README.md) interception section.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: List/detail split pane and replay closure
 
@@ -247,6 +257,6 @@ Make traffic data the visual focus, make keyboard focus clearly visible, and fix
 
 ## ⏭️ Next step
 
-Implement Phase 1: add per-route interception with the Drop action, end to end.
+Implement Phase 2: move the route view to a list/detail split pane and close the replay loop with status, duration and an inline Request Builder response.
 
-Interception unpaused and traffic flowing, plan powered by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Paused at will, dropped on demand: interception tamed by 🐢 💨 ⏸️ (Turbotuga™, [Codely](https://codely.com)'s mascot).

@@ -405,6 +405,34 @@ async function releasePending(pendingId) {
   }
 }
 
+async function dropPending(pendingId) {
+  try {
+    await fetchJson('/api/pending/' + encodeURIComponent(pendingId) + '/drop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}'
+    });
+    setStatus('success', 'Request dropped');
+  } catch (error) {
+    setStatus('error', error.message);
+  }
+}
+
+async function toggleRouteIntercept(routeId, enabled) {
+  try {
+    const updated = await fetchJson('/api/routes/' + encodeURIComponent(routeId) + '/intercept', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    });
+    setState('proxyConfig', replaceConfigRoute(getState('proxyConfig'), updated));
+    setStatus('success', interceptToastText(routeId, Boolean(updated.interceptEnabled)));
+    renderApp({ detail: false });
+  } catch (error) {
+    setStatus('error', error.message);
+  }
+}
+
 async function submitEdited(pendingId) {
   const content = document.getElementById('payload-editor').value;
   try {

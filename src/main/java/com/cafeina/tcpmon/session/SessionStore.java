@@ -51,7 +51,7 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 12;
+    private static final int SCHEMA_VERSION = 13;
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT");
 
@@ -175,7 +175,7 @@ public final class SessionStore implements AutoCloseable {
         Instant timestamp = Instant.now();
         SessionEvent event = new SessionEvent(nextEventId(), type, timestamp, null, 0, null, null, null, null, details);
         insertEvent(sessionId, event, null);
-        if (!"PENDING_RELEASED".equals(type)) {
+        if (!"PENDING_RELEASED".equals(type) && !"PENDING_DROPPED".equals(type)) {
             publishChange(new SessionChangeEvent("session-updated", sessionId, routeIdForSession(sessionId), timestamp, type));
         }
     }
@@ -221,9 +221,13 @@ public final class SessionStore implements AutoCloseable {
     }
 
     public PendingPayload addPending(String sessionId, Direction direction, byte[] payload, Consumer<byte[]> forwarder) {
+        return addPending(sessionId, direction, payload, forwarder, () -> { });
+    }
+
+    public PendingPayload addPending(String sessionId, Direction direction, byte[] payload, Consumer<byte[]> forwarder, Runnable onDrop) {
         requireSessionExists(sessionId);
         String pendingId = "p-" + ids.incrementAndGet() + "-" + UUID.randomUUID().toString().substring(0, 8);
-        PendingPayload pendingPayload = new PendingPayload(pendingId, sessionId, direction, Instant.now(), payload, forwarder);
+        PendingPayload pendingPayload = new PendingPayload(pendingId, sessionId, direction, Instant.now(), payload, forwarder, onDrop);
         pendingPayloads.put(pendingId, pendingPayload);
         return pendingPayload;
     }
@@ -242,6 +246,26 @@ public final class SessionStore implements AutoCloseable {
                     "finalSize", finalPayload.length));
             publishChange(new SessionChangeEvent(
                     "pending-released",
+                    pendingPayload.sessionId(),
+                    routeIdForSession(pendingPayload.sessionId()),
+                    Instant.now(),
+                    pendingId));
+        });
+        return true;
+    }
+
+    public boolean dropPending(String pendingId) {
+        PendingPayload pendingPayload = pendingPayloads.remove(pendingId);
+        if (pendingPayload == null) {
+            return false;
+        }
+        pendingPayload.onDrop().run();
+        submitWrite(() -> {
+            recordLifecycle(pendingPayload.sessionId(), "PENDING_DROPPED", Map.of(
+                    "pendingId", pendingId,
+                    "droppedSize", pendingPayload.originalBytes().length));
+            publishChange(new SessionChangeEvent(
+                    "pending-dropped",
                     pendingPayload.sessionId(),
                     routeIdForSession(pendingPayload.sessionId()),
                     Instant.now(),
@@ -831,6 +855,10 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion12();
             currentVersion = 12;
         }
+        if (currentVersion < 13) {
+            migrateToVersion13();
+            currentVersion = 13;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1020,6 +1048,15 @@ public final class SessionStore implements AutoCloseable {
             // column already exists
         }
         writeSchemaVersion(11);
+    }
+
+    private void migrateToVersion13() throws SQLException {
+        try (Statement st = connection.createStatement()) {
+            st.execute("ALTER TABLE routes ADD COLUMN intercept_enabled INTEGER NOT NULL DEFAULT 0");
+        } catch (SQLException ignored) {
+            // column already exists
+        }
+        writeSchemaVersion(13);
     }
 
     private void migrateToVersion12() throws SQLException {
@@ -1867,8 +1904,8 @@ public final class SessionStore implements AutoCloseable {
                     listener_replay_tls_truststore, listener_replay_tls_truststore_password, listener_replay_tls_truststore_type,
                     request_delay_ms, response_delay_ms,
                     intercept_method, intercept_path_contains,
-                    mock_rules_json
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    mock_rules_json, intercept_enabled
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             setRouteParams(statement, route);
             statement.executeUpdate();
@@ -1896,7 +1933,7 @@ public final class SessionStore implements AutoCloseable {
                     listener_replay_tls_truststore = ?, listener_replay_tls_truststore_password = ?, listener_replay_tls_truststore_type = ?,
                     request_delay_ms = ?, response_delay_ms = ?,
                     intercept_method = ?, intercept_path_contains = ?,
-                    mock_rules_json = ?
+                    mock_rules_json = ?, intercept_enabled = ?
                 where id = ?
                 """)) {
             statement.setString(1, route.listener().host());
@@ -1922,7 +1959,8 @@ public final class SessionStore implements AutoCloseable {
             setNullableString(statement, 42, route.interceptMethod());
             setNullableString(statement, 43, route.interceptPathContains());
             statement.setString(44, writeMockRules(route.mockRules()));
-            statement.setString(45, route.id());
+            statement.setInt(45, route.interceptEnabled() ? 1 : 0);
+            statement.setString(46, route.id());
             statement.executeUpdate();
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to update route " + route.id(), exception);
@@ -1963,6 +2001,7 @@ public final class SessionStore implements AutoCloseable {
         setNullableString(statement, 43, route.interceptMethod());
         setNullableString(statement, 44, route.interceptPathContains());
         statement.setString(45, writeMockRules(route.mockRules()));
+        statement.setInt(46, route.interceptEnabled() ? 1 : 0);
     }
 
     private static void setNullableString(PreparedStatement st, int index, String value) throws SQLException {
@@ -2040,7 +2079,8 @@ public final class SessionStore implements AutoCloseable {
         return new RouteConfig(resultSet.getString("id"), listener, target,
                 resultSet.getInt("request_delay_ms"), resultSet.getInt("response_delay_ms"),
                 resultSet.getString("intercept_method"), resultSet.getString("intercept_path_contains"),
-                readMockRules(resultSet.getString("mock_rules_json")));
+                readMockRules(resultSet.getString("mock_rules_json")),
+                resultSet.getInt("intercept_enabled") == 1);
     }
 
     private TlsMaterial readTlsMaterial(ResultSet rs, String prefix) throws SQLException {

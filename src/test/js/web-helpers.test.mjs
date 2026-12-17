@@ -1218,7 +1218,7 @@ test('filterPaletteCommands matches on the command label', () => {
 
   assert.deepEqual(
     Array.from(ctx.filterPaletteCommands(commands, 'payments'), command => command.label),
-    ['Open route: payments-api']
+    ['Open route: payments-api', 'Toggle intercept: payments-api']
   );
   // The match ignores case and surrounding blanks.
   assert.deepEqual(
@@ -1228,4 +1228,59 @@ test('filterPaletteCommands matches on the command label', () => {
   assert.equal(ctx.filterPaletteCommands(commands, '').length, commands.length);
   assert.equal(ctx.filterPaletteCommands(commands, 'no-such-command').length, 0);
   assert.equal(ctx.filterPaletteCommands(null, 'x').length, 0);
+});
+
+test('buildInterceptToggle reflects enabled state', () => {
+  const ctx = loadWebHelpers();
+
+  const off = ctx.buildInterceptToggle('route-a', false);
+  assert.equal(off.dataset.action, 'toggle-route-intercept');
+  assert.equal(off.dataset.routeId, 'route-a');
+  assert.equal(off.dataset.enabled, 'false');
+  assert.equal(off.attributes['aria-pressed'], 'false');
+  assert.equal(off.querySelector('.button-label').textContent, 'Intercept');
+  assert.ok(!String(off.className).includes('is-on'));
+
+  const on = ctx.buildInterceptToggle('route-a', true);
+  assert.equal(on.dataset.enabled, 'true');
+  assert.equal(on.attributes['aria-pressed'], 'true');
+  assert.equal(on.querySelector('.button-label').textContent, 'Intercepting');
+  assert.ok(String(on.className).includes('is-on'));
+
+  assert.equal(ctx.interceptToastText('route-a', true), 'Intercept on for route-a');
+  assert.equal(ctx.interceptToastText('route-a', false), 'Intercept off for route-a');
+
+  const config = { interceptMode: 'NONE', routes: [{ id: 'route-a', interceptEnabled: false }, { id: 'route-b' }] };
+  const updated = ctx.replaceConfigRoute(config, { id: 'route-a', interceptEnabled: true });
+  assert.equal(updated.routes[0].interceptEnabled, true);
+  assert.equal(updated.routes[1].id, 'route-b');
+  assert.equal(config.routes[0].interceptEnabled, false);
+  assert.equal(ctx.isRouteInterceptEnabled('route-a', updated), true);
+  assert.equal(ctx.isRouteInterceptEnabled('route-b', updated), false);
+});
+
+test('buildRouteListItem shows Intercepting badge when enabled', () => {
+  const ctx = loadWebHelpers();
+  const route = { routeId: 'route-a', sessions: [], status: 'closed', requestCount: 0 };
+
+  ctx.patchState({ proxyConfig: { routes: [{ id: 'route-a', interceptEnabled: false }] } });
+  assert.equal(ctx.buildRouteListItem(route, 'route-a').querySelector('.pill.intercepting'), null);
+
+  ctx.patchState({ proxyConfig: { routes: [{ id: 'route-a', interceptEnabled: true }] } });
+  const badge = ctx.buildRouteListItem(route, 'route-a').querySelector('.pill.intercepting');
+  assert.ok(badge);
+  assert.equal(badge.attributes['aria-label'], 'Intercepting');
+  assert.ok(badge.querySelector('svg'));
+});
+
+test('palette includes Toggle intercept command per route', () => {
+  const ctx = loadWebHelpers();
+  const commands = ctx.buildPaletteCommands({
+    proxyConfig: { routes: [{ id: 'route-a', interceptEnabled: true }, { id: 'route-b' }] }
+  });
+  const toggles = commands.filter(command => command.id.startsWith('toggle-intercept:'));
+  assert.deepEqual(Array.from(toggles, command => command.label),
+    ['Toggle intercept: route-a', 'Toggle intercept: route-b']);
+  assert.deepEqual(Array.from(toggles, command => command.hint), ['Intercepting', 'Intercept']);
+  assert.ok(toggles.every(command => typeof command.run === 'function'));
 });

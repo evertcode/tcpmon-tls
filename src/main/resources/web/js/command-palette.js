@@ -65,6 +65,14 @@ function buildPaletteCommands(state = {}) {
       }
     });
   }
+  for (const route of routes) {
+    commands.push({
+      id: 'toggle-intercept:' + route.id,
+      label: 'Toggle intercept: ' + route.id,
+      hint: route.interceptEnabled ? 'Intercepting' : 'Intercept',
+      run: () => toggleRouteIntercept(route.id, !route.interceptEnabled)
+    });
+  }
   return commands;
 }
 

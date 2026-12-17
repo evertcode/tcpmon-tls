@@ -459,6 +459,12 @@ function bindUiEvents() {
       case 'release-pending':
         await releasePending(actionEl.dataset.pendingId);
         break;
+      case 'drop-pending':
+        await dropPending(actionEl.dataset.pendingId);
+        break;
+      case 'toggle-route-intercept':
+        await toggleRouteIntercept(actionEl.dataset.routeId, actionEl.dataset.enabled !== 'true');
+        break;
       case 'show-edit-pending':
         showEdit(
           actionEl.dataset.pendingId,
@@ -734,6 +740,7 @@ async function connectEventStream() {
   nextEventSource.addEventListener('session-updated', handleSessionChange);
   nextEventSource.addEventListener('session-closed', handleSessionChange);
   nextEventSource.addEventListener('pending-released', handleSessionChange);
+  nextEventSource.addEventListener('pending-dropped', handleSessionChange);
 }
 
 async function handleSessionChange(event) {
@@ -758,7 +765,8 @@ async function handleSessionChange(event) {
     }
     return;
   }
-  if (payload.type === 'pending-released') {
+  if (payload.type === 'pending-released' || payload.type === 'pending-dropped') {
+    scheduleListRefresh();
     if (affectsActiveSession) {
       scheduleDetailRefresh();
     }
