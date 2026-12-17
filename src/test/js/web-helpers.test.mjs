@@ -312,6 +312,7 @@ function createBrowserLikeContext() {
     },
     clearInterval,
     URL,
+    URLSearchParams,
     Blob,
     atob,
     TextDecoder,
@@ -2019,4 +2020,60 @@ test('app.css has no side-tab inset shadows on request rows and stops pulse anim
   assert.match(css, /::selection\s*\{/);
   assert.match(css, /caret-color:\s*var\(--accent\)/);
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[\s\S]*\.connection-dot\.live[\s\S]*\.pill\.pending-alarm[\s\S]*animation:\s*none/);
+});
+
+test('loadSessionDetails clears loading overlay and shows retry state on error', async () => {
+  const ctx = loadWebHelpers();
+  ctx.fetchJson = async () => {
+    throw new Error('upstream timeout');
+  };
+  await ctx.loadSessionDetails('session-err');
+  const payloads = ctx.document.getElementById('payloads');
+  assert.equal(payloads.classList.contains('loading-overlay'), false);
+  const errorState = payloads.querySelector('.error-state');
+  assert.ok(errorState, 'expected error state in payloads pane');
+  assert.match(errorState.textContent, /Could not load request details: upstream timeout/);
+  assert.ok(errorState.querySelector('button'), 'expected Retry button');
+});
+
+test('route header exposes edit, duplicate and delete actions for narrow viewports', () => {
+  const ctx = loadWebHelpers();
+  const actions = ctx.buildRouteHeaderActions('orders-api', 0, true);
+  const editBtn = actions.querySelector('[data-action="edit-route"]');
+  const dupBtn = actions.querySelector('[data-action="duplicate-route"]');
+  const delBtn = actions.querySelector('[data-action="delete-route"]');
+  assert.ok(editBtn);
+  assert.ok(dupBtn);
+  assert.ok(delBtn);
+  assert.equal(editBtn.dataset.routeId, 'orders-api');
+  assert.equal(dupBtn.dataset.routeId, 'orders-api');
+  assert.equal(delBtn.dataset.routeId, 'orders-api');
+});
+
+test('topbar exposes command palette and shortcuts triggers', () => {
+  const ctx = loadWebHelpers();
+  ctx.renderConfigButton();
+  const topbar = ctx.document.getElementById('topbar-config');
+  const paletteBtn = topbar.querySelector('[data-action="open-command-palette"]');
+  const shortcutsBtn = topbar.querySelector('[data-action="open-shortcuts-dialog"]');
+  assert.ok(paletteBtn, 'expected command palette trigger in topbar');
+  assert.ok(shortcutsBtn, 'expected shortcuts trigger in topbar');
+  assert.equal(shortcutsBtn.textContent, '?');
+});
+
+test('request table and overview error states include the failure reason', async () => {
+  const ctx = loadWebHelpers();
+  ctx.fetchJson = async () => {
+    throw new Error('503 Service Unavailable');
+  };
+
+  await assert.rejects(() => ctx.loadRequestsPage('api', null, false));
+  const tableError = ctx.document.getElementById('request-table').querySelector('.error-state');
+  assert.ok(tableError);
+  assert.match(tableError.textContent, /Could not load requests: 503 Service Unavailable/);
+
+  await assert.rejects(() => ctx.loadOverview());
+  const overviewError = ctx.document.getElementById('overview').querySelector('.error-state');
+  assert.ok(overviewError);
+  assert.match(overviewError.textContent, /Could not load overview: 503 Service Unavailable/);
 });

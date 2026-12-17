@@ -115,8 +115,9 @@ async function loadRequestsPage(routeId, cursor, resetStack) {
   } catch (error) {
     const container = document.getElementById('request-table');
     if (container) {
+      const reason = error && error.message ? error.message : 'Unexpected error';
       container.replaceChildren(buildErrorState(
-        'Could not load this data.',
+        `Could not load requests: ${reason}`,
         'Retry',
         () => loadRequestsPage(routeId, cursor, resetStack)
       ));

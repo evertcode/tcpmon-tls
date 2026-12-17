@@ -17,7 +17,7 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T15:47:23Z"
+last_implementation_at: "2026-12-17T15:52:48Z"
 has_completed_all_phases: "false"
 ---
 
@@ -126,14 +126,14 @@ Fix state/error reliability bugs, ensure route management works at every viewpor
 
 **To-do**
 
-- [ ] Update `setStatus()` in [app.js](../../../src/main/resources/web/js/app.js) to call `renderBanner()` directly without refetching session details.
-- [ ] Add `try/catch/finally` error/retry recovery to `loadSessionDetails()` in [details.js](../../../src/main/resources/web/js/details.js), surface `error.message` in [sessions.js](../../../src/main/resources/web/js/sessions.js) and [overview.js](../../../src/main/resources/web/js/overview.js), and add a working `Retry` (`resync-view`) button to the SSE error banner in [app.js](../../../src/main/resources/web/js/app.js).
-- [ ] Add route `Edit`, `Duplicate`, and `Delete` controls to `buildRouteHeaderActions()` in [routes.js](../../../src/main/resources/web/js/routes.js) and refactor `.route-actions` in [app.css](../../../src/main/resources/web/styles/app.css) so it never overlaps `.route-row-side` metadata.
-- [ ] Wire `closeOpenPayloadMenus()` on outside click, item click, and `Escape`, and add visible `⌘K` and `?` topbar triggers in [routes.js](../../../src/main/resources/web/js/routes.js) and [app.js](../../../src/main/resources/web/js/app.js).
-- [ ] Add the Phase 2 web tests to [web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs).
-- [ ] Add a [CHANGELOG.md](../../../CHANGELOG.md) entry under `[Unreleased]`.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Update `setStatus()` in [app.js](../../../src/main/resources/web/js/app.js) to call `renderBanner()` directly without refetching session details.
+- [x] Add `try/catch/finally` error/retry recovery to `loadSessionDetails()` in [details.js](../../../src/main/resources/web/js/details.js), surface `error.message` in [sessions.js](../../../src/main/resources/web/js/sessions.js) and [overview.js](../../../src/main/resources/web/js/overview.js), and add a working `Retry` (`resync-view`) button to the SSE error banner in [app.js](../../../src/main/resources/web/js/app.js).
+- [x] Add route `Edit`, `Duplicate`, and `Delete` controls to `buildRouteHeaderActions()` in [routes.js](../../../src/main/resources/web/js/routes.js) and refactor `.route-actions` in [app.css](../../../src/main/resources/web/styles/app.css) so it never overlaps `.route-row-side` metadata.
+- [x] Wire `closeOpenPayloadMenus()` on outside click, item click, and `Escape`, and add visible `⌘K` and `?` topbar triggers in [routes.js](../../../src/main/resources/web/js/routes.js) and [app.js](../../../src/main/resources/web/js/app.js).
+- [x] Add the Phase 2 web tests to [web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs).
+- [x] Add a [CHANGELOG.md](../../../CHANGELOG.md) entry under `[Unreleased]`.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: In-app dialogs, accessible forms and final Impeccable re-critique
 
@@ -169,6 +169,6 @@ Replace native browser dialogs (`window.prompt` / `alert`), fix modal focus mana
 
 ## ⏭️ Next step
 
-Implement Phase 2: Reliability, responsive route CRUD and topbar discoverability.
+Implement Phase 3: In-app dialogs, accessible forms and final Impeccable re-critique.
 
-Surfaces polished and AI slop swept away thanks to [Codely](https://codely.com) AI tooling. 🎨 🐢 💨
+Errors recovered and shortcuts surfaced thanks to [Codely](https://codely.com) AI tooling. 🛠️ 🎨 🐢 💨

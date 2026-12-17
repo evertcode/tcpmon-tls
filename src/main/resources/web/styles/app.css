@@ -1807,18 +1807,13 @@ pre {
 .route-actions {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-1);
-  opacity: 0;
+  gap: 2px;
+  opacity: 0.65;
   transition: opacity .15s, background-color .15s;
-  position: absolute;
-  top: 50%;
-  right: 6px;
-  transform: translateY(-50%);
-  z-index: 2;
-  padding: 3px;
+  padding: 2px;
   border-radius: var(--radius-md);
 }
-.route-row:hover .route-actions { opacity:1; }
+.route-row:hover .route-actions { opacity: 1; }
 .route-action-btn { min-height:0; padding:2px 6px; border-radius: var(--radius-xs); font-size: var(--text-xs); line-height:1.4; }
 .add-route-btn { min-height:24px; padding: 2px var(--space-2); font-size: var(--text-md); }
 [role="button"]:focus-visible { outline:2px solid var(--focus-ring); outline-offset:2px; }
@@ -1931,6 +1926,17 @@ tr.session-entry:focus-visible {
   color: var(--text);
   font-weight: 600;
   letter-spacing: 0;
+}
+
+.route-header-crud {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.topbar-shortcut-btn {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
 }
 
 .route-row-side {

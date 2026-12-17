@@ -515,11 +515,29 @@ function renderConfigButton() {
   themeSelect.value = currentPreference;
   themeCluster.append(themeLabel, themeSelect);
 
+  const paletteBtn = document.createElement('button');
+  paletteBtn.type = 'button';
+  paletteBtn.className = 'utility topbar-shortcut-btn';
+  paletteBtn.dataset.action = 'open-command-palette';
+  const modLabel = typeof platformModifierLabel === 'function' ? platformModifierLabel() : 'Ctrl';
+  const paletteLabel = modLabel === '\u2318' ? '\u2318K' : 'Ctrl K';
+  paletteBtn.title = `Command palette (${paletteLabel})`;
+  paletteBtn.setAttribute('aria-label', `Open command palette (${paletteLabel})`);
+  setButtonContent(paletteBtn, paletteLabel, 'command');
+
+  const shortcutsBtn = document.createElement('button');
+  shortcutsBtn.type = 'button';
+  shortcutsBtn.className = 'utility topbar-shortcut-btn';
+  shortcutsBtn.dataset.action = 'open-shortcuts-dialog';
+  shortcutsBtn.title = 'Keyboard shortcuts (?)';
+  shortcutsBtn.setAttribute('aria-label', 'Keyboard shortcuts');
+  shortcutsBtn.textContent = '?';
+
   const button = document.createElement('button');
   button.className = 'utility';
   button.dataset.action = 'toggle-config-panel';
   setButtonContent(button, 'Config', 'settings');
-  wrap.append(viewSwitch, themeCluster, button);
+  wrap.append(viewSwitch, themeCluster, paletteBtn, shortcutsBtn, button);
   el.replaceChildren(wrap);
 }
 
@@ -832,6 +850,15 @@ function buildRouteHeaderActions(routeId, pending, showExport) {
     setButtonContent(exportButton, 'Export HAR', 'download');
     actions.appendChild(exportButton);
   }
+
+  const routeCrud = document.createElement('div');
+  routeCrud.className = 'route-header-crud';
+  routeCrud.append(
+    buildRouteActionButton('edit-route', routeId, 'Edit route', 'edit'),
+    buildRouteActionButton('duplicate-route', routeId, 'Duplicate route', 'copy'),
+    buildRouteActionButton('delete-route', routeId, 'Delete route', 'trash', 'route-action-delete')
+  );
+  actions.appendChild(routeCrud);
 
   return actions;
 }

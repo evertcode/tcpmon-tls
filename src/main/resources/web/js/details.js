@@ -6,23 +6,35 @@ async function loadSessionDetails(sessionId) {
     }
     payloadsEl.classList.add('loading-overlay');
   }
-  const data = await fetchJson('/api/sessions/' + sessionId);
-  setState('lastLoadedSession', data);
-  if (getState('activeSession') === sessionId) {
-    renderRouteHeader();
+  try {
+    const data = await fetchJson('/api/sessions/' + sessionId);
+    setState('lastLoadedSession', data);
+    if (getState('activeSession') === sessionId) {
+      renderRouteHeader();
+    }
+    const exchanges = data.exchanges || [];
+    const activeExchangeIndex = getState('activeExchangeIndex');
+    if (activeExchangeIndex >= exchanges.length) {
+      setState('activeExchangeIndex', 0);
+    }
+    const selectedExchangeIndex = getState('activeExchangeIndex');
+    const activeExchange = exchanges[selectedExchangeIndex] || {};
+    await hydrateExchangeBodies(data, activeExchange, selectedExchangeIndex);
+    renderInterceptPanel(data);
+    renderPayloads(activeExchange, data);
+    renderEventsAndEditor(data);
+  } catch (error) {
+    if (payloadsEl) {
+      const reason = error && error.message ? error.message : 'Unexpected error';
+      payloadsEl.replaceChildren(buildErrorState(
+        `Could not load request details: ${reason}`,
+        'Retry',
+        () => loadSessionDetails(sessionId)
+      ));
+    }
+  } finally {
+    if (payloadsEl) payloadsEl.classList.remove('loading-overlay');
   }
-  if (payloadsEl) payloadsEl.classList.remove('loading-overlay');
-  const exchanges = data.exchanges || [];
-  const activeExchangeIndex = getState('activeExchangeIndex');
-  if (activeExchangeIndex >= exchanges.length) {
-    setState('activeExchangeIndex', 0);
-  }
-  const selectedExchangeIndex = getState('activeExchangeIndex');
-  const activeExchange = exchanges[selectedExchangeIndex] || {};
-  await hydrateExchangeBodies(data, activeExchange, selectedExchangeIndex);
-  renderInterceptPanel(data);
-  renderPayloads(activeExchange, data);
-  renderEventsAndEditor(data);
 }
 
 async function hydrateExchangeBodies(session, exchange, exchangeIndex) {

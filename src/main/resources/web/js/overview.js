@@ -60,7 +60,8 @@ async function loadOverview() {
     renderOverview();
   } catch (error) {
     if (container) {
-      container.replaceChildren(buildErrorState('Could not load this data.', 'Retry', () => loadOverview()));
+      const reason = error && error.message ? error.message : 'Unexpected error';
+      container.replaceChildren(buildErrorState(`Could not load overview: ${reason}`, 'Retry', () => loadOverview()));
     }
     throw error;
   } finally {

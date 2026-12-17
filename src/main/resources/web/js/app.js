@@ -14,7 +14,18 @@ function renderBanner() {
   if (streamMessage) {
     const banner = document.createElement('div');
     banner.className = `banner ${streamMessage.type}`;
-    banner.textContent = streamMessage.text;
+    const textEl = document.createElement('span');
+    textEl.className = 'banner-text';
+    textEl.textContent = streamMessage.text;
+    banner.appendChild(textEl);
+    if (streamMessage.retryAction) {
+      const retryBtn = document.createElement('button');
+      retryBtn.type = 'button';
+      retryBtn.className = 'utility';
+      retryBtn.dataset.action = 'resync-view';
+      retryBtn.textContent = 'Retry';
+      banner.appendChild(retryBtn);
+    }
     fragments.push(banner);
   }
   if (statusMessage) {
@@ -29,6 +40,25 @@ function renderBanner() {
     return;
   }
   el.replaceChildren(...fragments);
+}
+
+function closeOpenPayloadMenus(exceptEl = null) {
+  document.querySelectorAll('details.payload-actions-menu[open]').forEach(menu => {
+    if (menu !== exceptEl) {
+      menu.removeAttribute('open');
+      menu.open = false;
+    }
+  });
+}
+
+async function resyncCurrentView() {
+  setState('streamMessage', null);
+  renderBanner();
+  if (getState('activeView') === 'overview') {
+    await loadOverview();
+    return;
+  }
+  await refreshSessionsView(false, true);
 }
 
 function applyActiveView() {
@@ -384,10 +414,28 @@ function bindUiEvents() {
   }
 
   document.addEventListener('click', async event => {
+    const insideMenu = event.target.closest('details.payload-actions-menu');
+    const clickedMenuItem = event.target.closest('.payload-menu-item');
+    if (clickedMenuItem) {
+      closeOpenPayloadMenus();
+    } else if (!insideMenu) {
+      closeOpenPayloadMenus();
+    } else {
+      closeOpenPayloadMenus(insideMenu);
+    }
     const actionEl = event.target.closest('[data-action]');
     if (!actionEl) return;
     const { action } = actionEl.dataset;
     switch (action) {
+      case 'resync-view':
+        await resyncCurrentView();
+        break;
+      case 'open-command-palette':
+        openCommandPalette();
+        break;
+      case 'open-shortcuts-dialog':
+        openShortcutsDialog();
+        break;
       case 'show-view':
         setActiveView(actionEl.dataset.view);
         break;
@@ -615,6 +663,8 @@ function bindUiEvents() {
         } else if (modal.id === 'shortcuts-modal') {
           closeShortcutsDialog();
         }
+      } else {
+        closeOpenPayloadMenus();
       }
     }
     if (event.key === 'Tab' && modal) {
@@ -715,12 +765,7 @@ function trapModalFocus(event, modal) {
 function setStatus(type, text) {
   clearBannerTimer();
   setState('statusMessage', { type, text });
-  const activeSession = getState('activeSession');
-  renderApp({
-    list: false,
-    subtitle: false,
-    detail: Boolean(activeSession)
-  });
+  renderBanner();
   const delay = statusDismissDelay(type);
   if (delay > 0) {
     setState('statusMessageDismissTimer', setTimeout(() => {
@@ -859,8 +904,8 @@ function scheduleDetailRefresh() {
     try {
       await loadSessionDetails(activeSession);
     } catch (error) {
-      setState('streamMessage', { type: 'info', text: 'Live update received, but refresh failed. Use Refresh to resync.' });
-      renderApp({ list: false, subtitle: false, detail: false });
+      setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
+      renderBanner();
     } finally {
       setState('detailRefreshInFlight', false);
     }
@@ -894,8 +939,8 @@ function scheduleListRefresh() {
     try {
       await refreshSessionsView(true, false);
     } catch (error) {
-      setState('streamMessage', { type: 'info', text: 'Live update received, but refresh failed. Use Refresh to resync.' });
-      renderApp({ list: false, subtitle: false, detail: false });
+      setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
+      renderBanner();
     } finally {
       setState('listRefreshInFlight', false);
     }
@@ -933,8 +978,8 @@ function scheduleRequestTableRefresh() {
         renderRequestTable();
       }
     } catch (error) {
-      setState('streamMessage', { type: 'info', text: 'Live update received, but refresh failed. Use Refresh to resync.' });
-      renderApp({ list: false, subtitle: false, detail: false });
+      setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
+      renderBanner();
     } finally {
       setState('requestTableRefreshInFlight', false);
     }
