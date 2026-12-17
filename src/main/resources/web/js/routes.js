@@ -1041,8 +1041,9 @@ function buildSessionNotesSection(notes) {
   section.className = 'session-notes';
   section.id = 'session-notes';
 
-  const label = document.createElement('span');
+  const label = document.createElement('label');
   label.className = 'label';
+  label.setAttribute('for', 'session-notes-input');
   label.textContent = 'Notes';
 
   const textarea = document.createElement('textarea');

@@ -276,6 +276,30 @@ function bindUiEvents() {
   const confirmModalCancelBtn = document.getElementById('confirm-modal-cancel-btn');
   if (confirmModalCancelBtn) confirmModalCancelBtn.addEventListener('click', () => closeConfirmModal());
 
+  const authTokenModal = document.getElementById('auth-token-modal');
+  if (authTokenModal) {
+    authTokenModal.addEventListener('click', event => {
+      if (event.target === authTokenModal) {
+        cancelAuthTokenModal();
+      }
+    });
+  }
+  const authTokenCloseBtn = document.getElementById('auth-token-close-btn');
+  if (authTokenCloseBtn) authTokenCloseBtn.addEventListener('click', () => cancelAuthTokenModal());
+  const authTokenCancelBtn = document.getElementById('auth-token-cancel-btn');
+  if (authTokenCancelBtn) authTokenCancelBtn.addEventListener('click', () => cancelAuthTokenModal());
+  const authTokenSubmitBtn = document.getElementById('auth-token-submit-btn');
+  if (authTokenSubmitBtn) authTokenSubmitBtn.addEventListener('click', () => submitAuthTokenModal());
+  const authTokenInput = document.getElementById('auth-token-input');
+  if (authTokenInput) {
+    authTokenInput.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        submitAuthTokenModal();
+      }
+    });
+  }
+
   const bodyViewModal = document.getElementById('body-view-modal');
   if (bodyViewModal) {
     bodyViewModal.addEventListener('click', event => {
@@ -436,6 +460,14 @@ function bindUiEvents() {
       case 'open-shortcuts-dialog':
         openShortcutsDialog();
         break;
+      case 'cancel-edit-pending': {
+        const editor = document.getElementById('editor');
+        if (editor) {
+          delete editor.dataset.pendingId;
+          editor.replaceChildren();
+        }
+        break;
+      }
       case 'show-view':
         setActiveView(actionEl.dataset.view);
         break;
@@ -662,6 +694,8 @@ function bindUiEvents() {
           closeCommandPalette();
         } else if (modal.id === 'shortcuts-modal') {
           closeShortcutsDialog();
+        } else if (modal.id === 'auth-token-modal') {
+          cancelAuthTokenModal();
         }
       } else {
         closeOpenPayloadMenus();

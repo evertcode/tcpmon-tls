@@ -50,7 +50,7 @@
               <button id="import-har-btn" class="utility add-route-btn" title="Import HAR" data-icon="upload" data-icon-label="Import"></button>
               <button id="add-route-btn" class="utility add-route-btn" title="Add route" data-icon="plus" data-icon-label="Add route"></button>
             </div>
-            <input type="file" id="har-import-file-input" accept=".har,application/json" style="display:none;">
+            <input type="file" id="har-import-file-input" aria-label="Import HAR file" accept=".har,application/json" style="display:none;">
           </div>
         </div>
         <div class="sidebar-section route-search-section">
@@ -87,7 +87,7 @@
     </div>
   </div>
 
-  <div id="route-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="route-modal-title">
+  <div id="route-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="route-modal-title" aria-hidden="true">
     <div class="modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
@@ -463,7 +463,7 @@
             <div class="form-group"><label for="replay-edit-version">Version</label><input type="text" id="replay-edit-version" placeholder="HTTP/1.1"></div>
           </div>
           <div class="form-group">
-            <label>Headers</label>
+            <span class="field-group-label">Headers</span>
             <div id="replay-edit-headers-list" class="header-pairs-list"></div>
             <button type="button" class="utility" data-action="add-header-row" data-target="replay-edit-headers-list" data-icon="plus" data-icon-label="Add header"></button>
           </div>
@@ -515,7 +515,7 @@
             <div class="form-group"><label for="rb-version">Version</label><input type="text" id="rb-version" placeholder="HTTP/1.1"></div>
           </div>
           <div class="form-group">
-            <label>Headers</label>
+            <span class="field-group-label">Headers</span>
             <div id="rb-headers-list" class="header-pairs-list"></div>
             <button type="button" class="utility" data-action="add-header-row" data-target="rb-headers-list" data-icon="plus" data-icon-label="Add header"></button>
           </div>
@@ -580,6 +580,25 @@
           <dt><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Reorder route</dd>
           <dt><kbd>/</kbd></dt><dd>Focus request filter</dd>
         </dl>
+      </div>
+    </div>
+  </div>
+
+  <div id="auth-token-modal" class="modal-overlay confirm-modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="auth-token-modal-title" aria-hidden="true">
+    <div class="modal-box confirm-modal-box">
+      <div class="modal-hdr">
+        <strong id="auth-token-modal-title">Sign in to control plane</strong>
+        <button id="auth-token-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label for="auth-token-input">API token</label>
+          <input type="password" id="auth-token-input" autocomplete="current-password" placeholder="Enter control plane API token">
+        </div>
+        <div class="modal-actions">
+          <button id="auth-token-cancel-btn" type="button" class="secondary">Cancel</button>
+          <button id="auth-token-submit-btn" type="button" class="primary">Sign in</button>
+        </div>
       </div>
     </div>
   </div>

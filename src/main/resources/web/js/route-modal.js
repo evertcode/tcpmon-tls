@@ -126,7 +126,7 @@ function updateBehaviorTabIndicator() {
 
 let mockRuleSeq = 0;
 
-function buildMockRuleField(type, className, labelText, placeholder, value) {
+function buildMockRuleField(type, className, labelText, placeholder, value, fieldId = '') {
   const group = document.createElement('div');
   group.className = 'form-group';
   const label = document.createElement('label');
@@ -134,6 +134,10 @@ function buildMockRuleField(type, className, labelText, placeholder, value) {
   const input = document.createElement('input');
   input.type = type;
   input.className = className;
+  if (fieldId) {
+    input.id = fieldId;
+    label.setAttribute('for', fieldId);
+  }
   if (placeholder) input.placeholder = placeholder;
   if (type === 'number') {
     input.min = '100';
@@ -170,16 +174,18 @@ function createMockRuleCard(rule = {}) {
   const row = document.createElement('div');
   row.className = 'form-row-3';
   row.append(
-    buildMockRuleField('number', 'mock-rule-status', 'Status code', '200', rule.statusCode || ''),
-    buildMockRuleField('text', 'mock-rule-method', 'Method', 'any method', rule.method || ''),
-    buildMockRuleField('text', 'mock-rule-path', 'Path contains', 'any path', rule.pathContains || '')
+    buildMockRuleField('number', 'mock-rule-status', 'Status code', '200', rule.statusCode || '', `rm-mock-rule-status-${ruleId}`),
+    buildMockRuleField('text', 'mock-rule-method', 'Method', 'any method', rule.method || '', `rm-mock-rule-method-${ruleId}`),
+    buildMockRuleField('text', 'mock-rule-path', 'Path contains', 'any path', rule.pathContains || '', `rm-mock-rule-path-${ruleId}`)
   );
 
   const headersGroup = document.createElement('div');
   headersGroup.className = 'form-group';
   const headersLabel = document.createElement('label');
   headersLabel.textContent = 'Headers (Name: Value per line)';
+  headersLabel.setAttribute('for', `rm-mock-rule-headers-${ruleId}`);
   const headersTextarea = document.createElement('textarea');
+  headersTextarea.id = `rm-mock-rule-headers-${ruleId}`;
   headersTextarea.className = 'mock-rule-headers';
   headersTextarea.rows = 3;
   headersTextarea.placeholder = 'Content-Type: application/json';
@@ -192,6 +198,7 @@ function createMockRuleCard(rule = {}) {
   bodyHdr.className = 'body-field-hdr';
   const bodyLabel = document.createElement('label');
   bodyLabel.textContent = 'Body';
+  bodyLabel.setAttribute('for', `rm-mock-rule-body-${ruleId}`);
   const bodyTextarea = document.createElement('textarea');
   bodyTextarea.id = `rm-mock-rule-body-${ruleId}`;
   bodyTextarea.className = 'mock-rule-body';
@@ -498,7 +505,7 @@ function openEditRouteModal(routeId) {
   const proxyConfig = getState('proxyConfig');
   const route = proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeId);
   if (!route) {
-    alert('Route config not loaded yet. Try clicking Config first.');
+    setStatus('error', 'Route configuration is still loading. Try again in a moment.');
     return;
   }
   routeModalMode = 'edit';
@@ -515,14 +522,14 @@ function openEditRouteModal(routeId) {
   updateRouteModalSummary();
   routeModalOpenerEl = document.activeElement;
   showRouteModal();
-  setTimeout(() => document.getElementById('rm-id').focus(), 50);
+  setTimeout(() => document.getElementById('rm-listener-host')?.focus(), 50);
 }
 
 function openDuplicateRouteModal(routeId) {
   const proxyConfig = getState('proxyConfig');
   const route = proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeId);
   if (!route) {
-    alert('Route config not loaded yet. Try clicking Config first.');
+    setStatus('error', 'Route configuration is still loading. Try again in a moment.');
     return;
   }
   routeModalMode = 'add';

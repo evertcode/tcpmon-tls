@@ -86,11 +86,13 @@ function buildHeaderPairRow(name = '', value = '') {
   nameInput.type = 'text';
   nameInput.className = 'header-pair-name';
   nameInput.placeholder = 'Name';
+  nameInput.setAttribute('aria-label', 'Header name');
   nameInput.value = name;
   const valueInput = document.createElement('input');
   valueInput.type = 'text';
   valueInput.className = 'header-pair-value';
   valueInput.placeholder = 'Value';
+  valueInput.setAttribute('aria-label', 'Header value');
   valueInput.value = value;
   const removeBtn = document.createElement('button');
   removeBtn.type = 'button';

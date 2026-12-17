@@ -17,8 +17,8 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T15:52:48Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-17T15:59:36Z"
+has_completed_all_phases: "true"
 ---
 
 # Eliminate control plane AI-slop tells and harden UX craft
@@ -158,17 +158,17 @@ Replace native browser dialogs (`window.prompt` / `alert`), fix modal focus mana
 
 **To-do**
 
-- [ ] Add `#auth-token-modal` to [index.html](../../../src/main/resources/web/index.html), implement `requestAuthTokenModal()` in [api.js](../../../src/main/resources/web/js/api.js) replacing `window.prompt()`, and replace `alert()` in [route-modal.js](../../../src/main/resources/web/js/route-modal.js).
-- [ ] Fix `openEditRouteModal()` focus target (`#rm-listener-host`), restore opener focus in [har-import-modal.js](../../../src/main/resources/web/js/har-import-modal.js), add initial `aria-hidden="true"` to `#route-modal`, and fix `#har-import-file-input` and orphaned `<label>Headers</label>` in [index.html](../../../src/main/resources/web/index.html).
-- [ ] Add `Cancel` (`cancel-edit-pending`), accessible labels, and guarded `atob()` to the pending payload editors in [actions.js](../../../src/main/resources/web/js/actions.js), and wire programmatic labels in [utils.js](../../../src/main/resources/web/js/utils.js), [route-modal.js](../../../src/main/resources/web/js/route-modal.js), [routes.js](../../../src/main/resources/web/js/routes.js), and [details.js](../../../src/main/resources/web/js/details.js).
-- [ ] Add the Phase 3 web tests to [web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs).
-- [ ] Add a [CHANGELOG.md](../../../CHANGELOG.md) entry under `[Unreleased]`.
-- [ ] Run an isolated dual-agent Impeccable re-critique and compare the score and detector findings against the 25/40 baseline.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `#auth-token-modal` to [index.html](../../../src/main/resources/web/index.html), implement `requestAuthTokenModal()` in [api.js](../../../src/main/resources/web/js/api.js) replacing `window.prompt()`, and replace `alert()` in [route-modal.js](../../../src/main/resources/web/js/route-modal.js).
+- [x] Fix `openEditRouteModal()` focus target (`#rm-listener-host`), restore opener focus in [har-import-modal.js](../../../src/main/resources/web/js/har-import-modal.js), add initial `aria-hidden="true"` to `#route-modal`, and fix `#har-import-file-input` and orphaned `<label>Headers</label>` in [index.html](../../../src/main/resources/web/index.html).
+- [x] Add `Cancel` (`cancel-edit-pending`), accessible labels, and guarded `atob()` to the pending payload editors in [actions.js](../../../src/main/resources/web/js/actions.js), and wire programmatic labels in [utils.js](../../../src/main/resources/web/js/utils.js), [route-modal.js](../../../src/main/resources/web/js/route-modal.js), [routes.js](../../../src/main/resources/web/js/routes.js), and [details.js](../../../src/main/resources/web/js/details.js).
+- [x] Add the Phase 3 web tests to [web-helpers.test.mjs](../../../src/test/js/web-helpers.test.mjs).
+- [x] Add a [CHANGELOG.md](../../../CHANGELOG.md) entry under `[Unreleased]`.
+- [x] Run an isolated dual-agent Impeccable re-critique and compare the score and detector findings against the 25/40 baseline.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ## ⏭️ Next step
 
-Implement Phase 3: In-app dialogs, accessible forms and final Impeccable re-critique.
+All phases of this plan are complete.
 
-Errors recovered and shortcuts surfaced thanks to [Codely](https://codely.com) AI tooling. 🛠️ 🎨 🐢 💨
+Dialogs tamed and forms labelled thanks to [Codely](https://codely.com) AI tooling. 🔐 🛠️ 🎨 🐢 💨

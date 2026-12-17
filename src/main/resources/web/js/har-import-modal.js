@@ -1,4 +1,5 @@
 let harImportEntryPrefills = [];
+let harImportOpenerEl = null;
 
 function openHarImportPicker() {
   const input = document.getElementById('har-import-file-input');
@@ -58,6 +59,7 @@ function buildHarEntryPrefill(entry) {
 }
 
 function openHarEntryPicker(prefills) {
+  harImportOpenerEl = document.activeElement;
   const list = document.getElementById('har-import-entry-list');
   list.replaceChildren(...prefills.map((prefill, index) => {
     const btn = document.createElement('button');
@@ -86,4 +88,8 @@ function closeHarImportModal() {
   const modal = document.getElementById('har-import-modal');
   modal.style.display = 'none';
   modal.setAttribute('aria-hidden', 'true');
+  if (harImportOpenerEl && typeof harImportOpenerEl.focus === 'function') {
+    harImportOpenerEl.focus();
+    harImportOpenerEl = null;
+  }
 }

@@ -2077,3 +2077,90 @@ test('request table and overview error states include the failure reason', async
   assert.ok(overviewError);
   assert.match(overviewError.textContent, /Could not load overview: 503 Service Unavailable/);
 });
+
+test('openEditRouteModal focuses the first editable field instead of disabled id', () => {
+  const ctx = loadWebHelpers();
+  const scheduled = [];
+  ctx.setTimeout = fn => {
+    scheduled.push(fn);
+    return 1;
+  };
+  ctx.setState('proxyConfig', {
+    routes: [{
+      id: 'orders-api',
+      listener: { host: '127.0.0.1', port: 9000, transport: 'PLAIN' },
+      target: { host: 'localhost', port: 8080, transport: 'PLAIN' }
+    }]
+  });
+
+  ctx.openEditRouteModal('orders-api');
+  for (const fn of scheduled) fn();
+  assert.equal(ctx.document.getElementById('rm-id').disabled, true);
+  assert.notEqual(ctx.document.getElementById('rm-id').focused, true);
+  assert.equal(ctx.document.getElementById('rm-listener-host').focused, true);
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="route-modal"[^>]*aria-hidden="true"/);
+});
+
+test('pending payload editors include a Cancel button and accessible labels', () => {
+  const ctx = loadWebHelpers();
+  const httpCard = ctx.buildHttpEditorCard('p-1', { method: 'GET', path: '/test', query: '', version: 'HTTP/1.1' }, {
+    headersText: 'Host: example.com',
+    bodyText: '{}'
+  });
+  assert.ok(httpCard.querySelector('[data-action="cancel-edit-pending"]'));
+  assert.equal(httpCard.querySelector('#http-method').getAttribute('aria-label'), 'Method');
+  assert.equal(httpCard.querySelector('#http-headers').getAttribute('aria-label'), 'HTTP headers');
+  assert.equal(httpCard.querySelector('#http-body').getAttribute('aria-label'), 'HTTP body');
+
+  const rawCard = ctx.buildRawEditorCard('p-2', '%%%not-base64%%%');
+  assert.ok(rawCard.querySelector('[data-action="cancel-edit-pending"]'));
+  const rawTextarea = rawCard.querySelector('#payload-editor');
+  assert.equal(rawTextarea.getAttribute('aria-label'), 'Raw payload content');
+  assert.equal(rawTextarea.value, '%%%not-base64%%%');
+});
+
+test('header pair rows, mock rule fields, session notes and body viewer expose accessible labels', () => {
+  const ctx = loadWebHelpers();
+  const pair = ctx.buildHeaderPairRow('X-Test', '1');
+  assert.equal(pair.querySelector('.header-pair-name').getAttribute('aria-label'), 'Header name');
+  assert.equal(pair.querySelector('.header-pair-value').getAttribute('aria-label'), 'Header value');
+
+  const ruleCard = ctx.createMockRuleCard({ statusCode: 200, method: 'GET', pathContains: '/ok' });
+  const statusInput = ruleCard.querySelector('.mock-rule-status');
+  const headersTextarea = ruleCard.querySelector('.mock-rule-headers');
+  const bodyTextarea = ruleCard.querySelector('.mock-rule-body');
+  assert.ok(statusInput.id);
+  assert.ok(ruleCard.querySelector(`label[for="${statusInput.id}"]`));
+  assert.ok(ruleCard.querySelector(`label[for="${headersTextarea.id}"]`));
+  assert.ok(ruleCard.querySelector(`label[for="${bodyTextarea.id}"]`));
+
+  const notes = ctx.buildSessionNotesSection('hello');
+  const notesLabel = notes.querySelector('label[for="session-notes-input"]');
+  assert.ok(notesLabel);
+
+  const viewer = ctx.buildBodyViewer('{"a":1}', 'json');
+  assert.equal(viewer.querySelector('.body-viewer-code').getAttribute('aria-label'), 'Payload body');
+});
+
+test('auth token modal resolves entered token and cancels cleanly', async () => {
+  const ctx = loadWebHelpers();
+  loadScript(ctx, 'api.js');
+
+  const pendingToken = ctx.requestAuthTokenModal();
+  const modal = ctx.document.getElementById('auth-token-modal');
+  const input = ctx.document.getElementById('auth-token-input');
+  assert.equal(modal.style.display, 'flex');
+  assert.equal(modal.getAttribute('aria-hidden'), null);
+  input.value = 'secret-token';
+  ctx.submitAuthTokenModal();
+  assert.equal(await pendingToken, 'secret-token');
+  assert.equal(modal.style.display, 'none');
+  assert.equal(modal.getAttribute('aria-hidden'), 'true');
+
+  const cancelledToken = ctx.requestAuthTokenModal();
+  ctx.cancelAuthTokenModal();
+  assert.equal(await cancelledToken, null);
+  assert.equal(modal.style.display, 'none');
+});

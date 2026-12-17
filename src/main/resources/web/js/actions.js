@@ -627,21 +627,35 @@ function buildHttpEditorCard(pendingId, request, decodedPayload) {
   headers.id = 'http-headers';
   headers.rows = 8;
   headers.placeholder = 'Headers';
+  headers.setAttribute('aria-label', 'HTTP headers');
   headers.value = decodedPayload.headersText || '';
 
   const body = document.createElement('textarea');
   body.id = 'http-body';
   body.rows = 10;
   body.placeholder = 'Body';
+  body.setAttribute('aria-label', 'HTTP body');
   body.value = decodedPayload.bodyText || '';
 
   const actions = document.createElement('div');
   actions.className = 'actions editor-actions';
-  actions.appendChild(buildEditorActionButton('submit-structured-http', pendingId, 'Forward edited HTTP'));
+  actions.append(
+    buildEditorCancelButton(),
+    buildEditorActionButton('submit-structured-http', pendingId, 'Forward edited HTTP')
+  );
 
   grid.append(requestGrid, headers, body, actions);
   card.append(title, grid);
   return card;
+}
+
+function decodePendingRawBase64(base64Value) {
+  if (!base64Value) return '';
+  try {
+    return atob(base64Value);
+  } catch {
+    return String(base64Value);
+  }
 }
 
 function buildRawEditorCard(pendingId, base64Value) {
@@ -657,15 +671,29 @@ function buildRawEditorCard(pendingId, base64Value) {
   const textarea = document.createElement('textarea');
   textarea.id = 'payload-editor';
   textarea.rows = 10;
-  textarea.value = atob(base64Value || '');
+  textarea.placeholder = 'Raw payload';
+  textarea.setAttribute('aria-label', 'Raw payload content');
+  textarea.value = decodePendingRawBase64(base64Value);
 
   const actions = document.createElement('div');
   actions.className = 'actions editor-actions';
-  actions.appendChild(buildEditorActionButton('submit-edited', pendingId, 'Forward edited'));
+  actions.append(
+    buildEditorCancelButton(),
+    buildEditorActionButton('submit-edited', pendingId, 'Forward edited')
+  );
 
   grid.append(textarea, actions);
   card.append(title, grid);
   return card;
+}
+
+function buildEditorCancelButton() {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'secondary';
+  button.dataset.action = 'cancel-edit-pending';
+  button.textContent = 'Cancel';
+  return button;
 }
 
 function buildEditorInput(id, value, placeholder) {
@@ -673,6 +701,7 @@ function buildEditorInput(id, value, placeholder) {
   input.id = id;
   input.value = value;
   input.placeholder = placeholder;
+  if (placeholder) input.setAttribute('aria-label', placeholder);
   return input;
 }
 

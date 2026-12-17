@@ -339,7 +339,7 @@ function buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadH
   return details;
 }
 
-function buildBodyViewer(text, mode) {
+function buildBodyViewer(text, mode, label = 'Payload body') {
   const root = document.createElement('div');
   root.className = 'body-viewer';
   root.dataset.mode = mode;
@@ -354,6 +354,7 @@ function buildBodyViewer(text, mode) {
   code.className = 'body-viewer-code';
   code.setAttribute('role', 'textbox');
   code.setAttribute('aria-readonly', 'true');
+  code.setAttribute('aria-label', label);
   code.tabIndex = 0;
 
   scroll.append(gutter, code);
