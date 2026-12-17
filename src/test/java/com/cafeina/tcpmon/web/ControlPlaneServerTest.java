@@ -827,4 +827,176 @@ class ControlPlaneServerTest {
         store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
                 ("HTTP/1.1 " + statusLine + "\r\nContent-Length: 2\r\n\r\nOK").getBytes(), null, Map.of());
     }
+
+    @Test
+    void createsAndUpdatesRouteWithMultipleTargets(@TempDir Path tempDir) throws Exception {
+        int uiPort;
+        int listenerPort;
+        try (java.net.ServerSocket p1 = new java.net.ServerSocket(0);
+             java.net.ServerSocket p2 = new java.net.ServerSocket(0)) {
+            uiPort = p1.getLocalPort();
+            listenerPort = p2.getLocalPort();
+        }
+        ProxyConfig config = overviewConfig(tempDir, uiPort, null);
+        try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
+            RouteRegistry registry = new RouteRegistry(List.of(), store);
+            try (TcpMonProxy proxy = new TcpMonProxy(config, registry, store)) {
+                ControlPlaneServer server = new ControlPlaneServer(
+                        config, registry, proxy, store, new ReplayService(config, registry));
+                server.start();
+                try {
+                    java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
+                    String base = "http://127.0.0.1:" + uiPort;
+                    String createBody = """
+                            {
+                              "id": "multi-api",
+                              "listener": {"host": "127.0.0.1", "port": %d, "transport": "PLAIN"},
+                              "activeTargetId": "staging",
+                              "targets": [
+                                {"id": "dev", "name": "Dev", "host": "dev.local", "port": 8080, "transport": "PLAIN"},
+                                {"id": "staging", "name": "Staging", "host": "staging.local", "port": 8443, "transport": "TLS", "insecureTrustAll": true}
+                              ]
+                            }
+                            """.formatted(listenerPort);
+                    var created = client.send(
+                            java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/routes"))
+                                    .header("Content-Type", "application/json")
+                                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(createBody)).build(),
+                            java.net.http.HttpResponse.BodyHandlers.ofString());
+                    assertEquals(201, created.statusCode());
+                    var createdJson = JsonSupport.objectMapper().readTree(created.body());
+                    var routeNode = createdJson.path("routes").get(0);
+                    assertEquals("staging", routeNode.path("activeTargetId").asText());
+                    assertEquals("staging.local", routeNode.path("target").path("host").asText());
+                    assertEquals(2, routeNode.path("targets").size());
+                    assertEquals("Dev", routeNode.path("targets").get(0).path("name").asText());
+
+                    String updateBody = """
+                            {
+                              "listener": {"host": "127.0.0.1", "port": %d, "transport": "PLAIN"},
+                              "activeTargetId": "dev",
+                              "targets": [
+                                {"id": "dev", "name": "Dev Updated", "host": "dev2.local", "port": 9090, "transport": "PLAIN"}
+                              ]
+                            }
+                            """.formatted(listenerPort);
+                    var updated = client.send(
+                            java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/routes/multi-api"))
+                                    .header("Content-Type", "application/json")
+                                    .PUT(java.net.http.HttpRequest.BodyPublishers.ofString(updateBody)).build(),
+                            java.net.http.HttpResponse.BodyHandlers.ofString());
+                    assertEquals(200, updated.statusCode());
+                    var updatedRoute = registry.findById("multi-api").orElseThrow();
+                    assertEquals("dev", updatedRoute.activeTargetId());
+                    assertEquals("dev2.local", updatedRoute.target().host());
+                    assertEquals(1, updatedRoute.targets().size());
+                } finally {
+                    server.close();
+                }
+            }
+        }
+    }
+
+    @Test
+    void acceptsLegacySingleTargetPayloadForBackwardCompatibility(@TempDir Path tempDir) throws Exception {
+        int uiPort;
+        int listenerPort;
+        try (java.net.ServerSocket p1 = new java.net.ServerSocket(0);
+             java.net.ServerSocket p2 = new java.net.ServerSocket(0)) {
+            uiPort = p1.getLocalPort();
+            listenerPort = p2.getLocalPort();
+        }
+        ProxyConfig config = overviewConfig(tempDir, uiPort, null);
+        try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
+            RouteRegistry registry = new RouteRegistry(List.of(), store);
+            try (TcpMonProxy proxy = new TcpMonProxy(config, registry, store)) {
+                ControlPlaneServer server = new ControlPlaneServer(
+                        config, registry, proxy, store, new ReplayService(config, registry));
+                server.start();
+                try {
+                    java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
+                    String legacyBody = """
+                            {
+                              "id": "legacy-api",
+                              "listener": {"host": "127.0.0.1", "port": %d, "transport": "PLAIN"},
+                              "target": {"host": "legacy.local", "port": 8080, "transport": "PLAIN"}
+                            }
+                            """.formatted(listenerPort);
+                    var created = client.send(
+                            java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + uiPort + "/api/routes"))
+                                    .header("Content-Type", "application/json")
+                                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(legacyBody)).build(),
+                            java.net.http.HttpResponse.BodyHandlers.ofString());
+                    assertEquals(201, created.statusCode());
+                    RouteConfig stored = registry.findById("legacy-api").orElseThrow();
+                    assertEquals("default", stored.activeTargetId());
+                    assertEquals(1, stored.targets().size());
+                    assertEquals("legacy.local", stored.target().host());
+                } finally {
+                    server.close();
+                }
+            }
+        }
+    }
+
+    @Test
+    void preservesTargetTlsSecretsByTargetIdOnUpdate() {
+        ListenerConfig listener = new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE,
+                null, List.of(), List.of(), null);
+        TargetConfig origT1 = new TargetConfig("t1", "One", "one.local", 443, TransportMode.TLS, null,
+                false, true, false, new TlsMaterial(null, null, Path.of("/a.p12"), "pass-1", Path.of("/ta.p12"), "trust-1", "PKCS12", "PKCS12"),
+                List.of(), List.of());
+        TargetConfig origT2 = new TargetConfig("t2", "Two", "two.local", 443, TransportMode.TLS, null,
+                false, true, false, new TlsMaterial(null, null, Path.of("/b.p12"), "pass-2", null, null, "PKCS12", "PKCS12"),
+                List.of(), List.of());
+        RouteConfig original = new RouteConfig("r1", listener, List.of(origT1, origT2), "t1", 0, 0, null, null, List.of(), false);
+
+        TargetConfig updT1 = new TargetConfig("t1", "One", "one.local", 443, TransportMode.TLS, null,
+                false, true, false, new TlsMaterial(null, null, Path.of("/a.p12"), ControlPlaneServer.PRESERVE_SECRET,
+                        Path.of("/ta.p12"), ControlPlaneServer.PRESERVE_SECRET, "PKCS12", "PKCS12"),
+                List.of(), List.of());
+        TargetConfig updT2 = new TargetConfig("t2", "Two", "two.local", 443, TransportMode.TLS, null,
+                false, true, false, new TlsMaterial(null, null, Path.of("/b.p12"), ControlPlaneServer.PRESERVE_SECRET,
+                        null, null, "PKCS12", "PKCS12"),
+                List.of(), List.of());
+        RouteConfig updated = new RouteConfig("r1", listener, List.of(updT1, updT2), "t2", 0, 0, null, null, List.of(), false);
+
+        RouteConfig merged = ControlPlaneServer.mergeTlsSecrets(original, updated);
+        assertEquals("pass-1", merged.findTargetById("t1").orElseThrow().tlsMaterial().keyStorePassword());
+        assertEquals("trust-1", merged.findTargetById("t1").orElseThrow().tlsMaterial().trustStorePassword());
+        assertEquals("pass-2", merged.findTargetById("t2").orElseThrow().tlsMaterial().keyStorePassword());
+        assertEquals("t2", merged.activeTargetId());
+    }
+
+    @Test
+    void rejectsInvalidMultiTargetPayloads(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            var emptyTargets = api.post("/api/routes", """
+                    {"id":"bad-1","listener":{"host":"127.0.0.1","port":9111,"transport":"PLAIN"},"targets":[]}
+                    """);
+            assertEquals(400, emptyTargets.statusCode());
+
+            var unknownActive = api.post("/api/routes", """
+                    {"id":"bad-2","listener":{"host":"127.0.0.1","port":9112,"transport":"PLAIN"},
+                     "activeTargetId":"missing",
+                     "targets":[{"id":"t1","host":"a.local","port":8080,"transport":"PLAIN"}]}
+                    """);
+            assertEquals(400, unknownActive.statusCode());
+
+            var duplicateId = api.post("/api/routes", """
+                    {"id":"bad-3","listener":{"host":"127.0.0.1","port":9113,"transport":"PLAIN"},
+                     "targets":[
+                       {"id":"dup","host":"a.local","port":8080,"transport":"PLAIN"},
+                       {"id":"dup","host":"b.local","port":8081,"transport":"PLAIN"}
+                     ]}
+                    """);
+            assertEquals(400, duplicateId.statusCode());
+
+            var invalidPort = api.post("/api/routes", """
+                    {"id":"bad-4","listener":{"host":"127.0.0.1","port":9114,"transport":"PLAIN"},
+                     "targets":[{"id":"t1","host":"a.local","port":70000,"transport":"PLAIN"}]}
+                    """);
+            assertEquals(400, invalidPort.statusCode());
+        });
+    }
 }

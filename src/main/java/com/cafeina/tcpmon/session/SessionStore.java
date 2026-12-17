@@ -51,7 +51,7 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 14;
+    private static final int SCHEMA_VERSION = 15;
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT");
 
@@ -895,6 +895,10 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion14();
             currentVersion = 14;
         }
+        if (currentVersion < 15) {
+            migrateToVersion15();
+            currentVersion = 15;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1115,6 +1119,71 @@ public final class SessionStore implements AutoCloseable {
             rebuildExchangeSummaries(sessionId);
         }
         writeSchemaVersion(14);
+    }
+
+    private void migrateToVersion15() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    create table if not exists route_targets (
+                        route_id text not null,
+                        target_id text not null,
+                        position integer not null,
+                        name text,
+                        host text not null,
+                        port integer not null,
+                        transport text not null default 'PLAIN',
+                        sni_host text,
+                        insecure_trust_all integer not null default 0,
+                        verify_hostname integer not null default 1,
+                        rewrite_host_header integer not null default 0,
+                        tls_cert text,
+                        tls_key text,
+                        tls_keystore text,
+                        tls_keystore_password text,
+                        tls_keystore_type text,
+                        tls_truststore text,
+                        tls_truststore_password text,
+                        tls_truststore_type text,
+                        tls_protocols text,
+                        tls_ciphers text,
+                        primary key (route_id, target_id),
+                        foreign key (route_id) references routes(id) on delete cascade
+                    )
+                    """);
+            statement.execute("create index if not exists idx_route_targets_route_pos on route_targets(route_id, position)");
+        }
+        try (Statement st = connection.createStatement()) {
+            st.execute("ALTER TABLE routes ADD COLUMN active_target_id TEXT");
+        } catch (SQLException ignored) {
+            // column already exists
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    insert into route_targets (
+                        route_id, target_id, position, name,
+                        host, port, transport, sni_host,
+                        insecure_trust_all, verify_hostname, rewrite_host_header,
+                        tls_cert, tls_key, tls_keystore, tls_keystore_password, tls_keystore_type,
+                        tls_truststore, tls_truststore_password, tls_truststore_type,
+                        tls_protocols, tls_ciphers
+                    )
+                    select
+                        id, 'default', 0, '',
+                        target_host, target_port, target_transport, target_sni_host,
+                        target_insecure_trust_all, target_verify_hostname, target_rewrite_host_header,
+                        target_tls_cert, target_tls_key, target_tls_keystore, target_tls_keystore_password, target_tls_keystore_type,
+                        target_tls_truststore, target_tls_truststore_password, target_tls_truststore_type,
+                        target_tls_protocols, target_tls_ciphers
+                    from routes
+                    where not exists (select 1 from route_targets rt where rt.route_id = routes.id)
+                    """);
+            statement.execute("""
+                    update routes
+                    set active_target_id = 'default'
+                    where active_target_id is null or active_target_id = ''
+                    """);
+        }
+        writeSchemaVersion(15);
     }
 
     private void migrateToVersion12() throws SQLException {
@@ -2009,98 +2078,187 @@ public final class SessionStore implements AutoCloseable {
     }
 
     public synchronized List<RouteConfig> loadRoutes() {
-        try (Statement statement = connection.createStatement();
-             ResultSet resultSet = statement.executeQuery("select * from routes")) {
-            List<RouteConfig> routes = new ArrayList<>();
-            while (resultSet.next()) {
-                routes.add(mapRoute(resultSet));
+        try {
+            Map<String, List<TargetConfig>> targetsByRouteId = loadAllRouteTargets();
+            try (Statement statement = connection.createStatement();
+                 ResultSet resultSet = statement.executeQuery("select * from routes")) {
+                List<RouteConfig> routes = new ArrayList<>();
+                while (resultSet.next()) {
+                    routes.add(mapRoute(resultSet, targetsByRouteId));
+                }
+                return routes;
             }
-            return routes;
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to load routes", exception);
         }
     }
 
     public synchronized void insertRoute(RouteConfig route) {
-        try (PreparedStatement statement = connection.prepareStatement("""
-                insert into routes (
-                    id, listener_host, listener_port, listener_transport, listener_client_auth,
-                    target_host, target_port, target_transport, target_sni_host,
-                    target_insecure_trust_all, target_verify_hostname, target_rewrite_host_header,
-                    listener_tls_cert, listener_tls_key, listener_tls_keystore,
-                    listener_tls_keystore_password, listener_tls_keystore_type,
-                    listener_tls_truststore, listener_tls_truststore_password, listener_tls_truststore_type,
-                    target_tls_cert, target_tls_key, target_tls_keystore,
-                    target_tls_keystore_password, target_tls_keystore_type,
-                    target_tls_truststore, target_tls_truststore_password, target_tls_truststore_type,
-                    listener_tls_protocols, listener_tls_ciphers,
-                    target_tls_protocols, target_tls_ciphers,
-                    listener_replay_tls_cert, listener_replay_tls_key, listener_replay_tls_keystore,
-                    listener_replay_tls_keystore_password, listener_replay_tls_keystore_type,
-                    listener_replay_tls_truststore, listener_replay_tls_truststore_password, listener_replay_tls_truststore_type,
-                    request_delay_ms, response_delay_ms,
-                    intercept_method, intercept_path_contains,
-                    mock_rules_json, intercept_enabled
-                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """)) {
-            setRouteParams(statement, route);
-            statement.executeUpdate();
+        try {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement statement = connection.prepareStatement("""
+                        insert into routes (
+                            id, listener_host, listener_port, listener_transport, listener_client_auth,
+                            target_host, target_port, target_transport, target_sni_host,
+                            target_insecure_trust_all, target_verify_hostname, target_rewrite_host_header,
+                            listener_tls_cert, listener_tls_key, listener_tls_keystore,
+                            listener_tls_keystore_password, listener_tls_keystore_type,
+                            listener_tls_truststore, listener_tls_truststore_password, listener_tls_truststore_type,
+                            target_tls_cert, target_tls_key, target_tls_keystore,
+                            target_tls_keystore_password, target_tls_keystore_type,
+                            target_tls_truststore, target_tls_truststore_password, target_tls_truststore_type,
+                            listener_tls_protocols, listener_tls_ciphers,
+                            target_tls_protocols, target_tls_ciphers,
+                            listener_replay_tls_cert, listener_replay_tls_key, listener_replay_tls_keystore,
+                            listener_replay_tls_keystore_password, listener_replay_tls_keystore_type,
+                            listener_replay_tls_truststore, listener_replay_tls_truststore_password, listener_replay_tls_truststore_type,
+                            request_delay_ms, response_delay_ms,
+                            intercept_method, intercept_path_contains,
+                            mock_rules_json, intercept_enabled, active_target_id
+                        ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """)) {
+                    setRouteParams(statement, route);
+                    statement.executeUpdate();
+                }
+                replaceRouteTargets(route.id(), route.targets());
+                connection.commit();
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            } finally {
+                connection.setAutoCommit(true);
+            }
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to insert route " + route.id(), exception);
         }
     }
 
     public synchronized void updateRoute(RouteConfig route) {
-        try (PreparedStatement statement = connection.prepareStatement("""
-                update routes set
-                    listener_host = ?, listener_port = ?, listener_transport = ?, listener_client_auth = ?,
-                    target_host = ?, target_port = ?, target_transport = ?, target_sni_host = ?,
-                    target_insecure_trust_all = ?, target_verify_hostname = ?, target_rewrite_host_header = ?,
-                    listener_tls_cert = ?, listener_tls_key = ?, listener_tls_keystore = ?,
-                    listener_tls_keystore_password = ?, listener_tls_keystore_type = ?,
-                    listener_tls_truststore = ?, listener_tls_truststore_password = ?, listener_tls_truststore_type = ?,
-                    target_tls_cert = ?, target_tls_key = ?, target_tls_keystore = ?,
-                    target_tls_keystore_password = ?, target_tls_keystore_type = ?,
-                    target_tls_truststore = ?, target_tls_truststore_password = ?, target_tls_truststore_type = ?,
-                    listener_tls_protocols = ?, listener_tls_ciphers = ?,
-                    target_tls_protocols = ?, target_tls_ciphers = ?,
-                    listener_replay_tls_cert = ?, listener_replay_tls_key = ?, listener_replay_tls_keystore = ?,
-                    listener_replay_tls_keystore_password = ?, listener_replay_tls_keystore_type = ?,
-                    listener_replay_tls_truststore = ?, listener_replay_tls_truststore_password = ?, listener_replay_tls_truststore_type = ?,
-                    request_delay_ms = ?, response_delay_ms = ?,
-                    intercept_method = ?, intercept_path_contains = ?,
-                    mock_rules_json = ?, intercept_enabled = ?
-                where id = ?
-                """)) {
-            statement.setString(1, route.listener().host());
-            statement.setInt(2, route.listener().port());
-            statement.setString(3, route.listener().transportMode().name());
-            statement.setString(4, route.listener().clientAuthMode().name());
-            statement.setString(5, route.target().host());
-            statement.setInt(6, route.target().port());
-            statement.setString(7, route.target().transportMode().name());
-            setNullableString(statement, 8, route.target().sniHost());
-            statement.setInt(9, route.target().insecureTrustAll() ? 1 : 0);
-            statement.setInt(10, route.target().verifyHostname() ? 1 : 0);
-            statement.setInt(11, route.target().rewriteHostHeader() ? 1 : 0);
-            setTlsMaterialParams(statement, 12, route.listener().tlsMaterial());
-            setTlsMaterialParams(statement, 20, route.target().tlsMaterial());
-            setStringListParam(statement, 28, route.listener().enabledProtocols());
-            setStringListParam(statement, 29, route.listener().enabledCiphers());
-            setStringListParam(statement, 30, route.target().enabledProtocols());
-            setStringListParam(statement, 31, route.target().enabledCiphers());
-            setTlsMaterialParams(statement, 32, route.listener().replayIdentity());
-            statement.setInt(40, route.requestDelayMs());
-            statement.setInt(41, route.responseDelayMs());
-            setNullableString(statement, 42, route.interceptMethod());
-            setNullableString(statement, 43, route.interceptPathContains());
-            statement.setString(44, writeMockRules(route.mockRules()));
-            statement.setInt(45, route.interceptEnabled() ? 1 : 0);
-            statement.setString(46, route.id());
-            statement.executeUpdate();
+        try {
+            connection.setAutoCommit(false);
+            try {
+                try (PreparedStatement statement = connection.prepareStatement("""
+                        update routes set
+                            listener_host = ?, listener_port = ?, listener_transport = ?, listener_client_auth = ?,
+                            target_host = ?, target_port = ?, target_transport = ?, target_sni_host = ?,
+                            target_insecure_trust_all = ?, target_verify_hostname = ?, target_rewrite_host_header = ?,
+                            listener_tls_cert = ?, listener_tls_key = ?, listener_tls_keystore = ?,
+                            listener_tls_keystore_password = ?, listener_tls_keystore_type = ?,
+                            listener_tls_truststore = ?, listener_tls_truststore_password = ?, listener_tls_truststore_type = ?,
+                            target_tls_cert = ?, target_tls_key = ?, target_tls_keystore = ?,
+                            target_tls_keystore_password = ?, target_tls_keystore_type = ?,
+                            target_tls_truststore = ?, target_tls_truststore_password = ?, target_tls_truststore_type = ?,
+                            listener_tls_protocols = ?, listener_tls_ciphers = ?,
+                            target_tls_protocols = ?, target_tls_ciphers = ?,
+                            listener_replay_tls_cert = ?, listener_replay_tls_key = ?, listener_replay_tls_keystore = ?,
+                            listener_replay_tls_keystore_password = ?, listener_replay_tls_keystore_type = ?,
+                            listener_replay_tls_truststore = ?, listener_replay_tls_truststore_password = ?, listener_replay_tls_truststore_type = ?,
+                            request_delay_ms = ?, response_delay_ms = ?,
+                            intercept_method = ?, intercept_path_contains = ?,
+                            mock_rules_json = ?, intercept_enabled = ?, active_target_id = ?
+                        where id = ?
+                        """)) {
+                    statement.setString(1, route.listener().host());
+                    statement.setInt(2, route.listener().port());
+                    statement.setString(3, route.listener().transportMode().name());
+                    statement.setString(4, route.listener().clientAuthMode().name());
+                    statement.setString(5, route.target().host());
+                    statement.setInt(6, route.target().port());
+                    statement.setString(7, route.target().transportMode().name());
+                    setNullableString(statement, 8, route.target().sniHost());
+                    statement.setInt(9, route.target().insecureTrustAll() ? 1 : 0);
+                    statement.setInt(10, route.target().verifyHostname() ? 1 : 0);
+                    statement.setInt(11, route.target().rewriteHostHeader() ? 1 : 0);
+                    setTlsMaterialParams(statement, 12, route.listener().tlsMaterial());
+                    setTlsMaterialParams(statement, 20, route.target().tlsMaterial());
+                    setStringListParam(statement, 28, route.listener().enabledProtocols());
+                    setStringListParam(statement, 29, route.listener().enabledCiphers());
+                    setStringListParam(statement, 30, route.target().enabledProtocols());
+                    setStringListParam(statement, 31, route.target().enabledCiphers());
+                    setTlsMaterialParams(statement, 32, route.listener().replayIdentity());
+                    statement.setInt(40, route.requestDelayMs());
+                    statement.setInt(41, route.responseDelayMs());
+                    setNullableString(statement, 42, route.interceptMethod());
+                    setNullableString(statement, 43, route.interceptPathContains());
+                    statement.setString(44, writeMockRules(route.mockRules()));
+                    statement.setInt(45, route.interceptEnabled() ? 1 : 0);
+                    statement.setString(46, route.activeTargetId());
+                    statement.setString(47, route.id());
+                    statement.executeUpdate();
+                }
+                replaceRouteTargets(route.id(), route.targets());
+                connection.commit();
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            } finally {
+                connection.setAutoCommit(true);
+            }
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to update route " + route.id(), exception);
         }
+    }
+
+    private void replaceRouteTargets(String routeId, List<TargetConfig> targets) throws SQLException {
+        try (PreparedStatement delete = connection.prepareStatement("delete from route_targets where route_id = ?")) {
+            delete.setString(1, routeId);
+            delete.executeUpdate();
+        }
+        try (PreparedStatement insert = connection.prepareStatement("""
+                insert into route_targets (
+                    route_id, target_id, position, name,
+                    host, port, transport, sni_host,
+                    insecure_trust_all, verify_hostname, rewrite_host_header,
+                    tls_cert, tls_key, tls_keystore, tls_keystore_password, tls_keystore_type,
+                    tls_truststore, tls_truststore_password, tls_truststore_type,
+                    tls_protocols, tls_ciphers
+                ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """)) {
+            for (int index = 0; index < targets.size(); index++) {
+                TargetConfig target = targets.get(index);
+                insert.setString(1, routeId);
+                insert.setString(2, target.id());
+                insert.setInt(3, index);
+                setNullableString(insert, 4, target.name());
+                insert.setString(5, target.host());
+                insert.setInt(6, target.port());
+                insert.setString(7, target.transportMode().name());
+                setNullableString(insert, 8, target.sniHost());
+                insert.setInt(9, target.insecureTrustAll() ? 1 : 0);
+                insert.setInt(10, target.verifyHostname() ? 1 : 0);
+                insert.setInt(11, target.rewriteHostHeader() ? 1 : 0);
+                setTlsMaterialParams(insert, 12, target.tlsMaterial());
+                setStringListParam(insert, 20, target.enabledProtocols());
+                setStringListParam(insert, 21, target.enabledCiphers());
+                insert.executeUpdate();
+            }
+        }
+    }
+
+    private Map<String, List<TargetConfig>> loadAllRouteTargets() throws SQLException {
+        Map<String, List<TargetConfig>> result = new LinkedHashMap<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet rs = statement.executeQuery("select * from route_targets order by route_id asc, position asc")) {
+            while (rs.next()) {
+                String routeId = rs.getString("route_id");
+                TargetConfig target = new TargetConfig(
+                        rs.getString("target_id"),
+                        rs.getString("name"),
+                        rs.getString("host"),
+                        rs.getInt("port"),
+                        TransportMode.valueOf(rs.getString("transport")),
+                        rs.getString("sni_host"),
+                        rs.getInt("insecure_trust_all") == 1,
+                        rs.getInt("verify_hostname") == 1,
+                        rs.getInt("rewrite_host_header") == 1,
+                        readTlsMaterialWithPrefix(rs, ""),
+                        readStringListColumn(rs, "tls_protocols"),
+                        readStringListColumn(rs, "tls_ciphers"));
+                result.computeIfAbsent(routeId, ignored -> new ArrayList<>()).add(target);
+            }
+        }
+        return result;
     }
 
     public synchronized void deleteRoute(String id) {
@@ -2138,6 +2296,7 @@ public final class SessionStore implements AutoCloseable {
         setNullableString(statement, 44, route.interceptPathContains());
         statement.setString(45, writeMockRules(route.mockRules()));
         statement.setInt(46, route.interceptEnabled() ? 1 : 0);
+        statement.setString(47, route.activeTargetId());
     }
 
     private static void setNullableString(PreparedStatement st, int index, String value) throws SQLException {
@@ -2191,7 +2350,8 @@ public final class SessionStore implements AutoCloseable {
         return Arrays.stream(raw.split(",")).map(String::trim).filter(s -> !s.isBlank()).toList();
     }
 
-    private RouteConfig mapRoute(ResultSet resultSet) throws SQLException {
+    private RouteConfig mapRoute(ResultSet resultSet, Map<String, List<TargetConfig>> targetsByRouteId) throws SQLException {
+        String routeId = resultSet.getString("id");
         ListenerConfig listener = new ListenerConfig(
                 resultSet.getString("listener_host"),
                 resultSet.getInt("listener_port"),
@@ -2201,18 +2361,23 @@ public final class SessionStore implements AutoCloseable {
                 readStringListColumn(resultSet, "listener_tls_protocols"),
                 readStringListColumn(resultSet, "listener_tls_ciphers"),
                 readTlsMaterial(resultSet, "listener_replay"));
-        TargetConfig target = new TargetConfig(
-                resultSet.getString("target_host"),
-                resultSet.getInt("target_port"),
-                TransportMode.valueOf(resultSet.getString("target_transport")),
-                resultSet.getString("target_sni_host"),
-                resultSet.getInt("target_insecure_trust_all") == 1,
-                resultSet.getInt("target_verify_hostname") == 1,
-                resultSet.getInt("target_rewrite_host_header") == 1,
-                readTlsMaterial(resultSet, "target"),
-                readStringListColumn(resultSet, "target_tls_protocols"),
-                readStringListColumn(resultSet, "target_tls_ciphers"));
-        return new RouteConfig(resultSet.getString("id"), listener, target,
+        List<TargetConfig> targets = targetsByRouteId.get(routeId);
+        if (targets == null || targets.isEmpty()) {
+            TargetConfig fallbackTarget = new TargetConfig(
+                    resultSet.getString("target_host"),
+                    resultSet.getInt("target_port"),
+                    TransportMode.valueOf(resultSet.getString("target_transport")),
+                    resultSet.getString("target_sni_host"),
+                    resultSet.getInt("target_insecure_trust_all") == 1,
+                    resultSet.getInt("target_verify_hostname") == 1,
+                    resultSet.getInt("target_rewrite_host_header") == 1,
+                    readTlsMaterial(resultSet, "target"),
+                    readStringListColumn(resultSet, "target_tls_protocols"),
+                    readStringListColumn(resultSet, "target_tls_ciphers"));
+            targets = List.of(fallbackTarget);
+        }
+        String activeTargetId = resultSet.getString("active_target_id");
+        return new RouteConfig(routeId, listener, targets, activeTargetId,
                 resultSet.getInt("request_delay_ms"), resultSet.getInt("response_delay_ms"),
                 resultSet.getString("intercept_method"), resultSet.getString("intercept_path_contains"),
                 readMockRules(resultSet.getString("mock_rules_json")),
@@ -2220,14 +2385,18 @@ public final class SessionStore implements AutoCloseable {
     }
 
     private TlsMaterial readTlsMaterial(ResultSet rs, String prefix) throws SQLException {
-        String cert = rs.getString(prefix + "_tls_cert");
-        String key = rs.getString(prefix + "_tls_key");
-        String keystore = rs.getString(prefix + "_tls_keystore");
-        String keystorePassword = decryptPassword(rs.getString(prefix + "_tls_keystore_password"));
-        String keystoreType = rs.getString(prefix + "_tls_keystore_type");
-        String truststore = rs.getString(prefix + "_tls_truststore");
-        String truststorePassword = decryptPassword(rs.getString(prefix + "_tls_truststore_password"));
-        String truststoreType = rs.getString(prefix + "_tls_truststore_type");
+        return readTlsMaterialWithPrefix(rs, prefix + "_");
+    }
+
+    private TlsMaterial readTlsMaterialWithPrefix(ResultSet rs, String prefix) throws SQLException {
+        String cert = rs.getString(prefix + "tls_cert");
+        String key = rs.getString(prefix + "tls_key");
+        String keystore = rs.getString(prefix + "tls_keystore");
+        String keystorePassword = decryptPassword(rs.getString(prefix + "tls_keystore_password"));
+        String keystoreType = rs.getString(prefix + "tls_keystore_type");
+        String truststore = rs.getString(prefix + "tls_truststore");
+        String truststorePassword = decryptPassword(rs.getString(prefix + "tls_truststore_password"));
+        String truststoreType = rs.getString(prefix + "tls_truststore_type");
         return new TlsMaterial(
                 cert != null && !cert.isBlank() ? Path.of(cert) : null,
                 key != null && !key.isBlank() ? Path.of(key) : null,

@@ -9,6 +9,16 @@ created_by:
     name: "Gemini"
     version: "4 Neon"
     reasoning_effort: "medium"
+
+implemented_by:
+  tool: "Antigravity"
+  model:
+    name: "Gemini"
+    version: "4 Neon"
+    reasoning_effort: "medium"
+
+last_implementation_at: "2026-12-17T22:42:28Z"
+has_completed_all_phases: false
 ---
 
 # Support Multiple Target Hosts per Route
@@ -95,14 +105,14 @@ Deliver end-to-end support for configuring multiple full target host profiles on
     - Building route payloads with `targets` and `activeTargetId`
 
 #### To-do actions
-- [ ] Update `TargetConfig` and `RouteConfig` records with multi-target fields, `target()` active-target resolver, `withActiveTargetId(...)`, and backward-compatible constructors.
-- [ ] Add `TargetConfig`-based overloads in `TlsContextFactory` and update `TcpMonProxy` and `FrontendHandler` to pre-build per-target outbound `SslContext`s and resolve the live active target per connection.
-- [ ] Implement SQLite schema migration v14 -> v15 (`route_targets` table + `routes.active_target_id`) and update `SessionStore` route CRUD methods (`loadRoutes`, `insertRoute`, `updateRoute`, `deleteRoute`) with per-target encrypted TLS secrets.
-- [ ] Update `ControlPlaneServer` route serialization, parsing, validation, and per-target `__PRESERVE_SECRET__` merging for `GET /api/config`, `POST /api/routes`, and `PUT /api/routes/{id}`.
-- [ ] Update Route Modal markup, styles, and JS (`index.html`, `app.css`, `route-modal.js`, `app.js`) to manage multiple target profiles (Connection + Target TLS fields per selected profile, active target selection, add/remove profile, validation, and dirty-state tracking).
-- [ ] Add unit tests in `SessionStoreTest`, `ControlPlaneServerTest`, and `web-helpers.test.mjs` covering all Phase 1 test cases.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Update `TargetConfig` and `RouteConfig` records with multi-target fields, `target()` active-target resolver, `withActiveTargetId(...)`, and backward-compatible constructors.
+- [x] Add `TargetConfig`-based overloads in `TlsContextFactory` and update `TcpMonProxy` and `FrontendHandler` to pre-build per-target outbound `SslContext`s and resolve the live active target per connection.
+- [x] Implement SQLite schema migration v14 -> v15 (`route_targets` table + `routes.active_target_id`) and update `SessionStore` route CRUD methods (`loadRoutes`, `insertRoute`, `updateRoute`, `deleteRoute`) with per-target encrypted TLS secrets.
+- [x] Update `ControlPlaneServer` route serialization, parsing, validation, and per-target `__PRESERVE_SECRET__` merging for `GET /api/config`, `POST /api/routes`, and `PUT /api/routes/{id}`.
+- [x] Update Route Modal markup, styles, and JS (`index.html`, `app.css`, `route-modal.js`, `app.js`) to manage multiple target profiles (Connection + Target TLS fields per selected profile, active target selection, add/remove profile, validation, and dirty-state tracking).
+- [x] Add unit tests in `SessionStoreTest`, `ControlPlaneServerTest`, and `web-helpers.test.mjs` covering all Phase 1 test cases.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -183,6 +193,6 @@ Make Replay, Request Builder, and Fleet Overview aware of multiple targets: allo
 
 ## Next step
 
-Complete Phase 1 to introduce the multi-target domain model, SQLite v15 persistence, Route API support, and Route Modal management.
+Complete Phase 2 to add instant active-target switching without listener rebind via API, Route Header, Sidebar, Config drawer, and Command Palette.
 
-Plan crafted at full speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Phase 1 routed across multiple targets with [Codely](https://codely.com) precision. 🎯 < 🐢 💨

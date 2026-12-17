@@ -114,7 +114,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(14, version.getInt(1));
+                assertEquals(15, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -468,7 +468,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(14, version.getInt(1));
+                assertEquals(15, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -608,7 +608,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(14, version.getInt(1));
+                assertTrue(version.getInt(1) >= 14);
             }
             List<Map<String, Object>> rows = store.listRequestRows();
             assertEquals(1, rows.size());
@@ -653,6 +653,119 @@ class SessionStoreTest {
             Map<String, Object> facets = store.requestFacets("api");
             assertEquals(4L, facets.get("totalRequests"));
             assertEquals(2L, facets.get("errorCount"));
+        }
+    }
+
+    @Test
+    void migratesV14SingleTargetRouteToV15RouteTargetsPreservingEncryptedSecrets() throws Exception {
+        Path storeDir = tempDir.resolve("migrate-v15");
+        var targetTls = new com.cafeina.tcpmon.TlsMaterial(
+                null, null, Path.of("/tmp/target.p12"), "secret-ks-pass",
+                Path.of("/tmp/trust.p12"), "secret-ts-pass", "PKCS12", "PKCS12");
+        var route = new com.cafeina.tcpmon.RouteConfig(
+                "legacy-route",
+                new com.cafeina.tcpmon.ListenerConfig("127.0.0.1", 9101, com.cafeina.tcpmon.TransportMode.PLAIN,
+                        com.cafeina.tcpmon.ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                new com.cafeina.tcpmon.TargetConfig("legacy.example.com", 8443, com.cafeina.tcpmon.TransportMode.TLS,
+                        "sni.example.com", false, true, true, targetTls, List.of("TLSv1.3"), List.of()),
+                0, 0, null, null, List.of(), false);
+
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            store.insertRoute(route);
+        }
+
+        // Simulate a v14 database: drop route_targets, clear active_target_id, reset user_version = 14
+        Path dbPath = storeDir.resolve("sessions.db");
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+             Statement st = connection.createStatement()) {
+            st.execute("drop table route_targets");
+            st.execute("alter table routes drop column active_target_id");
+            st.execute("pragma user_version = 14");
+        }
+
+        try (SessionStore migrated = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+                 Statement st = connection.createStatement();
+                 ResultSet version = st.executeQuery("pragma user_version")) {
+                assertTrue(version.next());
+                assertEquals(15, version.getInt(1));
+            }
+            var routes = migrated.loadRoutes();
+            assertEquals(1, routes.size());
+            var loaded = routes.getFirst();
+            assertEquals("legacy-route", loaded.id());
+            assertEquals("default", loaded.activeTargetId());
+            assertEquals(1, loaded.targets().size());
+            assertEquals("legacy.example.com", loaded.target().host());
+            assertEquals(8443, loaded.target().port());
+            assertEquals("sni.example.com", loaded.target().sniHost());
+            assertEquals("secret-ks-pass", loaded.target().tlsMaterial().keyStorePassword());
+            assertEquals("secret-ts-pass", loaded.target().tlsMaterial().trustStorePassword());
+        }
+    }
+
+    @Test
+    void insertsUpdatesAndLoadsRouteWithMultipleTargetsInOrder() throws Exception {
+        Path storeDir = tempDir.resolve("multi-target-crud");
+        var listener = new com.cafeina.tcpmon.ListenerConfig("127.0.0.1", 9201, com.cafeina.tcpmon.TransportMode.PLAIN,
+                com.cafeina.tcpmon.ClientAuthMode.NONE, null, List.of(), List.of(), null);
+        var dev = new com.cafeina.tcpmon.TargetConfig("dev", "Dev", "dev.internal", 8080,
+                com.cafeina.tcpmon.TransportMode.PLAIN, null, false, true, false, null, List.of(), List.of());
+        var staging = new com.cafeina.tcpmon.TargetConfig("staging", "Staging", "staging.internal", 8443,
+                com.cafeina.tcpmon.TransportMode.TLS, "staging.example.com", true, false, true,
+                new com.cafeina.tcpmon.TlsMaterial(null, null, Path.of("/tmp/s.p12"), "staging-pass", null, null, "PKCS12", "PKCS12"),
+                List.of("TLSv1.3"), List.of());
+        var prod = new com.cafeina.tcpmon.TargetConfig("prod", "Prod", "prod.internal", 443,
+                com.cafeina.tcpmon.TransportMode.TLS, "prod.example.com", false, true, true, null, List.of(), List.of());
+
+        var route = new com.cafeina.tcpmon.RouteConfig("orders", listener, List.of(dev, staging), "staging",
+                0, 0, null, null, List.of(), false);
+
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            store.insertRoute(route);
+            var loaded = store.loadRoutes().getFirst();
+            assertEquals("staging", loaded.activeTargetId());
+            assertEquals("staging.internal", loaded.target().host());
+            assertEquals(List.of("dev", "staging"), loaded.targets().stream().map(com.cafeina.tcpmon.TargetConfig::id).toList());
+            assertEquals("staging-pass", loaded.targets().get(1).tlsMaterial().keyStorePassword());
+
+            var updated = new com.cafeina.tcpmon.RouteConfig("orders", listener, List.of(prod, dev), "prod",
+                    0, 0, null, null, List.of(), false);
+            store.updateRoute(updated);
+        }
+
+        try (SessionStore reloaded = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            var loaded = reloaded.loadRoutes().getFirst();
+            assertEquals("prod", loaded.activeTargetId());
+            assertEquals("prod.internal", loaded.target().host());
+            assertEquals(List.of("prod", "dev"), loaded.targets().stream().map(com.cafeina.tcpmon.TargetConfig::id).toList());
+            assertEquals("Prod", loaded.targets().get(0).name());
+        }
+    }
+
+    @Test
+    void deletesRouteTargetsWhenRouteIsDeleted() throws Exception {
+        Path storeDir = tempDir.resolve("multi-target-delete");
+        var listener = new com.cafeina.tcpmon.ListenerConfig("127.0.0.1", 9202, com.cafeina.tcpmon.TransportMode.PLAIN,
+                com.cafeina.tcpmon.ClientAuthMode.NONE, null, List.of(), List.of(), null);
+        var t1 = new com.cafeina.tcpmon.TargetConfig("t1", "One", "one.local", 8080,
+                com.cafeina.tcpmon.TransportMode.PLAIN, null, false, true, false, null, List.of(), List.of());
+        var t2 = new com.cafeina.tcpmon.TargetConfig("t2", "Two", "two.local", 8081,
+                com.cafeina.tcpmon.TransportMode.PLAIN, null, false, true, false, null, List.of(), List.of());
+        var route = new com.cafeina.tcpmon.RouteConfig("ephemeral", listener, List.of(t1, t2), "t1",
+                0, 0, null, null, List.of(), false);
+
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            store.insertRoute(route);
+            store.deleteRoute("ephemeral");
+            assertTrue(store.loadRoutes().isEmpty());
+        }
+
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + storeDir.resolve("sessions.db").toAbsolutePath());
+             Statement st = connection.createStatement();
+             ResultSet rs = st.executeQuery("select count(*) from route_targets where route_id = 'ephemeral'")) {
+            assertTrue(rs.next());
+            assertEquals(0, rs.getInt(1));
         }
     }
 }

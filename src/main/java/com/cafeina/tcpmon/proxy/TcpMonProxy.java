@@ -2,6 +2,7 @@ package com.cafeina.tcpmon.proxy;
 
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.tls.TlsContextFactory;
@@ -29,6 +30,7 @@ public final class TcpMonProxy implements AutoCloseable {
     private final EventLoopGroup bossGroup = new NioEventLoopGroup(1);
     private final EventLoopGroup workerGroup = new NioEventLoopGroup();
     private final Map<String, Channel> channelsByRouteId = new ConcurrentHashMap<>();
+    private final Map<String, Map<String, SslContext>> outboundTlsByRouteId = new ConcurrentHashMap<>();
 
     public TcpMonProxy(ProxyConfig config, RouteRegistry registry, SessionStore sessionStore) {
         this.config = config;
@@ -44,18 +46,19 @@ public final class TcpMonProxy implements AutoCloseable {
 
     public void bindRoute(RouteConfig route) throws Exception {
         SslContext inboundTls = null;
-        SslContext outboundTls = null;
         if (route.listener().transportMode() == TransportMode.TLS) {
             inboundTls = TlsContextFactory.buildServerContext(config, route);
         }
-        if (route.target().transportMode() == TransportMode.TLS) {
-            outboundTls = TlsContextFactory.buildClientContext(config, route);
-            if (route.target().insecureTrustAll()) {
-                log.warn("Route {} target TLS certificate validation is disabled", route.id());
+        Map<String, SslContext> targetTlsContexts = new ConcurrentHashMap<>();
+        for (TargetConfig target : route.targets()) {
+            if (target.transportMode() == TransportMode.TLS) {
+                targetTlsContexts.put(target.id(), TlsContextFactory.buildClientContext(config, target));
+                if (target.insecureTrustAll()) {
+                    log.warn("Route {} target {} TLS certificate validation is disabled", route.id(), target.id());
+                }
             }
         }
         final SslContext inboundTlsContext = inboundTls;
-        final SslContext outboundTlsContext = outboundTls;
 
         ServerBootstrap bootstrap = new ServerBootstrap()
                 .group(bossGroup, workerGroup)
@@ -67,16 +70,23 @@ public final class TcpMonProxy implements AutoCloseable {
                         if (inboundTlsContext != null) {
                             channel.pipeline().addLast("ssl", inboundTlsContext.newHandler(channel.alloc()));
                         }
-                        channel.pipeline().addLast("frontend", new FrontendHandler(config, route, registry, sessionStore, outboundTlsContext));
+                        RouteConfig activeRoute = registry.findById(route.id()).orElse(route);
+                        TargetConfig activeTarget = activeRoute.target();
+                        SslContext outboundTlsContext = activeTarget.transportMode() == TransportMode.TLS
+                                ? targetTlsContexts.get(activeTarget.id())
+                                : null;
+                        channel.pipeline().addLast("frontend", new FrontendHandler(config, activeRoute, registry, sessionStore, outboundTlsContext));
                     }
                 });
 
         Channel channel = bootstrap.bind(route.listener().host(), route.listener().port()).sync().channel();
         channelsByRouteId.put(route.id(), channel);
+        outboundTlsByRouteId.put(route.id(), targetTlsContexts);
         log.info("Bound route {} on {}:{}", route.id(), route.listener().host(), route.listener().port());
     }
 
     public void unbindRoute(String routeId) {
+        outboundTlsByRouteId.remove(routeId);
         Channel ch = channelsByRouteId.remove(routeId);
         if (ch != null) {
             ch.close().syncUninterruptibly();
@@ -90,6 +100,7 @@ public final class TcpMonProxy implements AutoCloseable {
             ch.close().syncUninterruptibly();
         }
         channelsByRouteId.clear();
+        outboundTlsByRouteId.clear();
         try {
             workerGroup.shutdownGracefully(0, 100, TimeUnit.MILLISECONDS).await(3, TimeUnit.SECONDS);
             bossGroup.shutdownGracefully(0, 0, TimeUnit.MILLISECONDS).await(1, TimeUnit.SECONDS);

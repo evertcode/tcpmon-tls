@@ -3050,3 +3050,82 @@ test('openBodyViewModal renders Pretty/Raw, Wrap, Fold all, and search controls'
   assert.ok(container.querySelector('.body-search-input'));
   assert.ok(container.querySelector('.body-viewer'));
 });
+
+test('route modal manages multiple target profiles, active target selection, dirty tracking, and payload emission', () => {
+  const ctx = loadWebHelpers();
+  ctx.openAddRouteModal();
+  ctx.document.getElementById('rm-id').value = 'orders-api';
+  ctx.document.getElementById('rm-listener-host').value = '127.0.0.1';
+  ctx.document.getElementById('rm-listener-port').value = '9001';
+  ctx.document.getElementById('rm-target-name').value = 'Local';
+  ctx.document.getElementById('rm-target-host').value = 'localhost';
+  ctx.document.getElementById('rm-target-port').value = '8080';
+
+  ctx.addRouteTarget();
+  ctx.document.getElementById('rm-target-name').value = 'Staging';
+  ctx.document.getElementById('rm-target-host').value = 'staging.internal';
+  ctx.document.getElementById('rm-target-port').value = '8443';
+  ctx.document.getElementById('rm-target-transport').value = 'TLS';
+  ctx.toggleTargetTls('TLS');
+  ctx.setActiveRouteTarget();
+
+  const payload = ctx.buildRoutePayload();
+  assert.equal(payload.targets.length, 2);
+  assert.equal(payload.targets[0].name, 'Local');
+  assert.equal(payload.targets[0].host, 'localhost');
+  assert.equal(payload.targets[1].name, 'Staging');
+  assert.equal(payload.targets[1].host, 'staging.internal');
+  assert.equal(payload.targets[1].transport, 'TLS');
+  assert.equal(payload.activeTargetId, payload.targets[1].id);
+  assert.equal(payload.target.host, 'staging.internal');
+  assert.equal(ctx.isRouteModalDirty(), true);
+
+  // Removing a target updates the list and prevents removing the last remaining target
+  ctx.removeRouteTarget(payload.targets[1].id);
+  const afterRemove = ctx.buildRoutePayload();
+  assert.equal(afterRemove.targets.length, 1);
+  assert.equal(afterRemove.activeTargetId, afterRemove.targets[0].id);
+
+  ctx.removeRouteTarget(afterRemove.targets[0].id);
+  assert.match(ctx.document.getElementById('route-modal-error').textContent, /At least one target host is required/);
+});
+
+test('route modal populates multiple targets in edit and duplicate modes and validates duplicates and missing hosts', () => {
+  const ctx = loadWebHelpers();
+  ctx.setStatus = () => {};
+  const route = {
+    id: 'payments',
+    listener: { host: '127.0.0.1', port: 9010, transport: 'PLAIN' },
+    activeTargetId: 'prod',
+    target: { id: 'prod', name: 'Prod', host: 'prod.pay.local', port: 443, transport: 'TLS', tlsKeystorePasswordConfigured: true },
+    targets: [
+      { id: 'dev', name: 'Dev', host: 'dev.pay.local', port: 8080, transport: 'PLAIN' },
+      { id: 'prod', name: 'Prod', host: 'prod.pay.local', port: 443, transport: 'TLS', tlsKeystore: '/p.p12', tlsKeystorePasswordConfigured: true }
+    ]
+  };
+  ctx.setState('proxyConfig', { routes: [route] });
+
+  ctx.openEditRouteModal('payments');
+  assert.equal(ctx.document.getElementById('rm-target-name').value, 'Prod');
+  assert.equal(ctx.document.getElementById('rm-target-host').value, 'prod.pay.local');
+  assert.equal(ctx.isRouteModalDirty(), false);
+
+  const editPayload = ctx.buildRoutePayload();
+  assert.equal(editPayload.targets.length, 2);
+  assert.equal(editPayload.activeTargetId, 'prod');
+  assert.equal(editPayload.targets[1].tlsKeystorePassword, '__PRESERVE_SECRET__');
+
+  // Duplicate mode clears stored secret preservation and listener port
+  ctx.openDuplicateRouteModal('payments');
+  const dupPayload = ctx.buildRoutePayload();
+  assert.equal(dupPayload.targets.length, 2);
+  assert.equal(dupPayload.targets[1].tlsKeystorePassword, undefined);
+
+  // Validation catches duplicate target names
+  ctx.selectRouteTarget('dev');
+  ctx.document.getElementById('rm-target-name').value = 'Prod';
+  ctx.document.getElementById('rm-listener-port').value = '9011';
+  const invalidPayload = ctx.buildRoutePayload();
+  assert.equal(ctx.validateRouteForm(invalidPayload), false);
+  assert.match(ctx.document.getElementById('route-modal-error').textContent, /Duplicate target name or ID/);
+});

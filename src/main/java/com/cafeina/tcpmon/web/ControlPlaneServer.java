@@ -740,7 +740,63 @@ public final class ControlPlaneServer implements AutoCloseable {
         TransportMode listenerTransport = parseTransport(listenerNode.path("transport").asText("PLAIN"));
         ClientAuthMode clientAuth = parseClientAuth(listenerNode.path("clientAuth").asText("NONE"));
 
-        JsonNode targetNode = body.path("target");
+        TlsMaterial listenerTls = parseTlsMaterial(listenerNode);
+        TlsMaterial replayIdentity = parseTlsMaterial(listenerNode.path("replayIdentity"));
+        List<String> listenerProtocols = parseStringList(listenerNode, "tlsProtocols");
+        List<String> listenerCiphers = parseStringList(listenerNode, "tlsCiphers");
+
+        List<TargetConfig> targets = new ArrayList<>();
+        java.util.Set<String> seenTargetIds = new java.util.HashSet<>();
+        String activeTargetId;
+        if (body.has("targets") && !body.path("targets").isNull()) {
+            JsonNode targetsNode = body.path("targets");
+            if (!targetsNode.isArray() || targetsNode.isEmpty()) {
+                throw new IllegalArgumentException("At least one target host is required");
+            }
+            for (int index = 0; index < targetsNode.size(); index++) {
+                targets.add(parseTargetFromJson(targetsNode.get(index), index, seenTargetIds));
+            }
+            activeTargetId = nullIfBlank(body.path("activeTargetId").asText(null));
+            if (activeTargetId != null) {
+                String requestedActiveId = activeTargetId;
+                boolean exists = targets.stream().anyMatch(t -> t.id().equals(requestedActiveId));
+                if (!exists) {
+                    throw new IllegalArgumentException("Active target not found in targets: " + requestedActiveId);
+                }
+            } else {
+                activeTargetId = targets.get(0).id();
+            }
+        } else {
+            TargetConfig singleTarget = parseTargetFromJson(body.path("target"), 0, seenTargetIds);
+            targets.add(singleTarget);
+            activeTargetId = singleTarget.id();
+        }
+
+        ListenerConfig listener = new ListenerConfig(listenerHost, listenerPort, listenerTransport, clientAuth, listenerTls,
+                listenerProtocols, listenerCiphers, replayIdentity);
+        int requestDelayMs = Math.max(0, body.path("requestDelayMs").asInt(0));
+        int responseDelayMs = Math.max(0, body.path("responseDelayMs").asInt(0));
+        String interceptMethod = nullIfBlank(body.path("interceptMethod").asText(null));
+        String interceptPathContains = nullIfBlank(body.path("interceptPathContains").asText(null));
+        List<MockRule> mockRules = parseMockRules(body.path("mockRules"));
+        boolean interceptEnabled = body.path("interceptEnabled").asBoolean(false);
+        return new RouteConfig(id, listener, targets, activeTargetId, requestDelayMs, responseDelayMs,
+                interceptMethod, interceptPathContains,
+                mockRules, interceptEnabled);
+    }
+
+    private TargetConfig parseTargetFromJson(JsonNode targetNode, int index, java.util.Set<String> seenIds) {
+        String targetId = targetNode.path("id").asText("").trim();
+        if (targetId.isBlank()) {
+            targetId = index == 0 ? "default" : "target-" + (index + 1);
+        }
+        if (!targetId.matches("[a-zA-Z0-9_-]+")) {
+            throw new IllegalArgumentException("Target id must match [a-zA-Z0-9_-]+");
+        }
+        if (!seenIds.add(targetId)) {
+            throw new IllegalArgumentException("Duplicate target id: " + targetId);
+        }
+        String targetName = targetNode.path("name").asText("").trim();
         String targetHost = targetNode.path("host").asText("").trim();
         if (targetHost.isBlank()) {
             throw new IllegalArgumentException("Target host is required");
@@ -758,28 +814,11 @@ public final class ControlPlaneServer implements AutoCloseable {
         boolean insecureTrustAll = targetNode.path("insecureTrustAll").asBoolean(false);
         boolean verifyHostname = targetNode.path("verifyHostname").asBoolean(true);
         boolean rewriteHostHeader = targetNode.path("rewriteHostHeader").asBoolean(false);
-
-        TlsMaterial listenerTls = parseTlsMaterial(listenerNode);
         TlsMaterial targetTls = parseTlsMaterial(targetNode);
-        TlsMaterial replayIdentity = parseTlsMaterial(listenerNode.path("replayIdentity"));
-        List<String> listenerProtocols = parseStringList(listenerNode, "tlsProtocols");
-        List<String> listenerCiphers = parseStringList(listenerNode, "tlsCiphers");
         List<String> targetProtocols = parseStringList(targetNode, "tlsProtocols");
         List<String> targetCiphers = parseStringList(targetNode, "tlsCiphers");
-
-        ListenerConfig listener = new ListenerConfig(listenerHost, listenerPort, listenerTransport, clientAuth, listenerTls,
-                listenerProtocols, listenerCiphers, replayIdentity);
-        TargetConfig target = new TargetConfig(targetHost, targetPort, targetTransport, sniHost, insecureTrustAll, verifyHostname, rewriteHostHeader, targetTls,
-                targetProtocols, targetCiphers);
-        int requestDelayMs = Math.max(0, body.path("requestDelayMs").asInt(0));
-        int responseDelayMs = Math.max(0, body.path("responseDelayMs").asInt(0));
-        String interceptMethod = nullIfBlank(body.path("interceptMethod").asText(null));
-        String interceptPathContains = nullIfBlank(body.path("interceptPathContains").asText(null));
-        List<MockRule> mockRules = parseMockRules(body.path("mockRules"));
-        boolean interceptEnabled = body.path("interceptEnabled").asBoolean(false);
-        return new RouteConfig(id, listener, target, requestDelayMs, responseDelayMs,
-                interceptMethod, interceptPathContains,
-                mockRules, interceptEnabled);
+        return new TargetConfig(targetId, targetName, targetHost, targetPort, targetTransport, sniHost,
+                insecureTrustAll, verifyHostname, rewriteHostHeader, targetTls, targetProtocols, targetCiphers);
     }
 
     private static List<MockRule> parseMockRules(JsonNode node) {
@@ -896,19 +935,31 @@ public final class ControlPlaneServer implements AutoCloseable {
         putTlsMaterial(replayIdentity, route.listener().replayIdentity());
         listener.put("replayIdentity", replayIdentity);
         routeMap.put("listener", listener);
-        Map<String, Object> target = new LinkedHashMap<>();
-        target.put("host", route.target().host());
-        target.put("port", route.target().port());
-        target.put("transport", route.target().transportMode().name());
-        target.put("sniHost", route.target().sniHost());
-        target.put("insecureTrustAll", route.target().insecureTrustAll());
-        target.put("verifyHostname", route.target().verifyHostname());
-        target.put("rewriteHostHeader", route.target().rewriteHostHeader());
-        putTlsMaterial(target, route.target().tlsMaterial());
-        target.put("tlsProtocols", route.target().enabledProtocols());
-        target.put("tlsCiphers", route.target().enabledCiphers());
-        routeMap.put("target", target);
+        routeMap.put("activeTargetId", route.activeTargetId());
+        routeMap.put("target", buildTargetPayload(route.target()));
+        List<Map<String, Object>> targetsPayload = new ArrayList<>();
+        for (TargetConfig target : route.targets()) {
+            targetsPayload.add(buildTargetPayload(target));
+        }
+        routeMap.put("targets", targetsPayload);
         return routeMap;
+    }
+
+    private static Map<String, Object> buildTargetPayload(TargetConfig target) {
+        Map<String, Object> targetMap = new LinkedHashMap<>();
+        targetMap.put("id", target.id());
+        targetMap.put("name", target.name());
+        targetMap.put("host", target.host());
+        targetMap.put("port", target.port());
+        targetMap.put("transport", target.transportMode().name());
+        targetMap.put("sniHost", target.sniHost());
+        targetMap.put("insecureTrustAll", target.insecureTrustAll());
+        targetMap.put("verifyHostname", target.verifyHostname());
+        targetMap.put("rewriteHostHeader", target.rewriteHostHeader());
+        putTlsMaterial(targetMap, target.tlsMaterial());
+        targetMap.put("tlsProtocols", target.enabledProtocols());
+        targetMap.put("tlsCiphers", target.enabledCiphers());
+        return targetMap;
     }
 
     private Map<String, Object> buildConfigPayload() {
@@ -950,6 +1001,24 @@ public final class ControlPlaneServer implements AutoCloseable {
     }
 
     static RouteConfig mergeTlsSecrets(RouteConfig original, RouteConfig updated) {
+        List<TargetConfig> mergedTargets = new ArrayList<>();
+        for (TargetConfig updatedTarget : updated.targets()) {
+            TargetConfig originalTarget = original.findTargetById(updatedTarget.id())
+                    .orElse(original.targets().size() == 1 && updated.targets().size() == 1 ? original.target() : null);
+            mergedTargets.add(new TargetConfig(
+                    updatedTarget.id(),
+                    updatedTarget.name(),
+                    updatedTarget.host(),
+                    updatedTarget.port(),
+                    updatedTarget.transportMode(),
+                    updatedTarget.sniHost(),
+                    updatedTarget.insecureTrustAll(),
+                    updatedTarget.verifyHostname(),
+                    updatedTarget.rewriteHostHeader(),
+                    mergeTlsMaterial(originalTarget == null ? null : originalTarget.tlsMaterial(), updatedTarget.tlsMaterial()),
+                    updatedTarget.enabledProtocols(),
+                    updatedTarget.enabledCiphers()));
+        }
         return new RouteConfig(
                 updated.id(),
                 new ListenerConfig(
@@ -961,17 +1030,8 @@ public final class ControlPlaneServer implements AutoCloseable {
                         updated.listener().enabledProtocols(),
                         updated.listener().enabledCiphers(),
                         mergeTlsMaterial(original.listener().replayIdentity(), updated.listener().replayIdentity())),
-                new TargetConfig(
-                        updated.target().host(),
-                        updated.target().port(),
-                        updated.target().transportMode(),
-                        updated.target().sniHost(),
-                        updated.target().insecureTrustAll(),
-                        updated.target().verifyHostname(),
-                        updated.target().rewriteHostHeader(),
-                        mergeTlsMaterial(original.target().tlsMaterial(), updated.target().tlsMaterial()),
-                        updated.target().enabledProtocols(),
-                        updated.target().enabledCiphers()),
+                mergedTargets,
+                updated.activeTargetId(),
                 updated.requestDelayMs(),
                 updated.responseDelayMs(),
                 updated.interceptMethod(),

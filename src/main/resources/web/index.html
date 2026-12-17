@@ -135,7 +135,19 @@
               </div>
 
               <div class="connection-col">
-                <div class="form-section-hdr">Target</div>
+                <div class="form-section-hdr target-profiles-hdr">
+                  <span>Target hosts</span>
+                  <button type="button" id="rm-add-target-btn" class="utility" data-action="add-route-target" data-icon="plus" data-icon-label="Add target"></button>
+                </div>
+                <div id="rm-target-list" class="target-profile-list" role="tablist" aria-label="Target hosts"></div>
+                <div class="target-profile-toolbar">
+                  <button type="button" id="rm-target-set-active-btn" class="utility" data-action="set-active-route-target">Set as active</button>
+                  <button type="button" id="rm-target-remove-btn" class="utility danger-ghost" data-action="remove-route-target">Remove target</button>
+                </div>
+                <div class="form-group">
+                  <label for="rm-target-name">Target name <span class="label-hint">(optional)</span></label>
+                  <input type="text" id="rm-target-name" placeholder="e.g. local, staging, prod" autocomplete="off" spellcheck="false">
+                </div>
                 <div class="form-row-host-port">
                   <div class="form-group">
                     <label for="rm-target-host">Host <span class="required-marker">Required</span></label>
@@ -296,7 +308,10 @@
             </div>
 
             <div id="target-tls-fields" class="tls-subsection" style="display:none;">
-              <div class="form-section-hdr tls-section-title">Target TLS</div>
+              <div class="form-section-hdr tls-section-title">
+                <span>Target TLS</span>
+                <span id="rm-target-tls-profile-label" class="label-hint"></span>
+              </div>
               <div class="form-group">
                 <label for="rm-target-sni">SNI Host <span class="label-hint">(overrides target host)</span></label>
                 <input type="text" id="rm-target-sni" placeholder="defaults to target host" autocomplete="off" spellcheck="false">

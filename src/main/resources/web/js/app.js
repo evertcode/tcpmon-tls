@@ -493,6 +493,7 @@ function bindUiEvents() {
     'rm-listener-host',
     'rm-listener-port',
     'rm-listener-transport',
+    'rm-target-name',
     'rm-target-host',
     'rm-target-port',
     'rm-target-transport',
@@ -503,8 +504,18 @@ function bindUiEvents() {
   ]) {
     const field = document.getElementById(fieldId);
     if (field && typeof updateRouteModalSummary === 'function') {
-      field.addEventListener('input', updateRouteModalSummary);
-      field.addEventListener('change', updateRouteModalSummary);
+      field.addEventListener('input', () => {
+        if (fieldId === 'rm-target-name' || fieldId === 'rm-target-host' || fieldId === 'rm-target-port' || fieldId === 'rm-target-transport') {
+          if (typeof syncRouteModalTargetUi === 'function') syncRouteModalTargetUi();
+        }
+        updateRouteModalSummary();
+      });
+      field.addEventListener('change', () => {
+        if (fieldId === 'rm-target-name' || fieldId === 'rm-target-host' || fieldId === 'rm-target-port' || fieldId === 'rm-target-transport') {
+          if (typeof syncRouteModalTargetUi === 'function') syncRouteModalTargetUi();
+        }
+        updateRouteModalSummary();
+      });
     }
   }
 
@@ -724,6 +735,18 @@ function bindUiEvents() {
         break;
       case 'toggle-tls-protocol':
         toggleTlsProtocolChip(actionEl.dataset.protocolTarget, actionEl.dataset.protocol);
+        break;
+      case 'add-route-target':
+        addRouteTarget();
+        break;
+      case 'select-route-target':
+        selectRouteTarget(actionEl.dataset.targetId);
+        break;
+      case 'set-active-route-target':
+        setActiveRouteTarget(actionEl.dataset.targetId);
+        break;
+      case 'remove-route-target':
+        removeRouteTarget(actionEl.dataset.targetId);
         break;
       case 'toggle-password':
         togglePasswordVisibility(actionEl);
