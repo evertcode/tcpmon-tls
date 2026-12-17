@@ -94,64 +94,107 @@
           <strong id="route-modal-title">Add Route</strong>
           <div id="route-modal-summary" class="route-modal-summary" aria-live="polite"></div>
         </div>
-        <button id="route-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
+        <button type="button" id="route-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
       </div>
       <div class="modal-tabs" role="tablist" aria-label="Route settings">
         <button type="button" id="route-modal-tab-btn-connection" class="modal-tab" role="tab" aria-selected="true" aria-controls="route-modal-tab-connection">Connection</button>
+        <button type="button" id="route-modal-tab-btn-tls" class="modal-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="route-modal-tab-tls">TLS<span id="route-modal-tab-tls-dot" class="modal-tab-dot"></span></button>
         <button type="button" id="route-modal-tab-btn-behavior" class="modal-tab" role="tab" aria-selected="false" tabindex="-1" aria-controls="route-modal-tab-behavior">Behavior<span id="route-modal-tab-behavior-dot" class="modal-tab-dot"></span></button>
       </div>
-      <div class="modal-body">
-        <div id="route-modal-error" class="modal-error" role="alert"></div>
+      <form id="route-modal-form" class="modal-form" novalidate>
+        <div class="modal-body">
+          <div id="route-modal-error" class="modal-error" role="alert"></div>
 
-        <div id="route-modal-tab-connection" role="tabpanel" aria-labelledby="route-modal-tab-btn-connection">
-          <div class="form-group" style="margin-top:12px;">
-            <label for="rm-id">Route ID <span class="required-marker">Required</span></label>
-            <input type="text" id="rm-id" placeholder="e.g. my-route" autocomplete="off" required aria-required="true">
-            <span class="field-help">Used to pick the active route in the sidebar and API responses.</span>
+          <div id="route-modal-tab-connection" role="tabpanel" aria-labelledby="route-modal-tab-btn-connection">
+            <div class="form-group">
+              <label for="rm-id">Route ID <span class="required-marker">Required</span></label>
+              <input type="text" id="rm-id" placeholder="e.g. my-route" autocomplete="off" spellcheck="false" required aria-required="true" aria-describedby="rm-id-help">
+              <span id="rm-id-help" class="field-help">Used to pick the active route in the sidebar and API responses.</span>
+            </div>
+
+            <div id="rm-connection-grid" class="connection-grid">
+              <div class="connection-col">
+                <div class="form-section-hdr">Listener</div>
+                <div class="form-row-host-port">
+                  <div class="form-group">
+                    <label for="rm-listener-host">Host <span class="required-marker">Required</span></label>
+                    <input type="text" id="rm-listener-host" value="127.0.0.1" autocomplete="off" spellcheck="false" required aria-required="true">
+                  </div>
+                  <div class="form-group">
+                    <label for="rm-listener-port">Port <span class="required-marker">Required</span></label>
+                    <input type="number" id="rm-listener-port" placeholder="9001" min="1" max="65535" inputmode="numeric" required aria-required="true">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="rm-listener-transport">Transport</label>
+                  <select id="rm-listener-transport">
+                    <option value="PLAIN">PLAIN</option>
+                    <option value="TLS">TLS</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="connection-col">
+                <div class="form-section-hdr">Target</div>
+                <div class="form-row-host-port">
+                  <div class="form-group">
+                    <label for="rm-target-host">Host <span class="required-marker">Required</span></label>
+                    <input type="text" id="rm-target-host" placeholder="e.g. localhost" autocomplete="off" spellcheck="false" required aria-required="true">
+                  </div>
+                  <div class="form-group">
+                    <label for="rm-target-port">Port <span class="required-marker">Required</span></label>
+                    <input type="number" id="rm-target-port" placeholder="8080" min="1" max="65535" inputmode="numeric" required aria-required="true">
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="rm-target-transport">Transport</label>
+                  <select id="rm-target-transport">
+                    <option value="PLAIN">PLAIN</option>
+                    <option value="TLS">TLS</option>
+                  </select>
+                </div>
+                <div class="form-check">
+                  <input type="checkbox" id="rm-target-rewrite">
+                  <label for="rm-target-rewrite">Rewrite Host header</label>
+                </div>
+              </div>
+            </div>
           </div>
 
-          <div id="rm-connection-grid" class="connection-grid">
-            <div class="connection-col">
-              <div class="form-section-hdr">Listener</div>
-              <div class="section-note">What tcpmon binds to on the local side.</div>
-              <div class="form-row">
+          <div id="route-modal-tab-tls" role="tabpanel" aria-labelledby="route-modal-tab-btn-tls" hidden>
+            <div id="rm-tls-empty-notice" class="tls-empty-notice">
+              Enable TLS on Listener or Target in the Connection tab to configure certificates, protocols, and ciphers.
+            </div>
+
+            <div id="listener-tls-fields" class="tls-subsection" style="display:none;">
+              <div class="form-section-hdr tls-section-title">Listener TLS</div>
+              <div class="tls-subsection-label">Server Certificate</div>
+              <div class="segmented-control" role="group" aria-label="Listener server certificate format">
+                <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="listener" data-tls-mode="pem" aria-pressed="true">PEM files</button>
+                <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="listener" data-tls-mode="keystore" aria-pressed="false">Keystore</button>
+              </div>
+              <div id="listener-tls-mode-pem">
                 <div class="form-group">
-                    <label for="rm-listener-host">Host</label>
-                    <input type="text" id="rm-listener-host" value="127.0.0.1">
+                  <label for="rm-listener-tls-cert">Certificate file</label>
+                  <input type="text" id="rm-listener-tls-cert" placeholder="/path/to/cert.pem" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="form-group">
-                    <label for="rm-listener-port">Port <span class="required-marker">Required</span></label>
-                    <input type="number" id="rm-listener-port" placeholder="e.g. 9001" min="1" max="65535" required aria-required="true">
+                  <label for="rm-listener-tls-key">Private key file</label>
+                  <input type="text" id="rm-listener-tls-key" placeholder="/path/to/key.pem" autocomplete="off" spellcheck="false">
                 </div>
               </div>
-              <div class="form-group">
-                <label for="rm-listener-transport">Transport</label>
-                <select id="rm-listener-transport">
-                  <option value="PLAIN">PLAIN</option>
-                  <option value="TLS">TLS</option>
-                </select>
-              </div>
-              <div id="listener-tls-fields" class="tls-subsection" style="display:none;">
-                <div class="tls-subsection-label">Server Certificate</div>
-                <div class="form-row">
-                  <div class="form-group">
-                    <label for="rm-listener-tls-cert">Certificate file</label>
-                    <input type="text" id="rm-listener-tls-cert" placeholder="/path/to/cert.pem">
-                  </div>
-                  <div class="form-group">
-                    <label for="rm-listener-tls-key">Private key file</label>
-                    <input type="text" id="rm-listener-tls-key" placeholder="/path/to/key.pem">
-                  </div>
+              <div id="listener-tls-mode-keystore" hidden>
+                <div class="form-group">
+                  <label for="rm-listener-tls-keystore">Keystore file</label>
+                  <input type="text" id="rm-listener-tls-keystore" placeholder="/path/to/keystore.p12" autocomplete="off" spellcheck="false">
                 </div>
-                <div class="tls-alt-or">- or keystore -</div>
-                <div class="form-row-3">
-                  <div class="form-group">
-                    <label for="rm-listener-tls-keystore">Keystore file</label>
-                    <input type="text" id="rm-listener-tls-keystore" placeholder="/path/to/keystore.p12">
-                  </div>
+                <div class="form-row-pwd-type">
                   <div class="form-group">
                     <label for="rm-listener-tls-keystore-pwd">Password</label>
-                    <input type="password" id="rm-listener-tls-keystore-pwd" autocomplete="off">
+                    <div class="password-input-wrap">
+                      <input type="password" id="rm-listener-tls-keystore-pwd" autocomplete="off" aria-describedby="rm-listener-tls-keystore-pwd-hint">
+                      <button type="button" class="utility password-toggle-btn" data-action="toggle-password" data-target="rm-listener-tls-keystore-pwd" aria-label="Show password" aria-pressed="false" data-icon="eye"></button>
+                    </div>
                     <span id="rm-listener-tls-keystore-pwd-hint" class="stored-secret-hint"></span>
                   </div>
                   <div class="form-group">
@@ -162,95 +205,140 @@
                     </select>
                   </div>
                 </div>
-                <div id="rm-listener-tls-conflict-warning" class="field-warning" style="display:none;"></div>
-                <div class="tls-subsection-label" style="margin-top:10px;">Truststore</div>
-                <div class="form-row-3">
-                  <div class="form-group">
-                    <label for="rm-listener-tls-truststore">Truststore file</label>
-                    <input type="text" id="rm-listener-tls-truststore" placeholder="/path/to/truststore.p12">
+              </div>
+
+              <div class="tls-subsection-label tls-subsection-spacer">Truststore</div>
+              <div class="form-group">
+                <label for="rm-listener-tls-truststore">Truststore file</label>
+                <input type="text" id="rm-listener-tls-truststore" placeholder="/path/to/truststore.p12" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="form-row-pwd-type">
+                <div class="form-group">
+                  <label for="rm-listener-tls-truststore-pwd">Password</label>
+                  <div class="password-input-wrap">
+                    <input type="password" id="rm-listener-tls-truststore-pwd" autocomplete="off" aria-describedby="rm-listener-tls-truststore-pwd-hint">
+                    <button type="button" class="utility password-toggle-btn" data-action="toggle-password" data-target="rm-listener-tls-truststore-pwd" aria-label="Show password" aria-pressed="false" data-icon="eye"></button>
                   </div>
-                  <div class="form-group">
-                    <label for="rm-listener-tls-truststore-pwd">Password</label>
-                    <input type="password" id="rm-listener-tls-truststore-pwd" autocomplete="off">
-                    <span id="rm-listener-tls-truststore-pwd-hint" class="stored-secret-hint"></span>
-                  </div>
-                  <div class="form-group">
-                    <label for="rm-listener-tls-truststore-type">Type</label>
-                    <select id="rm-listener-tls-truststore-type">
-                      <option value="PKCS12">PKCS12</option>
-                      <option value="JKS">JKS</option>
-                    </select>
-                  </div>
+                  <span id="rm-listener-tls-truststore-pwd-hint" class="stored-secret-hint"></span>
                 </div>
-                <div class="form-group" style="margin-top:8px;">
-                  <label for="rm-listener-client-auth">Client Authentication</label>
-                  <select id="rm-listener-client-auth">
-                    <option value="NONE">None</option>
-                    <option value="OPTIONAL">Optional</option>
-                    <option value="REQUIRE">Require</option>
+                <div class="form-group">
+                  <label for="rm-listener-tls-truststore-type">Type</label>
+                  <select id="rm-listener-tls-truststore-type">
+                    <option value="PKCS12">PKCS12</option>
+                    <option value="JKS">JKS</option>
                   </select>
                 </div>
-                <div class="field-help" style="margin-top:6px;">Protocols, ciphers and replay identity are under the <strong>Behavior</strong> tab.</div>
               </div>
-            </div>
 
-            <div class="connection-col">
-              <div class="form-section-hdr">Target</div>
-              <div class="section-note">Where traffic is forwarded after capture.</div>
-              <div class="form-row">
-                <div class="form-group">
-                    <label for="rm-target-host">Host <span class="required-marker">Required</span></label>
-                  <input type="text" id="rm-target-host" placeholder="e.g. localhost" required aria-required="true">
-                </div>
-                <div class="form-group">
-                    <label for="rm-target-port">Port <span class="required-marker">Required</span></label>
-                  <input type="number" id="rm-target-port" placeholder="e.g. 8080" min="1" max="65535" required aria-required="true">
-                </div>
-              </div>
               <div class="form-group">
-                <label for="rm-target-transport">Transport</label>
-                <select id="rm-target-transport">
-                  <option value="PLAIN">PLAIN</option>
-                  <option value="TLS">TLS</option>
+                <label for="rm-listener-client-auth">Client Authentication</label>
+                <select id="rm-listener-client-auth">
+                  <option value="NONE">None</option>
+                  <option value="OPTIONAL">Optional</option>
+                  <option value="REQUIRE">Require</option>
                 </select>
               </div>
-              <div class="form-check">
-                <input type="checkbox" id="rm-target-rewrite">
-                <label for="rm-target-rewrite">Rewrite Host header</label>
-              </div>
-              <div id="target-tls-fields" class="tls-subsection" style="display:none;">
+
+              <details id="rm-listener-tls-advanced" class="tls-advanced-details">
+                <summary>Protocols, ciphers &amp; recapture identity</summary>
                 <div class="form-group">
-                  <label for="rm-target-sni">SNI Host <span class="label-hint">(overrides target host)</span></label>
-                  <input type="text" id="rm-target-sni" placeholder="defaults to target host">
+                  <label for="rm-listener-tls-protocols">TLS protocols</label>
+                  <div class="protocol-chips" role="group" aria-label="Listener TLS protocol presets">
+                    <button type="button" class="protocol-chip" data-action="toggle-tls-protocol" data-protocol-target="rm-listener-tls-protocols" data-protocol="TLSv1.2" aria-pressed="false">TLSv1.2</button>
+                    <button type="button" class="protocol-chip" data-action="toggle-tls-protocol" data-protocol-target="rm-listener-tls-protocols" data-protocol="TLSv1.3" aria-pressed="false">TLSv1.3</button>
+                  </div>
+                  <input type="text" id="rm-listener-tls-protocols" placeholder="uses global default" autocomplete="off" spellcheck="false">
                 </div>
-                <div class="form-check">
-                  <input type="checkbox" id="rm-target-verify" checked>
-                  <label for="rm-target-verify">Verify hostname</label>
+                <div class="form-group">
+                  <label for="rm-listener-tls-ciphers">Cipher suites <span class="label-hint">(comma-separated)</span></label>
+                  <input type="text" id="rm-listener-tls-ciphers" placeholder="uses global default" autocomplete="off" spellcheck="false">
                 </div>
-                <div class="form-check" style="margin-bottom:10px;">
-                  <input type="checkbox" id="rm-target-insecure">
-                  <label for="rm-target-insecure">Trust all certificates (insecure)</label>
+                <div class="tls-subsection-label tls-subsection-spacer">Recapture client identity <span class="label-hint">(required for replay when Client Authentication is Require)</span></div>
+                <div class="segmented-control" role="group" aria-label="Recapture client identity format">
+                  <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="listener-replay" data-tls-mode="none" aria-pressed="true">None</button>
+                  <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="listener-replay" data-tls-mode="pem" aria-pressed="false">PEM files</button>
+                  <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="listener-replay" data-tls-mode="keystore" aria-pressed="false">Keystore</button>
                 </div>
-                <div class="tls-subsection-label">Client Certificate</div>
-                <div class="form-row">
+                <div id="listener-replay-tls-mode-pem" hidden>
                   <div class="form-group">
-                    <label for="rm-target-tls-cert">Certificate file</label>
-                    <input type="text" id="rm-target-tls-cert" placeholder="/path/to/cert.pem">
+                    <label for="rm-listener-replay-tls-cert">Certificate file</label>
+                    <input type="text" id="rm-listener-replay-tls-cert" placeholder="/path/to/cert.pem" autocomplete="off" spellcheck="false">
                   </div>
                   <div class="form-group">
-                    <label for="rm-target-tls-key">Private key file</label>
-                    <input type="text" id="rm-target-tls-key" placeholder="/path/to/key.pem">
+                    <label for="rm-listener-replay-tls-key">Private key file</label>
+                    <input type="text" id="rm-listener-replay-tls-key" placeholder="/path/to/key.pem" autocomplete="off" spellcheck="false">
                   </div>
                 </div>
-                <div class="tls-alt-or">- or keystore -</div>
-                <div class="form-row-3">
+                <div id="listener-replay-tls-mode-keystore" hidden>
                   <div class="form-group">
-                    <label for="rm-target-tls-keystore">Keystore file</label>
-                    <input type="text" id="rm-target-tls-keystore" placeholder="/path/to/keystore.p12">
+                    <label for="rm-listener-replay-tls-keystore">Keystore file</label>
+                    <input type="text" id="rm-listener-replay-tls-keystore" placeholder="/path/to/keystore.p12" autocomplete="off" spellcheck="false">
                   </div>
+                  <div class="form-row-pwd-type">
+                    <div class="form-group">
+                      <label for="rm-listener-replay-tls-keystore-pwd">Password</label>
+                      <div class="password-input-wrap">
+                        <input type="password" id="rm-listener-replay-tls-keystore-pwd" autocomplete="off" aria-describedby="rm-listener-replay-tls-keystore-pwd-hint">
+                        <button type="button" class="utility password-toggle-btn" data-action="toggle-password" data-target="rm-listener-replay-tls-keystore-pwd" aria-label="Show password" aria-pressed="false" data-icon="eye"></button>
+                      </div>
+                      <span id="rm-listener-replay-tls-keystore-pwd-hint" class="stored-secret-hint"></span>
+                    </div>
+                    <div class="form-group">
+                      <label for="rm-listener-replay-tls-keystore-type">Type</label>
+                      <select id="rm-listener-replay-tls-keystore-type">
+                        <option value="PKCS12">PKCS12</option>
+                        <option value="JKS">JKS</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            </div>
+
+            <div id="target-tls-fields" class="tls-subsection" style="display:none;">
+              <div class="form-section-hdr tls-section-title">Target TLS</div>
+              <div class="form-group">
+                <label for="rm-target-sni">SNI Host <span class="label-hint">(overrides target host)</span></label>
+                <input type="text" id="rm-target-sni" placeholder="defaults to target host" autocomplete="off" spellcheck="false">
+              </div>
+              <div class="form-check">
+                <input type="checkbox" id="rm-target-verify" checked>
+                <label for="rm-target-verify">Verify hostname</label>
+              </div>
+              <div class="form-check">
+                <input type="checkbox" id="rm-target-insecure" aria-describedby="rm-target-insecure-warning">
+                <label for="rm-target-insecure">Trust all certificates (insecure)</label>
+              </div>
+              <div id="rm-target-insecure-warning" class="field-warning" role="status" style="display:none;">Certificate and hostname checks are disabled while this option is enabled.</div>
+
+              <div class="tls-subsection-label tls-subsection-spacer">Client Certificate</div>
+              <div class="segmented-control" role="group" aria-label="Target client certificate format">
+                <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="target" data-tls-mode="none" aria-pressed="true">None</button>
+                <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="target" data-tls-mode="pem" aria-pressed="false">PEM files</button>
+                <button type="button" class="segmented-option" data-action="set-tls-mode" data-tls-section="target" data-tls-mode="keystore" aria-pressed="false">Keystore</button>
+              </div>
+              <div id="target-tls-mode-pem" hidden>
+                <div class="form-group">
+                  <label for="rm-target-tls-cert">Certificate file</label>
+                  <input type="text" id="rm-target-tls-cert" placeholder="/path/to/cert.pem" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="form-group">
+                  <label for="rm-target-tls-key">Private key file</label>
+                  <input type="text" id="rm-target-tls-key" placeholder="/path/to/key.pem" autocomplete="off" spellcheck="false">
+                </div>
+              </div>
+              <div id="target-tls-mode-keystore" hidden>
+                <div class="form-group">
+                  <label for="rm-target-tls-keystore">Keystore file</label>
+                  <input type="text" id="rm-target-tls-keystore" placeholder="/path/to/keystore.p12" autocomplete="off" spellcheck="false">
+                </div>
+                <div class="form-row-pwd-type">
                   <div class="form-group">
                     <label for="rm-target-tls-keystore-pwd">Password</label>
-                    <input type="password" id="rm-target-tls-keystore-pwd" autocomplete="off">
+                    <div class="password-input-wrap">
+                      <input type="password" id="rm-target-tls-keystore-pwd" autocomplete="off" aria-describedby="rm-target-tls-keystore-pwd-hint">
+                      <button type="button" class="utility password-toggle-btn" data-action="toggle-password" data-target="rm-target-tls-keystore-pwd" aria-label="Show password" aria-pressed="false" data-icon="eye"></button>
+                    </div>
                     <span id="rm-target-tls-keystore-pwd-hint" class="stored-secret-hint"></span>
                   </div>
                   <div class="form-group">
@@ -261,139 +349,103 @@
                     </select>
                   </div>
                 </div>
-                <div id="rm-target-tls-conflict-warning" class="field-warning" style="display:none;"></div>
-                <div class="tls-subsection-label" style="margin-top:10px;">Truststore</div>
-                <div class="form-row-3">
-                  <div class="form-group">
-                    <label for="rm-target-tls-truststore">Truststore file</label>
-                    <input type="text" id="rm-target-tls-truststore" placeholder="/path/to/truststore.p12">
-                  </div>
-                  <div class="form-group">
-                    <label for="rm-target-tls-truststore-pwd">Password</label>
-                    <input type="password" id="rm-target-tls-truststore-pwd" autocomplete="off">
-                    <span id="rm-target-tls-truststore-pwd-hint" class="stored-secret-hint"></span>
-                  </div>
-                  <div class="form-group">
-                    <label for="rm-target-tls-truststore-type">Type</label>
-                    <select id="rm-target-tls-truststore-type">
-                      <option value="PKCS12">PKCS12</option>
-                      <option value="JKS">JKS</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="field-help" style="margin-top:6px;">Protocols and ciphers are under the <strong>Behavior</strong> tab.</div>
               </div>
-            </div>
-          </div>
-        </div>
 
-        <div id="route-modal-tab-behavior" role="tabpanel" aria-labelledby="route-modal-tab-btn-behavior" hidden>
-          <div id="rm-listener-tls-advanced-wrap" style="display:none;">
-            <details id="rm-listener-tls-advanced" class="tls-advanced-details">
-              <summary>Listener TLS: protocols, ciphers, replay identity</summary>
-              <div class="form-row">
-                <div class="form-group">
-                  <label for="rm-listener-tls-protocols">TLS protocols <span class="label-hint">(comma-separated, e.g. TLSv1.2,TLSv1.3)</span></label>
-                  <input type="text" id="rm-listener-tls-protocols" placeholder="uses global default">
-                </div>
-                <div class="form-group">
-                  <label for="rm-listener-tls-ciphers">Cipher suites <span class="label-hint">(comma-separated)</span></label>
-                  <input type="text" id="rm-listener-tls-ciphers" placeholder="uses global default">
-                </div>
+              <div class="tls-subsection-label tls-subsection-spacer">Truststore</div>
+              <div class="form-group">
+                <label for="rm-target-tls-truststore">Truststore file</label>
+                <input type="text" id="rm-target-tls-truststore" placeholder="/path/to/truststore.p12" autocomplete="off" spellcheck="false">
               </div>
-              <div class="tls-subsection-label" style="margin-top:10px;">Recapture client identity <span class="label-hint">(used when replaying/recapturing into this listener; required if Client Authentication is Require)</span></div>
-              <div class="form-row">
+              <div class="form-row-pwd-type">
                 <div class="form-group">
-                  <label for="rm-listener-replay-tls-cert">Certificate file</label>
-                  <input type="text" id="rm-listener-replay-tls-cert" placeholder="/path/to/cert.pem">
+                  <label for="rm-target-tls-truststore-pwd">Password</label>
+                  <div class="password-input-wrap">
+                    <input type="password" id="rm-target-tls-truststore-pwd" autocomplete="off" aria-describedby="rm-target-tls-truststore-pwd-hint">
+                    <button type="button" class="utility password-toggle-btn" data-action="toggle-password" data-target="rm-target-tls-truststore-pwd" aria-label="Show password" aria-pressed="false" data-icon="eye"></button>
+                  </div>
+                  <span id="rm-target-tls-truststore-pwd-hint" class="stored-secret-hint"></span>
                 </div>
                 <div class="form-group">
-                  <label for="rm-listener-replay-tls-key">Private key file</label>
-                  <input type="text" id="rm-listener-replay-tls-key" placeholder="/path/to/key.pem">
-                </div>
-              </div>
-              <div class="tls-alt-or">- or keystore -</div>
-              <div class="form-row-3">
-                <div class="form-group">
-                  <label for="rm-listener-replay-tls-keystore">Keystore file</label>
-                  <input type="text" id="rm-listener-replay-tls-keystore" placeholder="/path/to/keystore.p12">
-                </div>
-                <div class="form-group">
-                  <label for="rm-listener-replay-tls-keystore-pwd">Password</label>
-                  <input type="password" id="rm-listener-replay-tls-keystore-pwd" autocomplete="off">
-                  <span id="rm-listener-replay-tls-keystore-pwd-hint" class="stored-secret-hint"></span>
-                </div>
-                <div class="form-group">
-                  <label for="rm-listener-replay-tls-keystore-type">Type</label>
-                  <select id="rm-listener-replay-tls-keystore-type">
+                  <label for="rm-target-tls-truststore-type">Type</label>
+                  <select id="rm-target-tls-truststore-type">
                     <option value="PKCS12">PKCS12</option>
                     <option value="JKS">JKS</option>
                   </select>
                 </div>
               </div>
-              <div id="rm-listener-replay-tls-conflict-warning" class="field-warning" style="display:none;"></div>
-            </details>
-          </div>
 
-          <div id="rm-target-tls-advanced-wrap" style="display:none;">
-            <details id="rm-target-tls-advanced" class="tls-advanced-details">
-              <summary>Target TLS: protocols, ciphers</summary>
-              <div class="form-row">
+              <details id="rm-target-tls-advanced" class="tls-advanced-details">
+                <summary>Protocols &amp; ciphers</summary>
                 <div class="form-group">
-                  <label for="rm-target-tls-protocols">TLS protocols <span class="label-hint">(comma-separated, e.g. TLSv1.2,TLSv1.3)</span></label>
-                  <input type="text" id="rm-target-tls-protocols" placeholder="uses global default">
+                  <label for="rm-target-tls-protocols">TLS protocols</label>
+                  <div class="protocol-chips" role="group" aria-label="Target TLS protocol presets">
+                    <button type="button" class="protocol-chip" data-action="toggle-tls-protocol" data-protocol-target="rm-target-tls-protocols" data-protocol="TLSv1.2" aria-pressed="false">TLSv1.2</button>
+                    <button type="button" class="protocol-chip" data-action="toggle-tls-protocol" data-protocol-target="rm-target-tls-protocols" data-protocol="TLSv1.3" aria-pressed="false">TLSv1.3</button>
+                  </div>
+                  <input type="text" id="rm-target-tls-protocols" placeholder="uses global default" autocomplete="off" spellcheck="false">
                 </div>
                 <div class="form-group">
                   <label for="rm-target-tls-ciphers">Cipher suites <span class="label-hint">(comma-separated)</span></label>
-                  <input type="text" id="rm-target-tls-ciphers" placeholder="uses global default">
+                  <input type="text" id="rm-target-tls-ciphers" placeholder="uses global default" autocomplete="off" spellcheck="false">
+                </div>
+              </details>
+            </div>
+          </div>
+
+          <div id="route-modal-tab-behavior" role="tabpanel" aria-labelledby="route-modal-tab-btn-behavior" hidden>
+            <details id="rm-simulation-details" class="form-section-details">
+              <summary>Simulation</summary>
+              <div class="section-note">Applies only to non-intercepted traffic.</div>
+              <div class="form-row">
+                <div class="form-group">
+                  <label for="rm-request-delay">Request delay (ms) <span class="label-hint">(client → target)</span></label>
+                  <input type="number" id="rm-request-delay" placeholder="0" min="0" inputmode="numeric">
+                </div>
+                <div class="form-group">
+                  <label for="rm-response-delay">Response delay (ms) <span class="label-hint">(target → client)</span></label>
+                  <input type="number" id="rm-response-delay" placeholder="0" min="0" inputmode="numeric">
                 </div>
               </div>
             </details>
-          </div>
 
-          <details id="rm-simulation-details" class="form-section-details">
-            <summary>Simulation</summary>
-            <div class="section-note">Optional artificial delay to simulate a slow network. Only applies to non-intercepted (immediate-forward) traffic.</div>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="rm-request-delay">Request delay (ms) <span class="label-hint">(client → target)</span></label>
-                <input type="number" id="rm-request-delay" placeholder="0" min="0">
+            <details id="rm-intercept-details" class="form-section-details">
+              <summary>Conditional Interception</summary>
+              <div class="section-note">Only matching requests pause while Intercept is enabled; leave blank to pause all.</div>
+              <div class="form-row-method-path">
+                <div class="form-group">
+                  <label for="rm-intercept-method">Method</label>
+                  <select id="rm-intercept-method">
+                    <option value="">Any method</option>
+                    <option value="GET">GET</option>
+                    <option value="POST">POST</option>
+                    <option value="PUT">PUT</option>
+                    <option value="PATCH">PATCH</option>
+                    <option value="DELETE">DELETE</option>
+                    <option value="HEAD">HEAD</option>
+                    <option value="OPTIONS">OPTIONS</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="rm-intercept-path">Path contains <span class="label-hint">(substring match)</span></label>
+                  <input type="text" id="rm-intercept-path" placeholder="any path" autocomplete="off" spellcheck="false">
+                </div>
               </div>
-              <div class="form-group">
-                <label for="rm-response-delay">Response delay (ms) <span class="label-hint">(target → client)</span></label>
-                <input type="number" id="rm-response-delay" placeholder="0" min="0">
-              </div>
+            </details>
+
+            <div class="form-section-hdr">Mock Response</div>
+            <div class="section-note">First matching rule returns a canned response without contacting the target.</div>
+            <div id="rm-mock-rules-list"></div>
+            <div class="mock-rules-actions">
+              <button type="button" class="utility" id="rm-mock-add-rule-btn" data-icon="plus" data-icon-label="Add mock rule"></button>
+              <span id="rm-mock-hit-count" class="label-hint mock-hit-count"></span>
             </div>
-          </details>
-
-          <details id="rm-intercept-details" class="form-section-details">
-            <summary>Conditional Interception</summary>
-            <div class="section-note">Only requests matching this filter pause while Intercept is on for this route. Leave blank to pause every request.</div>
-            <div class="form-row">
-              <div class="form-group">
-                <label for="rm-intercept-method">Method <span class="label-hint">(e.g. POST)</span></label>
-                <input type="text" id="rm-intercept-method" placeholder="any method">
-              </div>
-              <div class="form-group">
-                <label for="rm-intercept-path">Path contains <span class="label-hint">(substring match)</span></label>
-                <input type="text" id="rm-intercept-path" placeholder="any path">
-              </div>
-            </div>
-          </details>
-
-          <div class="form-section-hdr">Mock Response</div>
-          <div class="section-note">Optional stubs: matching requests get a canned response instead of reaching the target, even if the target is unreachable. Rules are checked in order — the first match wins.</div>
-          <div id="rm-mock-rules-list"></div>
-          <div class="mock-rules-actions">
-            <button type="button" class="utility" id="rm-mock-add-rule-btn" data-icon="plus" data-icon-label="Add mock rule"></button>
-            <span id="rm-mock-hit-count" class="label-hint mock-hit-count"></span>
           </div>
         </div>
-      </div>
-      <div class="modal-actions" id="route-modal-actions">
-        <button id="route-modal-cancel-btn" class="secondary">Cancel</button>
-        <button id="route-modal-save-btn" class="primary">Save</button>
-      </div>
+        <div class="modal-actions" id="route-modal-actions">
+          <button type="button" id="route-modal-cancel-btn" class="secondary">Cancel</button>
+          <button type="submit" id="route-modal-save-btn" class="primary">Save</button>
+        </div>
+      </form>
     </div>
   </div>
 

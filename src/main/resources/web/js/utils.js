@@ -151,6 +151,64 @@ function formatBodyFieldInPlace(textareaId) {
   }
 }
 
+function buildRouteFlowSummary(containerId, {
+  routeId = '',
+  listenerAddr = '',
+  targetAddr = '',
+  listenerTransport = 'PLAIN',
+  targetTransport = 'PLAIN',
+  badges = []
+} = {}) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  container.replaceChildren();
+  if (routeId) {
+    const idEl = document.createElement('span');
+    idEl.className = 'route-flow-id';
+    idEl.textContent = routeId;
+    container.appendChild(idEl);
+
+    const sep = document.createElement('span');
+    sep.className = 'route-flow-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '/';
+    container.appendChild(sep);
+  }
+  const listenerPart = listenerAddr
+    ? `${listenerAddr}${listenerTransport === 'TLS' ? ' (TLS)' : ''}`
+    : (listenerTransport || 'PLAIN');
+  const targetPart = targetAddr
+    ? `${targetAddr}${targetTransport === 'TLS' ? ' (TLS)' : ''}`
+    : (targetTransport || 'PLAIN');
+  const endpointsEl = document.createElement('span');
+  endpointsEl.className = 'route-flow-endpoints';
+  endpointsEl.textContent = `${listenerPart} → ${targetPart}`;
+  container.appendChild(endpointsEl);
+
+  for (const label of badges || []) {
+    if (!label) continue;
+    const meta = document.createElement('span');
+    meta.className = 'route-flow-meta';
+    meta.textContent = label;
+    container.appendChild(meta);
+  }
+}
+
+function togglePasswordVisibility(button) {
+  if (!button) return;
+  const targetId = button.dataset ? button.dataset.target : '';
+  const input = targetId ? document.getElementById(targetId) : null;
+  if (!input) return;
+  const showing = input.type === 'password';
+  input.type = showing ? 'text' : 'password';
+  button.setAttribute('aria-pressed', showing ? 'true' : 'false');
+  const showLabel = (button.dataset && button.dataset.showLabel) || 'Show password';
+  const hideLabel = (button.dataset && button.dataset.hideLabel) || 'Hide password';
+  setButtonContent(button, '', showing ? 'eye-off' : 'eye', {
+    ariaLabel: showing ? hideLabel : showLabel
+  });
+}
+
 function buildComposerSummaryPills(containerId, routeId, listenerAddr, targetAddr) {
   const container = document.getElementById(containerId);
   if (!container) return;
@@ -450,7 +508,9 @@ const ICON_PATHS = {
   'chevron-down': '<path d="m6 9 6 6 6-6"/>',
   'chevron-up': '<path d="m18 15-6-6-6 6"/>',
   command: '<path d="M15 6a3 3 0 1 1 3 3h-3Zm0 0v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12"/>',
-  activity: '<path d="M3 12h4l3 8 4-16 3 8h4"/>'
+  activity: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+  eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
+  'eye-off': '<path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/>'
 };
 
 function buildIcon(name) {

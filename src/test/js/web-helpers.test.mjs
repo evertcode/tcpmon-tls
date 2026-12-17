@@ -564,11 +564,11 @@ test('updateRouteModalSummary renders route draft context', () => {
   ctx.updateRouteModalSummary();
 
   const summary = ctx.document.getElementById('route-modal-summary');
-  assert.equal(summary.children.length, 4);
-  assert.equal(summary.children[0].textContent, 'orders-proxy');
-  assert.equal(summary.children[1].textContent, 'Listener 0.0.0.0:9001');
-  assert.equal(summary.children[2].textContent, 'Target api.internal.test:443');
-  assert.equal(summary.children[3].textContent, 'TLS → PLAIN');
+  assert.equal(summary.querySelector('.route-flow-id').textContent, 'orders-proxy');
+  assert.equal(
+    summary.querySelector('.route-flow-endpoints').textContent,
+    '0.0.0.0:9001 (TLS) → api.internal.test:443'
+  );
 });
 
 test('route modal summary hides endpoint chips until host and port are set', () => {
@@ -581,16 +581,14 @@ test('route modal summary hides endpoint chips until host and port are set', () 
 
   ctx.updateRouteModalSummary();
   const summary = ctx.document.getElementById('route-modal-summary');
-  const labels = summary.children.map(child => child.textContent);
-  assert.equal(labels.some(label => label.startsWith('Listener')), false);
-  assert.equal(labels.some(label => label.startsWith('Target')), false);
-  assert.equal(labels.some(label => label.includes('\u2026')), false);
+  const endpoints = summary.querySelector('.route-flow-endpoints').textContent;
+  assert.equal(endpoints, 'PLAIN → PLAIN');
+  assert.equal(endpoints.includes('127.0.0.1'), false);
+  assert.equal(endpoints.includes('api.internal.test'), false);
 
   ctx.document.getElementById('rm-listener-port').value = '9001';
   ctx.updateRouteModalSummary();
-  const withListener = summary.children.map(child => child.textContent);
-  assert.ok(withListener.includes('Listener 127.0.0.1:9001'));
-  assert.equal(withListener.some(label => label.startsWith('Target')), false);
+  assert.equal(summary.querySelector('.route-flow-endpoints').textContent, '127.0.0.1:9001 → PLAIN');
 });
 
 test('overview health pill explains its thresholds', () => {
@@ -2276,4 +2274,94 @@ test('modal stylesheets elevate status banner above modal overlays and pin modal
     assert.match(html, new RegExp(`id="${errorId}"[^>]*role="alert"`));
   }
   assert.match(html, /id="confirm-modal-confirm-btn"[^>]*data-action="confirm-dialog-action"/);
+});
+
+test('route modal uses 3 tabs Connection, TLS, Behavior and updates tab indicators accurately', () => {
+  const ctx = loadWebHelpers();
+  ctx.openAddRouteModal();
+
+  assert.equal(ctx.document.getElementById('route-modal-tab-connection').hidden, false);
+  assert.equal(ctx.document.getElementById('route-modal-tab-tls').hidden, true);
+  assert.equal(ctx.document.getElementById('route-modal-tab-behavior').hidden, true);
+  assert.equal(ctx.document.getElementById('route-modal-tab-tls-dot').classList.contains('visible'), false);
+  assert.equal(ctx.document.getElementById('rm-tls-empty-notice').style.display, '');
+
+  ctx.document.getElementById('rm-listener-transport').value = 'TLS';
+  ctx.toggleListenerTls('TLS');
+  assert.equal(ctx.document.getElementById('route-modal-tab-tls-dot').classList.contains('visible'), true);
+  assert.equal(ctx.document.getElementById('rm-tls-empty-notice').style.display, 'none');
+
+  ctx.switchRouteModalTab('tls');
+  assert.equal(ctx.document.getElementById('route-modal-tab-tls').hidden, false);
+  assert.equal(ctx.document.getElementById('route-modal-tab-btn-tls').getAttribute('aria-selected'), 'true');
+  assert.equal(ctx.document.getElementById('route-modal-tab-connection').hidden, true);
+});
+
+test('setTlsCredentialMode switches between PEM and Keystore without conflict warnings', () => {
+  const ctx = loadWebHelpers();
+  ctx.openAddRouteModal();
+  ctx.document.getElementById('rm-id').value = 'tls-api';
+  ctx.document.getElementById('rm-listener-host').value = '127.0.0.1';
+  ctx.document.getElementById('rm-listener-port').value = '9443';
+  ctx.document.getElementById('rm-listener-transport').value = 'TLS';
+  ctx.toggleListenerTls('TLS');
+  ctx.document.getElementById('rm-target-host').value = 'localhost';
+  ctx.document.getElementById('rm-target-port').value = '8080';
+  ctx.document.getElementById('rm-listener-tls-cert').value = '/certs/server.pem';
+  ctx.document.getElementById('rm-listener-tls-key').value = '/certs/server.key';
+  ctx.document.getElementById('rm-listener-tls-keystore').value = '/certs/server.p12';
+
+  ctx.setTlsCredentialMode('listener', 'keystore');
+  assert.equal(ctx.document.getElementById('listener-tls-mode-pem').hidden, true);
+  assert.equal(ctx.document.getElementById('listener-tls-mode-keystore').hidden, false);
+
+  const payload = ctx.buildRoutePayload();
+  assert.equal(payload.listener.tlsKeystore, '/certs/server.p12');
+  assert.equal(payload.listener.tlsCert, undefined);
+  assert.equal(payload.listener.tlsKey, undefined);
+});
+
+test('checking trust all certificates disables verify hostname and displays warning', () => {
+  const ctx = loadWebHelpers();
+  ctx.openAddRouteModal();
+
+  const insecure = ctx.document.getElementById('rm-target-insecure');
+  const verify = ctx.document.getElementById('rm-target-verify');
+  const warning = ctx.document.getElementById('rm-target-insecure-warning');
+
+  assert.equal(verify.disabled, false);
+  assert.equal(warning.style.display, 'none');
+
+  insecure.checked = true;
+  ctx.syncTargetTrustFlags();
+  assert.equal(verify.disabled, true);
+  assert.equal(warning.style.display, 'block');
+
+  insecure.checked = false;
+  ctx.syncTargetTrustFlags();
+  assert.equal(verify.disabled, false);
+  assert.equal(warning.style.display, 'none');
+});
+
+test('route modal TLS protocol chips serialize and hydrate comma-separated protocols', () => {
+  const ctx = loadWebHelpers();
+  ctx.openAddRouteModal();
+
+  ctx.toggleTlsProtocolChip('rm-listener-tls-protocols', 'TLSv1.3');
+  assert.equal(ctx.document.getElementById('rm-listener-tls-protocols').value, 'TLSv1.3');
+
+  ctx.toggleTlsProtocolChip('rm-listener-tls-protocols', 'TLSv1.2');
+  assert.equal(ctx.document.getElementById('rm-listener-tls-protocols').value, 'TLSv1.3,TLSv1.2');
+
+  ctx.toggleTlsProtocolChip('rm-listener-tls-protocols', 'TLSv1.3');
+  assert.equal(ctx.document.getElementById('rm-listener-tls-protocols').value, 'TLSv1.2');
+});
+
+test('route modal form markup wraps fields in form novalidate and marks listener host required', () => {
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /<form id="route-modal-form"[^>]*novalidate/);
+  assert.match(html, /id="route-modal-save-btn"[^>]*type="submit"|type="submit"[^>]*id="route-modal-save-btn"/);
+  assert.match(html, /id="rm-listener-host"[^>]*required[^>]*aria-required="true"/);
+  assert.match(html, /id="route-modal-tab-btn-tls"/);
+  assert.equal(html.includes('- or keystore -'), false);
 });

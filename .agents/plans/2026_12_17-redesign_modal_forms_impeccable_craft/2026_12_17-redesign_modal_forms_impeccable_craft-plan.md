@@ -17,7 +17,7 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T16:36:15Z"
+last_implementation_at: "2026-12-17T16:46:35Z"
 has_completed_all_phases: false
 ---
 
@@ -113,16 +113,16 @@ Transform `#route-modal` from a 41-field CRUD wall into a focused network-route 
 
 **To-do actions:**
 
-- [ ] Wrap `#route-modal` body and footer in `<form id="route-modal-form" novalidate>`, set explicit `type="submit"` / `type="button"` attributes, add `inputmode="numeric"` and `spellcheck="false"` on technical/numeric inputs, link static `.field-help` / `.stored-secret-hint` via `aria-describedby`, and add `required` / `aria-required="true"` + visual marker on `#rm-listener-host` (`F4`, `F19`, `F25`).
-- [ ] Replace `#route-modal-summary` pill-soup with `buildRouteFlowSummary()` rendering a compact monospace topology line in `.modal-hdr-main` (`F13`).
-- [ ] Reorganize `#route-modal` into 3 tabs (`Connection | TLS | Behavior`), removing `.connection-grid.stacked` so Listener and Target stay in a stable 2-column grid on Connection, and co-locating Listener TLS (Server Cert, Truststore, Client Auth, Protocols/Ciphers, Recapture Identity) and Target TLS (SNI, Verify/Insecure flags, Client Cert, Truststore, Protocols/Ciphers) under the `TLS` tab with a clear empty state when both transports are `PLAIN` (`F12`, `F15`).
-- [ ] Replace `- or keystore -` blocks with accessible segmented controls (`PEM files | Keystore` and `None | PEM files | Keystore`) backed by `setTlsCredentialMode()`, hydrating the active mode from existing route config on edit/duplicate and emitting only the selected mode in `buildRoutePayload()` (`F9`).
-- [ ] Apply semantic grid templates in [src/main/resources/web/styles/app.css](src/main/resources/web/styles/app.css) and [src/main/resources/web/index.html](src/main/resources/web/index.html): `Host + Port` (`minmax(0, 1fr) 110px`), full-width file path inputs above `Password + Type` (`minmax(0, 1fr) 120px`), and remove all 9 inline `style="..."` overrides (`F10`, `F23`).
-- [ ] Add mutual exclusion between `#rm-target-insecure` and `#rm-target-verify` with inline `--warn` note `#rm-target-insecure-warning`, add `TLSv1.2` / `TLSv1.3` toggle chips (with optional custom override input) for protocol selection, and add show/hide password toggles (`data-action="toggle-password"`) on TLS password inputs (`F11`, `F18`, `F23`).
-- [ ] Standardize HTTP Method inputs in Conditional Interception (`#rm-intercept-method`) and Mock Rules (`.mock-rule-method`) using a consistent `<select>` (with `"Any method"` empty option) or shared `<datalist>`, ensure TLS/mock validation errors clear on `input`, and trim verbose `.section-note` and mock empty-state copy (`F17`, `F19`, `F24`).
-- [ ] Update existing route modal tests and add new tests in [src/test/js/web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering the 3-tab structure, route-flow summary, segmented TLS credential modes, trust-all mutual exclusion, TLS protocol chips, and `<form>` submission.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Wrap `#route-modal` body and footer in `<form id="route-modal-form" novalidate>`, set explicit `type="submit"` / `type="button"` attributes, add `inputmode="numeric"` and `spellcheck="false"` on technical/numeric inputs, link static `.field-help` / `.stored-secret-hint` via `aria-describedby`, and add `required` / `aria-required="true"` + visual marker on `#rm-listener-host` (`F4`, `F19`, `F25`).
+- [x] Replace `#route-modal-summary` pill-soup with `buildRouteFlowSummary()` rendering a compact monospace topology line in `.modal-hdr-main` (`F13`).
+- [x] Reorganize `#route-modal` into 3 tabs (`Connection | TLS | Behavior`), removing `.connection-grid.stacked` so Listener and Target stay in a stable 2-column grid on Connection, and co-locating Listener TLS (Server Cert, Truststore, Client Auth, Protocols/Ciphers, Recapture Identity) and Target TLS (SNI, Verify/Insecure flags, Client Cert, Truststore, Protocols/Ciphers) under the `TLS` tab with a clear empty state when both transports are `PLAIN` (`F12`, `F15`).
+- [x] Replace `- or keystore -` blocks with accessible segmented controls (`PEM files | Keystore` and `None | PEM files | Keystore`) backed by `setTlsCredentialMode()`, hydrating the active mode from existing route config on edit/duplicate and emitting only the selected mode in `buildRoutePayload()` (`F9`).
+- [x] Apply semantic grid templates in [src/main/resources/web/styles/app.css](src/main/resources/web/styles/app.css) and [src/main/resources/web/index.html](src/main/resources/web/index.html): `Host + Port` (`minmax(0, 1fr) 110px`), full-width file path inputs above `Password + Type` (`minmax(0, 1fr) 120px`), and remove all 9 inline `style="..."` overrides (`F10`, `F23`).
+- [x] Add mutual exclusion between `#rm-target-insecure` and `#rm-target-verify` with inline `--warn` note `#rm-target-insecure-warning`, add `TLSv1.2` / `TLSv1.3` toggle chips (with optional custom override input) for protocol selection, and add show/hide password toggles (`data-action="toggle-password"`) on TLS password inputs (`F11`, `F18`, `F23`).
+- [x] Standardize HTTP Method inputs in Conditional Interception (`#rm-intercept-method`) and Mock Rules (`.mock-rule-method`) using a consistent `<select>` (with `"Any method"` empty option) or shared `<datalist>`, ensure TLS/mock validation errors clear on `input`, and trim verbose `.section-note` and mock empty-state copy (`F17`, `F19`, `F24`).
+- [x] Update existing route modal tests and add new tests in [src/test/js/web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering the 3-tab structure, route-flow summary, segmented TLS credential modes, trust-all mutual exclusion, TLS protocol chips, and `<form>` submission.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -166,6 +166,6 @@ Complete the modal overhaul across `#replay-edit-modal`, `#request-builder-modal
 
 ## Next step
 
-Implement Phase 2 (`Route Modal Redesign (Topology, Semantic Grids & TLS Ergonomics)`) to rebuild `#route-modal` with `<form novalidate>`, route-flow topology header, 3 tabs (`Connection | TLS | Behavior`), segmented TLS credential toggles, and semantic grids.
+Implement Phase 3 (`Request Composers & Auth Token Modal Hardening`) to wrap `#replay-edit-modal`, `#request-builder-modal`, and `#auth-token-modal` in `<form novalidate>`, fix the in-modal auth lifecycle, add dirty-state protection, apply HTTP request-line grids, and add inline format feedback and response copy.
 
-Phase 1 modal foundation forged with [Codely](https://codely.com) craft. 🧱 < 🐢 💨
+Route TLS ergonomics locked in with [Codely](https://codely.com) precision. 🔐 < 🧱 < 🐢 💨

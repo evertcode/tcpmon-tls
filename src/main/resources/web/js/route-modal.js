@@ -6,6 +6,20 @@ let confirmModalOpenerEl = null;
 let confirmModalAction = null;
 let pendingDeleteRouteId = null;
 
+const tlsCredentialModes = {
+  listener: 'pem',
+  'listener-replay': 'none',
+  target: 'none'
+};
+
+const TLS_MODE_OPTIONS = {
+  listener: ['pem', 'keystore'],
+  'listener-replay': ['none', 'pem', 'keystore'],
+  target: ['none', 'pem', 'keystore']
+};
+
+const HTTP_METHOD_OPTIONS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'];
+
 const ROUTE_MODAL_FIELD_IDS = [
   'rm-id',
   'rm-listener-host',
@@ -57,6 +71,7 @@ function captureRouteModalSnapshot() {
     if (!el) continue;
     values[id] = el.type === 'checkbox' ? Boolean(el.checked) : String(el.value ?? '');
   }
+  values.tlsCredentialModes = { ...tlsCredentialModes };
   const rulesList = document.getElementById('rm-mock-rules-list');
   if (rulesList && typeof collectMockRules === 'function') {
     values.mockRules = collectMockRules();
@@ -69,27 +84,98 @@ function isRouteModalDirty() {
   return captureRouteModalSnapshot() !== routeModalSnapshot;
 }
 
+function updateTlsTabIndicator() {
+  const listenerTls = routeModalFieldValue('rm-listener-transport', 'PLAIN') === 'TLS';
+  const targetTls = routeModalFieldValue('rm-target-transport', 'PLAIN') === 'TLS';
+  const anyTls = listenerTls || targetTls;
+  const dot = document.getElementById('route-modal-tab-tls-dot');
+  if (dot) dot.classList.toggle('visible', anyTls);
+  const emptyNotice = document.getElementById('rm-tls-empty-notice');
+  if (emptyNotice) emptyNotice.style.display = anyTls ? 'none' : '';
+}
+
 function toggleListenerTls(val) {
-  document.getElementById('listener-tls-fields').style.display = val === 'TLS' ? '' : 'none';
-  document.getElementById('rm-listener-tls-advanced-wrap').style.display = val === 'TLS' ? '' : 'none';
-  updateConnectionGridLayout();
+  const fields = document.getElementById('listener-tls-fields');
+  if (fields) fields.style.display = val === 'TLS' ? '' : 'none';
+  updateTlsTabIndicator();
 }
 
 function toggleTargetTls(val) {
-  document.getElementById('target-tls-fields').style.display = val === 'TLS' ? '' : 'none';
-  document.getElementById('rm-target-tls-advanced-wrap').style.display = val === 'TLS' ? '' : 'none';
-  updateConnectionGridLayout();
+  const fields = document.getElementById('target-tls-fields');
+  if (fields) fields.style.display = val === 'TLS' ? '' : 'none';
+  updateTlsTabIndicator();
 }
 
-function updateConnectionGridLayout() {
-  const grid = document.getElementById('rm-connection-grid');
-  if (!grid) return;
-  const listenerTls = routeModalFieldValue('rm-listener-transport', 'PLAIN') === 'TLS';
-  const targetTls = routeModalFieldValue('rm-target-transport', 'PLAIN') === 'TLS';
-  grid.classList.toggle('stacked', listenerTls || targetTls);
+function setTlsCredentialMode(section, mode) {
+  const allowed = TLS_MODE_OPTIONS[section];
+  if (!allowed || !allowed.includes(mode)) return;
+  tlsCredentialModes[section] = mode;
+
+  const pemPanel = document.getElementById(`${section}-tls-mode-pem`);
+  const ksPanel = document.getElementById(`${section}-tls-mode-keystore`);
+  if (pemPanel) pemPanel.hidden = mode !== 'pem';
+  if (ksPanel) ksPanel.hidden = mode !== 'keystore';
+
+  document.querySelectorAll(`[data-action="set-tls-mode"][data-tls-section="${section}"]`).forEach(btn => {
+    btn.setAttribute('aria-pressed', btn.dataset.tlsMode === mode ? 'true' : 'false');
+  });
+
+  if (mode !== 'pem') {
+    clearFieldInvalid(document.getElementById(`rm-${section}-tls-cert`));
+    clearFieldInvalid(document.getElementById(`rm-${section}-tls-key`));
+  }
+  if (mode !== 'keystore') {
+    clearFieldInvalid(document.getElementById(`rm-${section}-tls-keystore`));
+  }
 }
 
-const ROUTE_MODAL_TABS = ['connection', 'behavior'];
+function detectTlsCredentialMode(section, cert, key, keystore) {
+  const hasPem = Boolean(String(cert || '').trim() || String(key || '').trim());
+  const hasKeystore = Boolean(String(keystore || '').trim());
+  if (hasPem) return 'pem';
+  if (hasKeystore) return 'keystore';
+  return section === 'listener' ? 'pem' : 'none';
+}
+
+function syncTargetTrustFlags() {
+  const insecureEl = document.getElementById('rm-target-insecure');
+  const verifyEl = document.getElementById('rm-target-verify');
+  const warningEl = document.getElementById('rm-target-insecure-warning');
+  const insecure = Boolean(insecureEl && insecureEl.checked);
+  if (verifyEl) {
+    verifyEl.disabled = insecure;
+    const row = verifyEl.closest ? verifyEl.closest('.form-check') : null;
+    if (row) row.classList.toggle('is-muted', insecure);
+  }
+  if (warningEl) {
+    warningEl.style.display = insecure ? 'block' : 'none';
+  }
+}
+
+function syncTlsProtocolChips(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const active = new Set(parseCsvList(input.value));
+  document.querySelectorAll(`[data-action="toggle-tls-protocol"][data-protocol-target="${inputId}"]`).forEach(btn => {
+    btn.setAttribute('aria-pressed', active.has(btn.dataset.protocol) ? 'true' : 'false');
+  });
+}
+
+function toggleTlsProtocolChip(inputId, protocol) {
+  const input = document.getElementById(inputId);
+  if (!input || !protocol) return;
+  const list = parseCsvList(input.value);
+  const idx = list.indexOf(protocol);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+  } else {
+    list.push(protocol);
+  }
+  input.value = list.join(',');
+  syncTlsProtocolChips(inputId);
+}
+
+const ROUTE_MODAL_TABS = ['connection', 'tls', 'behavior'];
 
 function switchRouteModalTab(tab) {
   if (!ROUTE_MODAL_TABS.includes(tab)) return;
@@ -103,8 +189,8 @@ function switchRouteModalTab(tab) {
       btn.tabIndex = active ? 0 : -1;
     }
   }
-  const box = document.querySelector('#route-modal .modal-box');
-  if (box) box.scrollTop = 0;
+  const body = document.querySelector('#route-modal .modal-body');
+  if (body) body.scrollTop = 0;
 }
 
 function revealFieldTab(field) {
@@ -142,11 +228,49 @@ function buildMockRuleField(type, className, labelText, placeholder, value, fiel
   if (type === 'number') {
     input.min = '100';
     input.max = '599';
+    input.setAttribute('inputmode', 'numeric');
+    input.addEventListener('input', () => {
+      if (input.getAttribute('aria-invalid') === 'true') {
+        clearFieldInvalid(input);
+      }
+    });
+  } else {
+    input.setAttribute('spellcheck', 'false');
+    input.setAttribute('autocomplete', 'off');
   }
   if (value !== undefined && value !== null && value !== '') {
     input.value = value;
   }
   group.append(label, input);
+  return group;
+}
+
+function buildMockRuleMethodSelect(value, fieldId) {
+  const group = document.createElement('div');
+  group.className = 'form-group';
+  const label = document.createElement('label');
+  label.textContent = 'Method';
+  label.setAttribute('for', fieldId);
+  const select = document.createElement('select');
+  select.id = fieldId;
+  select.className = 'mock-rule-method';
+  const anyOption = document.createElement('option');
+  anyOption.value = '';
+  anyOption.textContent = 'Any method';
+  select.appendChild(anyOption);
+  const normalized = String(value || '').trim().toUpperCase();
+  const options = HTTP_METHOD_OPTIONS.slice();
+  if (normalized && !options.includes(normalized)) {
+    options.push(normalized);
+  }
+  for (const method of options) {
+    const opt = document.createElement('option');
+    opt.value = method;
+    opt.textContent = method;
+    select.appendChild(opt);
+  }
+  select.value = normalized;
+  group.append(label, select);
   return group;
 }
 
@@ -172,10 +296,10 @@ function createMockRuleCard(rule = {}) {
   hdr.append(title, removeBtn);
 
   const row = document.createElement('div');
-  row.className = 'form-row-3';
+  row.className = 'form-row-mock-rule';
   row.append(
     buildMockRuleField('number', 'mock-rule-status', 'Status code', '200', rule.statusCode || '', `rm-mock-rule-status-${ruleId}`),
-    buildMockRuleField('text', 'mock-rule-method', 'Method', 'any method', rule.method || '', `rm-mock-rule-method-${ruleId}`),
+    buildMockRuleMethodSelect(rule.method || '', `rm-mock-rule-method-${ruleId}`),
     buildMockRuleField('text', 'mock-rule-path', 'Path contains', 'any path', rule.pathContains || '', `rm-mock-rule-path-${ruleId}`)
   );
 
@@ -189,6 +313,7 @@ function createMockRuleCard(rule = {}) {
   headersTextarea.className = 'mock-rule-headers';
   headersTextarea.rows = 3;
   headersTextarea.placeholder = 'Content-Type: application/json';
+  headersTextarea.setAttribute('spellcheck', 'false');
   headersTextarea.value = rule.headers || '';
   headersGroup.append(headersLabel, headersTextarea);
 
@@ -203,6 +328,7 @@ function createMockRuleCard(rule = {}) {
   bodyTextarea.id = `rm-mock-rule-body-${ruleId}`;
   bodyTextarea.className = 'mock-rule-body';
   bodyTextarea.rows = 4;
+  bodyTextarea.setAttribute('spellcheck', 'false');
   bodyTextarea.value = rule.body || '';
   const formatBtn = document.createElement('button');
   formatBtn.type = 'button';
@@ -233,7 +359,7 @@ function updateMockRulesChrome() {
     if (!empty) {
       empty = document.createElement('div');
       empty.className = 'muted mock-rules-empty';
-      empty.textContent = 'No mock rules yet — click "+ Add mock rule" below to create one.';
+      empty.textContent = 'No mock rules configured.';
       list.appendChild(empty);
     }
   } else if (empty) {
@@ -290,33 +416,13 @@ function updateMockHitCount(routeId) {
   el.textContent = count > 0 ? `Served ${count} time${count === 1 ? '' : 's'}` : '';
 }
 
-function checkTlsCertKeystoreConflict(certId, keyId, keystoreId, warningId) {
-  const warning = document.getElementById(warningId);
-  if (!warning) return;
-  const hasCertPair = routeModalFieldValue(certId) && routeModalFieldValue(keyId);
-  const hasKeystore = routeModalFieldValue(keystoreId);
-  if (hasCertPair && hasKeystore) {
-    warning.textContent = 'Both certificate/key and keystore are set — certificate/key takes precedence, the keystore will be ignored.';
-    warning.style.display = 'block';
-  } else {
-    warning.textContent = '';
-    warning.style.display = 'none';
-  }
-}
-
-function checkAllTlsConflicts() {
-  checkTlsCertKeystoreConflict('rm-listener-tls-cert', 'rm-listener-tls-key', 'rm-listener-tls-keystore', 'rm-listener-tls-conflict-warning');
-  checkTlsCertKeystoreConflict('rm-listener-replay-tls-cert', 'rm-listener-replay-tls-key', 'rm-listener-replay-tls-keystore', 'rm-listener-replay-tls-conflict-warning');
-  checkTlsCertKeystoreConflict('rm-target-tls-cert', 'rm-target-tls-key', 'rm-target-tls-keystore', 'rm-target-tls-conflict-warning');
-}
-
 function routeModalFieldValue(id, fallback = '') {
   const field = document.getElementById(id);
   if (!field) return fallback;
   return String(field.value || '').trim() || fallback;
 }
 
-/** An endpoint chip only appears once both parts are filled in, so it never shows a guess. */
+/** An endpoint only appears once both parts are filled in, so it never shows a guess. */
 function buildRouteEndpointSummary(hostId, portId) {
   const host = routeModalFieldValue(hostId);
   const port = routeModalFieldValue(portId);
@@ -328,39 +434,36 @@ function updateRouteModalSummary() {
   if (!summary) return;
 
   const routeId = routeModalFieldValue('rm-id');
-  const listener = buildRouteEndpointSummary('rm-listener-host', 'rm-listener-port');
-  const target = buildRouteEndpointSummary('rm-target-host', 'rm-target-port');
+  const listenerAddr = buildRouteEndpointSummary('rm-listener-host', 'rm-listener-port');
+  const targetAddr = buildRouteEndpointSummary('rm-target-host', 'rm-target-port');
   const listenerTransport = routeModalFieldValue('rm-listener-transport', 'PLAIN');
   const targetTransport = routeModalFieldValue('rm-target-transport', 'PLAIN');
 
-  const pills = [];
-  if (routeId) pills.push(routeId);
-  if (listener) pills.push(`Listener ${listener}`);
-  if (target) pills.push(`Target ${target}`);
-  pills.push(`${listenerTransport} → ${targetTransport}`);
-
+  const badges = [];
   const mockRuleCount = document.querySelectorAll('#rm-mock-rules-list .mock-rule-card').length;
   if (mockRuleCount > 0) {
-    pills.push(mockRuleCount === 1 ? 'Mock 1 rule' : `Mock ${mockRuleCount} rules`);
+    badges.push(mockRuleCount === 1 ? 'Mock 1 rule' : `Mock ${mockRuleCount} rules`);
   }
   const interceptMethod = routeModalFieldValue('rm-intercept-method');
   const interceptPath = routeModalFieldValue('rm-intercept-path');
   if (interceptMethod || interceptPath) {
-    pills.push(`Intercept ${[interceptMethod, interceptPath].filter(Boolean).join(' ')}`);
+    badges.push(`Intercept ${[interceptMethod, interceptPath].filter(Boolean).join(' ')}`);
   }
   const requestDelay = parseInt(routeModalFieldValue('rm-request-delay', '0'), 10) || 0;
   const responseDelay = parseInt(routeModalFieldValue('rm-response-delay', '0'), 10) || 0;
   if (requestDelay > 0 || responseDelay > 0) {
-    pills.push(`Delay ${requestDelay}/${responseDelay}ms`);
+    badges.push(`Delay ${requestDelay}/${responseDelay}ms`);
   }
 
-  summary.replaceChildren();
-  for (const label of pills) {
-    const pill = document.createElement('span');
-    pill.className = 'pill route';
-    pill.textContent = label;
-    summary.appendChild(pill);
-  }
+  buildRouteFlowSummary('route-modal-summary', {
+    routeId,
+    listenerAddr,
+    targetAddr,
+    listenerTransport,
+    targetTransport,
+    badges
+  });
+  updateTlsTabIndicator();
   updateBehaviorTabIndicator();
 }
 
@@ -373,8 +476,7 @@ function openAddRouteModal() {
   document.getElementById('rm-listener-host').value = '127.0.0.1';
   document.getElementById('rm-listener-port').value = '';
   document.getElementById('rm-listener-transport').value = 'PLAIN';
-  document.getElementById('listener-tls-fields').style.display = 'none';
-  document.getElementById('rm-listener-tls-advanced-wrap').style.display = 'none';
+  toggleListenerTls('PLAIN');
   document.getElementById('rm-listener-tls-cert').value = '';
   document.getElementById('rm-listener-tls-key').value = '';
   document.getElementById('rm-listener-tls-keystore').value = '';
@@ -397,8 +499,7 @@ function openAddRouteModal() {
   document.getElementById('rm-target-host').value = '';
   document.getElementById('rm-target-port').value = '';
   document.getElementById('rm-target-transport').value = 'PLAIN';
-  document.getElementById('target-tls-fields').style.display = 'none';
-  document.getElementById('rm-target-tls-advanced-wrap').style.display = 'none';
+  toggleTargetTls('PLAIN');
   document.getElementById('rm-target-tls-cert').value = '';
   document.getElementById('rm-target-tls-key').value = '';
   document.getElementById('rm-target-tls-keystore').value = '';
@@ -425,8 +526,12 @@ function openAddRouteModal() {
   document.getElementById('rm-target-tls-advanced').open = false;
   document.getElementById('rm-simulation-details').open = false;
   document.getElementById('rm-intercept-details').open = false;
-  checkAllTlsConflicts();
-  updateConnectionGridLayout();
+  setTlsCredentialMode('listener', 'pem');
+  setTlsCredentialMode('listener-replay', 'none');
+  setTlsCredentialMode('target', 'none');
+  syncTargetTrustFlags();
+  syncTlsProtocolChips('rm-listener-tls-protocols');
+  syncTlsProtocolChips('rm-target-tls-protocols');
   switchRouteModalTab('connection');
   clearRouteModalErrors();
   updateRouteModalSummary();
@@ -485,9 +590,15 @@ function populateRouteForm(route, options = {}) {
   document.getElementById('rm-target-rewrite').checked = !!route.target.rewriteHostHeader;
   document.getElementById('rm-request-delay').value = route.requestDelayMs || '';
   document.getElementById('rm-response-delay').value = route.responseDelayMs || '';
-  document.getElementById('rm-intercept-method').value = route.interceptMethod || '';
+  document.getElementById('rm-intercept-method').value = String(route.interceptMethod || '').trim().toUpperCase();
   document.getElementById('rm-intercept-path').value = route.interceptPathContains || '';
   populateMockRules(route.mockRules || []);
+  setTlsCredentialMode('listener', detectTlsCredentialMode('listener', route.listener.tlsCert, route.listener.tlsKey, route.listener.tlsKeystore));
+  setTlsCredentialMode('listener-replay', detectTlsCredentialMode('listener-replay', replayIdentity.tlsCert, replayIdentity.tlsKey, replayIdentity.tlsKeystore));
+  setTlsCredentialMode('target', detectTlsCredentialMode('target', route.target.tlsCert, route.target.tlsKey, route.target.tlsKeystore));
+  syncTargetTrustFlags();
+  syncTlsProtocolChips('rm-listener-tls-protocols');
+  syncTlsProtocolChips('rm-target-tls-protocols');
   document.getElementById('rm-listener-tls-advanced').open =
     listenerTransport === 'TLS' && !!((route.listener.tlsProtocols || []).length || (route.listener.tlsCiphers || []).length
       || replayIdentity.tlsCert || replayIdentity.tlsKey || replayIdentity.tlsKeystore);
@@ -514,8 +625,6 @@ function openEditRouteModal(routeId) {
   document.getElementById('rm-id').value = route.id;
   document.getElementById('rm-id').disabled = true;
   populateRouteForm(route, { preserveSecrets: true, clearListenerPort: false });
-  checkAllTlsConflicts();
-  updateConnectionGridLayout();
   updateMockHitCount(routeId);
   switchRouteModalTab('connection');
   clearRouteModalErrors();
@@ -545,8 +654,6 @@ function openDuplicateRouteModal(routeId) {
   document.getElementById('rm-id').value = candidateId;
   document.getElementById('rm-id').disabled = false;
   const hasStoredSecrets = populateRouteForm(route, { preserveSecrets: false, clearListenerPort: true });
-  checkAllTlsConflicts();
-  updateConnectionGridLayout();
   updateMockHitCount(null);
   switchRouteModalTab('connection');
   clearRouteModalErrors();
@@ -672,19 +779,22 @@ function buildRoutePayload() {
     mockRules: collectMockRules()
   };
   if (listenerTransport === 'TLS') {
-    const cert = tlsFieldVal('rm-listener-tls-cert');
-    const key = tlsFieldVal('rm-listener-tls-key');
-    const ks = tlsFieldVal('rm-listener-tls-keystore');
-    const ksPwd = secretFieldVal('rm-listener-tls-keystore-pwd', !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.listener?.tlsKeystorePasswordConfigured));
-    const ksType = tlsFieldVal('rm-listener-tls-keystore-type');
+    if (tlsCredentialModes.listener === 'pem') {
+      const cert = tlsFieldVal('rm-listener-tls-cert');
+      const key = tlsFieldVal('rm-listener-tls-key');
+      if (cert) payload.listener.tlsCert = cert;
+      if (key) payload.listener.tlsKey = key;
+    } else if (tlsCredentialModes.listener === 'keystore') {
+      const ks = tlsFieldVal('rm-listener-tls-keystore');
+      const ksPwd = secretFieldVal('rm-listener-tls-keystore-pwd', !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.listener?.tlsKeystorePasswordConfigured));
+      const ksType = tlsFieldVal('rm-listener-tls-keystore-type');
+      if (ks) payload.listener.tlsKeystore = ks;
+      if (ksPwd) payload.listener.tlsKeystorePassword = ksPwd;
+      if (ksType) payload.listener.tlsKeystoreType = ksType;
+    }
     const ts = tlsFieldVal('rm-listener-tls-truststore');
     const tsPwd = secretFieldVal('rm-listener-tls-truststore-pwd', !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.listener?.tlsTruststorePasswordConfigured));
     const tsType = tlsFieldVal('rm-listener-tls-truststore-type');
-    if (cert) payload.listener.tlsCert = cert;
-    if (key) payload.listener.tlsKey = key;
-    if (ks) payload.listener.tlsKeystore = ks;
-    if (ksPwd) payload.listener.tlsKeystorePassword = ksPwd;
-    if (ksType) payload.listener.tlsKeystoreType = ksType;
     if (ts) payload.listener.tlsTruststore = ts;
     if (tsPwd) payload.listener.tlsTruststorePassword = tsPwd;
     if (tsType) payload.listener.tlsTruststoreType = tsType;
@@ -693,36 +803,46 @@ function buildRoutePayload() {
     if (listenerProtocols.length) payload.listener.tlsProtocols = listenerProtocols;
     const listenerCiphers = parseCsvList(document.getElementById('rm-listener-tls-ciphers').value);
     if (listenerCiphers.length) payload.listener.tlsCiphers = listenerCiphers;
-    const replayCert = tlsFieldVal('rm-listener-replay-tls-cert');
-    const replayKey = tlsFieldVal('rm-listener-replay-tls-key');
-    const replayKs = tlsFieldVal('rm-listener-replay-tls-keystore');
-    const replayKsPwd = secretFieldVal('rm-listener-replay-tls-keystore-pwd',
-        !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.listener?.replayIdentity?.tlsKeystorePasswordConfigured));
-    const replayKsType = tlsFieldVal('rm-listener-replay-tls-keystore-type');
-    if (replayCert || replayKey || replayKs || replayKsPwd) {
-      const replayIdentity = {};
-      if (replayCert) replayIdentity.tlsCert = replayCert;
-      if (replayKey) replayIdentity.tlsKey = replayKey;
-      if (replayKs) replayIdentity.tlsKeystore = replayKs;
-      if (replayKsPwd) replayIdentity.tlsKeystorePassword = replayKsPwd;
-      if (replayKsType) replayIdentity.tlsKeystoreType = replayKsType;
-      payload.listener.replayIdentity = replayIdentity;
+    if (tlsCredentialModes['listener-replay'] === 'pem') {
+      const replayCert = tlsFieldVal('rm-listener-replay-tls-cert');
+      const replayKey = tlsFieldVal('rm-listener-replay-tls-key');
+      if (replayCert || replayKey) {
+        const replayIdentity = {};
+        if (replayCert) replayIdentity.tlsCert = replayCert;
+        if (replayKey) replayIdentity.tlsKey = replayKey;
+        payload.listener.replayIdentity = replayIdentity;
+      }
+    } else if (tlsCredentialModes['listener-replay'] === 'keystore') {
+      const replayKs = tlsFieldVal('rm-listener-replay-tls-keystore');
+      const replayKsPwd = secretFieldVal('rm-listener-replay-tls-keystore-pwd',
+          !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.listener?.replayIdentity?.tlsKeystorePasswordConfigured));
+      const replayKsType = tlsFieldVal('rm-listener-replay-tls-keystore-type');
+      if (replayKs || replayKsPwd) {
+        const replayIdentity = {};
+        if (replayKs) replayIdentity.tlsKeystore = replayKs;
+        if (replayKsPwd) replayIdentity.tlsKeystorePassword = replayKsPwd;
+        if (replayKsType) replayIdentity.tlsKeystoreType = replayKsType;
+        payload.listener.replayIdentity = replayIdentity;
+      }
     }
   }
   if (targetTransport === 'TLS') {
-    const cert = tlsFieldVal('rm-target-tls-cert');
-    const key = tlsFieldVal('rm-target-tls-key');
-    const ks = tlsFieldVal('rm-target-tls-keystore');
-    const ksPwd = secretFieldVal('rm-target-tls-keystore-pwd', !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.target?.tlsKeystorePasswordConfigured));
-    const ksType = tlsFieldVal('rm-target-tls-keystore-type');
+    if (tlsCredentialModes.target === 'pem') {
+      const cert = tlsFieldVal('rm-target-tls-cert');
+      const key = tlsFieldVal('rm-target-tls-key');
+      if (cert) payload.target.tlsCert = cert;
+      if (key) payload.target.tlsKey = key;
+    } else if (tlsCredentialModes.target === 'keystore') {
+      const ks = tlsFieldVal('rm-target-tls-keystore');
+      const ksPwd = secretFieldVal('rm-target-tls-keystore-pwd', !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.target?.tlsKeystorePasswordConfigured));
+      const ksType = tlsFieldVal('rm-target-tls-keystore-type');
+      if (ks) payload.target.tlsKeystore = ks;
+      if (ksPwd) payload.target.tlsKeystorePassword = ksPwd;
+      if (ksType) payload.target.tlsKeystoreType = ksType;
+    }
     const ts = tlsFieldVal('rm-target-tls-truststore');
     const tsPwd = secretFieldVal('rm-target-tls-truststore-pwd', !!(proxyConfig && (proxyConfig.routes || []).find(r => r.id === routeModalEditId)?.target?.tlsTruststorePasswordConfigured));
     const tsType = tlsFieldVal('rm-target-tls-truststore-type');
-    if (cert) payload.target.tlsCert = cert;
-    if (key) payload.target.tlsKey = key;
-    if (ks) payload.target.tlsKeystore = ks;
-    if (ksPwd) payload.target.tlsKeystorePassword = ksPwd;
-    if (ksType) payload.target.tlsKeystoreType = ksType;
     if (ts) payload.target.tlsTruststore = ts;
     if (tsPwd) payload.target.tlsTruststorePassword = tsPwd;
     if (tsType) payload.target.tlsTruststoreType = tsType;
@@ -794,29 +914,33 @@ function validateRouteForm(payload) {
   requirePort('rm-target-port', 'Use a port from 1 to 65535.');
 
   if (payload.listener.transport === 'TLS') {
-    const hasCertPair = payload.listener.tlsCert && payload.listener.tlsKey;
-    const hasKeystore = payload.listener.tlsKeystore;
-    if (!hasCertPair && !hasKeystore) {
-      setFieldInvalid(document.getElementById('rm-listener-tls-cert'), 'Provide certificate plus key, or a keystore.');
-      setFieldInvalid(document.getElementById('rm-listener-tls-keystore'), 'Provide a keystore, or certificate plus key.');
-      errors.push(document.getElementById('rm-listener-tls-cert'));
-    }
-    if ((payload.listener.tlsCert && !payload.listener.tlsKey) || (!payload.listener.tlsCert && payload.listener.tlsKey)) {
-      setFieldInvalid(document.getElementById('rm-listener-tls-key'), 'Certificate and private key must be provided together.');
-      errors.push(document.getElementById('rm-listener-tls-key'));
+    if (tlsCredentialModes.listener === 'pem') {
+      if (!payload.listener.tlsCert && !payload.listener.tlsKey) {
+        setFieldInvalid(document.getElementById('rm-listener-tls-cert'), 'Provide certificate and private key files.');
+        errors.push(document.getElementById('rm-listener-tls-cert'));
+      } else if (!payload.listener.tlsCert || !payload.listener.tlsKey) {
+        const missing = document.getElementById(payload.listener.tlsCert ? 'rm-listener-tls-key' : 'rm-listener-tls-cert');
+        setFieldInvalid(missing, 'Certificate and private key must be provided together.');
+        errors.push(missing);
+      }
+    } else if (tlsCredentialModes.listener === 'keystore' && !payload.listener.tlsKeystore) {
+      setFieldInvalid(document.getElementById('rm-listener-tls-keystore'), 'Provide a keystore file.');
+      errors.push(document.getElementById('rm-listener-tls-keystore'));
     }
     const replayCert = payload.listener.replayIdentity?.tlsCert;
     const replayKey = payload.listener.replayIdentity?.tlsKey;
     if ((replayCert && !replayKey) || (!replayCert && replayKey)) {
-      setFieldInvalid(document.getElementById('rm-listener-replay-tls-key'), 'Certificate and private key must be provided together.');
-      errors.push(document.getElementById('rm-listener-replay-tls-key'));
+      const missing = document.getElementById(replayCert ? 'rm-listener-replay-tls-key' : 'rm-listener-replay-tls-cert');
+      setFieldInvalid(missing, 'Certificate and private key must be provided together.');
+      errors.push(missing);
     }
   }
 
   if (payload.target.transport === 'TLS') {
     if ((payload.target.tlsCert && !payload.target.tlsKey) || (!payload.target.tlsCert && payload.target.tlsKey)) {
-      setFieldInvalid(document.getElementById('rm-target-tls-key'), 'Certificate and private key must be provided together.');
-      errors.push(document.getElementById('rm-target-tls-key'));
+      const missing = document.getElementById(payload.target.tlsCert ? 'rm-target-tls-key' : 'rm-target-tls-cert');
+      setFieldInvalid(missing, 'Certificate and private key must be provided together.');
+      errors.push(missing);
     }
   }
 

@@ -248,8 +248,13 @@ function bindUiEvents() {
   const routeModalCancelBtn = document.getElementById('route-modal-cancel-btn');
   if (routeModalCancelBtn) routeModalCancelBtn.addEventListener('click', () => requestCloseRouteModal());
 
-  const routeModalSaveBtn = document.getElementById('route-modal-save-btn');
-  if (routeModalSaveBtn) routeModalSaveBtn.addEventListener('click', () => submitRouteForm());
+  const routeModalForm = document.getElementById('route-modal-form');
+  if (routeModalForm) {
+    routeModalForm.addEventListener('submit', event => {
+      event.preventDefault();
+      submitRouteForm();
+    });
+  }
 
   const confirmModal = document.getElementById('confirm-modal');
   if (confirmModal) {
@@ -393,7 +398,23 @@ function bindUiEvents() {
     'rm-target-tls-cert', 'rm-target-tls-key', 'rm-target-tls-keystore'
   ]) {
     const field = document.getElementById(fieldId);
-    if (field) field.addEventListener('input', checkAllTlsConflicts);
+    if (field) {
+      field.addEventListener('input', () => {
+        if (field.getAttribute('aria-invalid') === 'true') {
+          clearFieldInvalid(field);
+        }
+      });
+    }
+  }
+
+  const targetInsecure = document.getElementById('rm-target-insecure');
+  if (targetInsecure) targetInsecure.addEventListener('change', syncTargetTrustFlags);
+
+  for (const protocolFieldId of ['rm-listener-tls-protocols', 'rm-target-tls-protocols']) {
+    const protocolField = document.getElementById(protocolFieldId);
+    if (protocolField) {
+      protocolField.addEventListener('input', () => syncTlsProtocolChips(protocolFieldId));
+    }
   }
 
   for (const fieldId of ['rm-id', 'rm-listener-host', 'rm-listener-port', 'rm-target-host', 'rm-target-port']) {
@@ -624,6 +645,15 @@ function bindUiEvents() {
         break;
       case 'format-body-field':
         formatBodyFieldInPlace(actionEl.dataset.target);
+        break;
+      case 'set-tls-mode':
+        setTlsCredentialMode(actionEl.dataset.tlsSection, actionEl.dataset.tlsMode);
+        break;
+      case 'toggle-tls-protocol':
+        toggleTlsProtocolChip(actionEl.dataset.protocolTarget, actionEl.dataset.protocol);
+        break;
+      case 'toggle-password':
+        togglePasswordVisibility(actionEl);
         break;
       default:
         break;
