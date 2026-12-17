@@ -247,6 +247,76 @@ class TcpMonProxyIntegrationTest {
         }
     }
 
+    @Test
+    void switchesActiveTargetLiveWithoutRebindingListener() throws Exception {
+        SelfSignedCertificate tlsBackendCert = new SelfSignedCertificate("tls-target.local");
+        try (ServerSocket plainBackend = new ServerSocket(0);
+             TlsEchoServer tlsBackend = new TlsEchoServer(tlsBackendCert);
+             SessionStore store = new SessionStore(tempDir.resolve("live-switch"), JsonSupport.objectMapper())) {
+            Thread plainThread = Thread.ofVirtual().start(() -> {
+                try (Socket client = plainBackend.accept();
+                     InputStream in = client.getInputStream();
+                     OutputStream out = client.getOutputStream()) {
+                    byte[] buf = new byte[64];
+                    int read = in.read(buf);
+                    if (read > 0) {
+                        out.write(("plain:" + new String(buf, 0, read, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8));
+                        out.flush();
+                    }
+                } catch (Exception ignored) {
+                }
+            });
+
+            int proxyPort = freePort();
+            TargetConfig targetA = new TargetConfig(
+                    "target-a", "Plain", "127.0.0.1", plainBackend.getLocalPort(), TransportMode.PLAIN,
+                    null, false, false, false, emptyTls(), List.of(), List.of());
+            TargetConfig targetB = new TargetConfig(
+                    "target-b", "TLS", "127.0.0.1", tlsBackend.port(), TransportMode.TLS,
+                    "tls-target.local", true, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig(
+                    "multi-switch",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    List.of(targetA, targetB),
+                    "target-a",
+                    0, 0, null, null, List.of(), false);
+            store.insertRoute(route);
+            RouteRegistry registry = new RouteRegistry(List.of(route), store);
+            ProxyConfig config = new ProxyConfig(
+                    new UiConfig("127.0.0.1", 0, false, null, null),
+                    tempDir.resolve("live-switch"),
+                    InterceptMode.NONE,
+                    List.of("TLSv1.3", "TLSv1.2"),
+                    List.of());
+
+            try (TcpMonProxy proxy = new TcpMonProxy(config, registry, store)) {
+                proxy.start();
+
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.getOutputStream().write("one".getBytes(StandardCharsets.UTF_8));
+                    client.getOutputStream().flush();
+                    byte[] buf = new byte[64];
+                    int read = client.getInputStream().read(buf);
+                    assertEquals("plain:one", new String(buf, 0, read, StandardCharsets.UTF_8));
+                }
+
+                // Switch active target in-place without rebinding the listener
+                registry.switchActiveTarget("multi-switch", "target-b");
+
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.getOutputStream().write("two".getBytes(StandardCharsets.UTF_8));
+                    client.getOutputStream().flush();
+                    byte[] buf = new byte[64];
+                    int read = client.getInputStream().read(buf);
+                    assertEquals("two", new String(buf, 0, read, StandardCharsets.UTF_8));
+                }
+            }
+            plainThread.join(1000);
+        } finally {
+            tlsBackendCert.delete();
+        }
+    }
+
     private static String tlsClientRequest(int port, String payload) throws Exception {
         NioEventLoopGroup group = new NioEventLoopGroup(1);
         ArrayBlockingQueue<String> responses = new ArrayBlockingQueue<>(1);

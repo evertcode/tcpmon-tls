@@ -999,4 +999,45 @@ class ControlPlaneServerTest {
             assertEquals(400, invalidPort.statusCode());
         });
     }
+
+    @Test
+    void switchesActiveTargetWithoutRebinding(@TempDir Path tempDir) throws Exception {
+        RouteConfig multiTargetRoute = new RouteConfig(
+                "route-multi",
+                new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                List.of(
+                        new TargetConfig("dev", "Dev", "dev.example.com", 8080, TransportMode.PLAIN, null, false, true, false, null, List.of(), List.of()),
+                        new TargetConfig("staging", "Staging", "staging.example.com", 8443, TransportMode.TLS, null, true, false, false, null, List.of(), List.of())
+                ),
+                "dev", 0, 0, null, null, List.of(), false);
+        // Proxy is null: any attempt to unbind or rebind would throw.
+        withControlPlane(tempDir, multiTargetRoute, (api, registry, store) -> {
+            var response = api.put("/api/routes/route-multi/active-target", "{\"targetId\":\"staging\"}");
+            assertEquals(200, response.statusCode());
+            var json = JsonSupport.objectMapper().readTree(response.body());
+            assertEquals("staging", json.path("activeTargetId").asText());
+            assertEquals("staging.example.com", json.path("target").path("host").asText());
+            assertEquals("staging", registry.findById("route-multi").orElseThrow().activeTargetId());
+            assertEquals("staging", store.loadRoutes().getFirst().activeTargetId());
+        });
+    }
+
+    @Test
+    void returnsNotFoundWhenSwitchingTargetOfUnknownRoute(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            var response = api.put("/api/routes/missing-route/active-target", "{\"targetId\":\"default\"}");
+            assertEquals(404, response.statusCode());
+        });
+    }
+
+    @Test
+    void returnsBadRequestWhenSwitchingToUnknownOrMissingTargetId(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            var missing = api.put("/api/routes/route-a/active-target", "{}");
+            assertEquals(400, missing.statusCode());
+
+            var unknown = api.put("/api/routes/route-a/active-target", "{\"targetId\":\"does-not-exist\"}");
+            assertEquals(400, unknown.statusCode());
+        });
+    }
 }

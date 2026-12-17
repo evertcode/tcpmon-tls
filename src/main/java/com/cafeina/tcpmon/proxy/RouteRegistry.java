@@ -43,6 +43,21 @@ public final class RouteRegistry {
         return false;
     }
 
+    public RouteConfig switchActiveTarget(String routeId, String activeTargetId) {
+        for (int i = 0; i < routes.size(); i++) {
+            RouteConfig current = routes.get(i);
+            if (current.id().equals(routeId)) {
+                RouteConfig updated = current.withActiveTargetId(activeTargetId);
+                if (store != null) {
+                    store.updateRouteActiveTarget(routeId, activeTargetId);
+                }
+                routes.set(i, updated);
+                return updated;
+            }
+        }
+        throw new IllegalArgumentException("Route not found: " + routeId);
+    }
+
     public boolean remove(String id) {
         if (findById(id).isEmpty()) return false;
         store.deleteRoute(id);

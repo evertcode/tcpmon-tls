@@ -2214,6 +2214,44 @@ pre {
 .target-profile-toolbar button.danger-ghost {
   color: var(--danger);
 }
+.route-active-target-select {
+  min-height: 26px;
+  max-width: 300px;
+  padding: 2px 8px;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-xs);
+}
+.route-targets-badge {
+  margin-left: 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.config-targets-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.config-targets-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.config-target-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.config-target-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
 .password-input-wrap {
   position: relative;
   display: flex;

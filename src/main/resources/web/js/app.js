@@ -748,6 +748,9 @@ function bindUiEvents() {
       case 'remove-route-target':
         removeRouteTarget(actionEl.dataset.targetId);
         break;
+      case 'switch-route-target-btn':
+        await switchRouteActiveTarget(actionEl.dataset.routeId, actionEl.dataset.targetId);
+        break;
       case 'toggle-password':
         togglePasswordVisibility(actionEl);
         break;
@@ -862,6 +865,10 @@ function bindUiEvents() {
   });
 
   document.addEventListener('change', event => {
+    if (event.target && event.target.dataset && event.target.dataset.action === 'switch-route-target') {
+      switchRouteActiveTarget(event.target.dataset.routeId, event.target.value);
+      return;
+    }
     if (event.target.id === 'request-search-all-routes') {
       toggleSearchAllRoutes(event.target.checked);
       return;

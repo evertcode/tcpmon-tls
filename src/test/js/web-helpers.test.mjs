@@ -3129,3 +3129,68 @@ test('route modal populates multiple targets in edit and duplicate modes and val
   assert.equal(ctx.validateRouteForm(invalidPayload), false);
   assert.match(ctx.document.getElementById('route-modal-error').textContent, /Duplicate target name or ID/);
 });
+
+test('route header renders inline active-target switcher and sidebar shows multi-target badge', () => {
+  const ctx = loadWebHelpers();
+  const multiRoute = {
+    id: 'orders',
+    listener: { host: '127.0.0.1', port: 9001, transport: 'PLAIN', clientAuth: 'NONE' },
+    activeTargetId: 'staging',
+    target: { id: 'staging', name: 'Staging', host: 'staging.local', port: 8443, transport: 'TLS' },
+    targets: [
+      { id: 'dev', name: 'Dev', host: 'dev.local', port: 8080, transport: 'PLAIN' },
+      { id: 'staging', name: 'Staging', host: 'staging.local', port: 8443, transport: 'TLS' },
+      { id: 'prod', name: 'Prod', host: 'prod.local', port: 443, transport: 'TLS' }
+    ]
+  };
+  ctx.setState('proxyConfig', { interceptMode: 'NONE', routes: [multiRoute] });
+
+  const identity = ctx.buildRouteHeaderIdentity('orders', '127.0.0.1:9001', 'staging.local:8443');
+  const switcher = identity.querySelector('select.route-active-target-select');
+  assert.ok(switcher);
+  assert.equal(switcher.dataset.action, 'switch-route-target');
+  assert.equal(switcher.dataset.routeId, 'orders');
+  assert.equal(switcher.value, 'staging');
+  assert.equal(switcher.children.length, 3);
+
+  const row = ctx.buildRouteListItem({
+    routeId: 'orders',
+    listenerAddress: '127.0.0.1:9001',
+    targetAddress: 'staging.local:8443',
+    sessions: [],
+    status: 'CLOSED',
+    requestCount: 0,
+    errorCount: 0
+  }, 'orders');
+  const badge = row.querySelector('.route-targets-badge');
+  assert.ok(badge);
+  assert.equal(badge.textContent, '+2 targets');
+});
+
+test('config drawer lists configured targets with active indicator and switch button and command palette adds target switch commands', () => {
+  const ctx = loadWebHelpers();
+  const multiRoute = {
+    id: 'orders',
+    listener: { host: '127.0.0.1', port: 9001, transport: 'PLAIN', clientAuth: 'NONE' },
+    activeTargetId: 'dev',
+    target: { id: 'dev', name: 'Dev', host: 'dev.local', port: 8080, transport: 'PLAIN' },
+    targets: [
+      { id: 'dev', name: 'Dev', host: 'dev.local', port: 8080, transport: 'PLAIN' },
+      { id: 'staging', name: 'Staging', host: 'staging.local', port: 8443, transport: 'TLS' }
+    ]
+  };
+  const block = ctx.buildConfigRouteBlock(multiRoute);
+  const items = block.querySelectorAll('.config-target-item');
+  assert.equal(items.length, 2);
+  assert.equal(items[0].querySelector('.config-target-active').textContent, 'Active');
+  const useBtn = items[1].querySelector('button[data-action="switch-route-target-btn"]');
+  assert.ok(useBtn);
+  assert.equal(useBtn.textContent, 'Use');
+  assert.equal(useBtn.dataset.targetId, 'staging');
+
+  const commands = ctx.buildPaletteCommands({ proxyConfig: { routes: [multiRoute] } });
+  const switchCmd = commands.find(c => c.id === 'switch-target:orders:staging');
+  assert.ok(switchCmd);
+  assert.equal(switchCmd.label, 'Switch target: orders -> Staging');
+  assert.equal(commands.find(c => c.id === 'switch-target:orders:dev'), undefined);
+});

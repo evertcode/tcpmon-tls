@@ -65,6 +65,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private static final Logger metricsLog = LoggerFactory.getLogger("com.cafeina.tcpmon.metrics");
     private static final Pattern SAFE_HOSTNAME = Pattern.compile("^[a-zA-Z0-9.\\-_:\\[\\]%*]+$");
     private static final String INTERCEPT_SUFFIX = "/intercept";
+    private static final String ACTIVE_TARGET_SUFFIX = "/active-target";
     static final String PRESERVE_SECRET = "__PRESERVE_SECRET__";
     private static final String AUTH_COOKIE_NAME = "tcpmon_auth";
     private static final int MAX_JSON_BODY_BYTES = 256 * 1024;
@@ -546,6 +547,9 @@ public final class ControlPlaneServer implements AutoCloseable {
         } else if ("PUT".equals(method) && path.startsWith("/api/routes/") && path.endsWith(INTERCEPT_SUFFIX)) {
             String id = path.substring("/api/routes/".length(), path.length() - INTERCEPT_SUFFIX.length());
             handleToggleRouteIntercept(exchange, id);
+        } else if ("PUT".equals(method) && path.startsWith("/api/routes/") && path.endsWith(ACTIVE_TARGET_SUFFIX)) {
+            String id = path.substring("/api/routes/".length(), path.length() - ACTIVE_TARGET_SUFFIX.length());
+            handleSwitchActiveTarget(exchange, id);
         } else if ("PUT".equals(method) && path.startsWith("/api/routes/")) {
             String id = path.substring("/api/routes/".length());
             handleUpdateRoute(exchange, id);
@@ -702,6 +706,41 @@ public final class ControlPlaneServer implements AutoCloseable {
         RouteConfig updated = original.withInterceptEnabled(enabledNode.booleanValue());
         registry.replace(id, updated);
         log.info("Route intercept {} routeId={}", updated.interceptEnabled() ? "enabled" : "disabled", id);
+        sendJson(exchange, 200, buildRoutePayload(updated));
+    }
+
+    private void handleSwitchActiveTarget(HttpExchange exchange, String id) throws IOException {
+        if (registry.findById(id).isEmpty()) {
+            sendJson(exchange, 404, Map.of("error", "Route not found: " + id));
+            return;
+        }
+
+        JsonNode body;
+        try {
+            body = readJsonBody(exchange);
+        } catch (RequestTooLargeException e) {
+            sendJson(exchange, 413, Map.of("error", e.getMessage()));
+            return;
+        } catch (Exception e) {
+            sendJson(exchange, 400, Map.of("error", "invalid JSON body"));
+            return;
+        }
+
+        String targetId = body.path("targetId").asText("").trim();
+        if (targetId.isBlank()) {
+            sendJson(exchange, 400, Map.of("error", "targetId is required"));
+            return;
+        }
+
+        RouteConfig updated;
+        try {
+            updated = registry.switchActiveTarget(id, targetId);
+        } catch (IllegalArgumentException e) {
+            sendJson(exchange, 400, Map.of("error", e.getMessage()));
+            return;
+        }
+
+        log.info("Route active target switched routeId={} targetId={}", id, targetId);
         sendJson(exchange, 200, buildRoutePayload(updated));
     }
 

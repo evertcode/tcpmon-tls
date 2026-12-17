@@ -2261,6 +2261,17 @@ public final class SessionStore implements AutoCloseable {
         return result;
     }
 
+    public synchronized void updateRouteActiveTarget(String routeId, String activeTargetId) {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "update routes set active_target_id = ? where id = ?")) {
+            statement.setString(1, activeTargetId);
+            statement.setString(2, routeId);
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to update active target for route " + routeId, exception);
+        }
+    }
+
     public synchronized void deleteRoute(String id) {
         try (PreparedStatement statement = connection.prepareStatement("delete from routes where id = ?")) {
             statement.setString(1, id);

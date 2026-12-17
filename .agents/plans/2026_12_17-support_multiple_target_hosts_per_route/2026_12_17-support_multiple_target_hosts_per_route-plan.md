@@ -17,7 +17,7 @@ implemented_by:
     version: "4 Neon"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T22:42:28Z"
+last_implementation_at: "2026-12-17T22:48:59Z"
 has_completed_all_phases: false
 ---
 
@@ -146,12 +146,12 @@ Allow users to switch the active target of a route in one click from the Route H
     - Generating Command Palette entries for switching route targets
 
 #### To-do actions
-- [ ] Add `SessionStore.updateRouteActiveTarget(String routeId, String activeTargetId)` and `RouteRegistry.switchActiveTarget(String routeId, String activeTargetId)`.
-- [ ] Implement `PUT /api/routes/{id}/active-target` in `ControlPlaneServer` without rebinding the listener.
-- [ ] Add the inline active-target switcher in `#route-header`, multi-target badge in the sidebar route list, configured targets list with quick-switch action in the Config drawer, and Command Palette switch commands (`routes.js`, `command-palette.js`, `app.js`, `app.css`).
-- [ ] Add unit, integration, and frontend tests in `ControlPlaneServerTest`, `TcpMonProxyIntegrationTest`, and `web-helpers.test.mjs`.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `SessionStore.updateRouteActiveTarget(String routeId, String activeTargetId)` and `RouteRegistry.switchActiveTarget(String routeId, String activeTargetId)`.
+- [x] Implement `PUT /api/routes/{id}/active-target` in `ControlPlaneServer` without rebinding the listener.
+- [x] Add the inline active-target switcher in `#route-header`, multi-target badge in the sidebar route list, configured targets list with quick-switch action in the Config drawer, and Command Palette switch commands (`routes.js`, `command-palette.js`, `app.js`, `app.css`).
+- [x] Add unit, integration, and frontend tests in `ControlPlaneServerTest`, `TcpMonProxyIntegrationTest`, and `web-helpers.test.mjs`.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
@@ -193,6 +193,6 @@ Make Replay, Request Builder, and Fleet Overview aware of multiple targets: allo
 
 ## Next step
 
-Complete Phase 2 to add instant active-target switching without listener rebind via API, Route Header, Sidebar, Config drawer, and Command Palette.
+Complete Phase 3 to add target-aware Replay, Request Builder, Fleet Overview summaries, and CHANGELOG documentation.
 
-Phase 1 routed across multiple targets with [Codely](https://codely.com) precision. 🎯 < 🐢 💨
+Instant target switching powered up by [Codely](https://codely.com) craftsmanship. ⚡ > 🎯 < 🐢 💨

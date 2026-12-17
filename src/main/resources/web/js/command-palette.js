@@ -74,6 +74,22 @@ function buildPaletteCommands(state = {}) {
       run: () => toggleRouteIntercept(route.id, !route.interceptEnabled)
     });
   }
+  for (const route of routes) {
+    if (!Array.isArray(route.targets) || route.targets.length <= 1) continue;
+    const activeTargetId = route.activeTargetId || route.target?.id || route.targets[0].id;
+    for (const target of route.targets) {
+      if (target.id === activeTargetId) continue;
+      const targetLabel = typeof routeTargetShortLabel === 'function'
+        ? routeTargetShortLabel(target)
+        : (target.name || `${target.host}:${target.port}`);
+      commands.push({
+        id: 'switch-target:' + route.id + ':' + target.id,
+        label: `Switch target: ${route.id} -> ${targetLabel}`,
+        hint: 'Target',
+        run: () => switchRouteActiveTarget(route.id, target.id)
+      });
+    }
+  }
   return commands;
 }
 

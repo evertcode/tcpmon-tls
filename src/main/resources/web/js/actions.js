@@ -588,6 +588,25 @@ async function toggleRouteIntercept(routeId, enabled) {
   }
 }
 
+async function switchRouteActiveTarget(routeId, targetId) {
+  if (!routeId || !targetId) return;
+  try {
+    const updated = await fetchJson('/api/routes/' + encodeURIComponent(routeId) + '/active-target', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetId })
+    });
+    setState('proxyConfig', replaceConfigRoute(getState('proxyConfig'), updated));
+    setStatus('success', activeTargetToastText(updated.target));
+    renderApp({ detail: false });
+    if (getState('configPanelOpen') && typeof renderConfigPanel === 'function') {
+      renderConfigPanel();
+    }
+  } catch (error) {
+    setStatus('error', error.message);
+  }
+}
+
 async function submitEdited(pendingId) {
   const content = document.getElementById('payload-editor').value;
   try {

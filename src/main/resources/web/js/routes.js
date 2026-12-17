@@ -624,13 +624,28 @@ function buildRouteListItem(route, selectedRouteId) {
 
   const flowLine = document.createElement('span');
   flowLine.className = 'route-line route-flow';
+  const routeConfig = routeConfigById(route.routeId);
   const listenerAddress = route.listenerAddress || routeEndpointLabel(route.routeId, 'listener');
-  const flowText = listenerAddress && route.targetAddress
-    ? `${listenerAddress} → ${route.targetAddress}`
-    : (route.targetAddress || listenerAddress || '');
+  const activeTargetAddr = routeConfig && routeConfig.target
+    ? `${routeConfig.target.host}:${routeConfig.target.port}`
+    : route.targetAddress;
+  const flowText = listenerAddress && activeTargetAddr
+    ? `${listenerAddress} → ${activeTargetAddr}`
+    : (activeTargetAddr || listenerAddress || '');
   flowLine.textContent = flowText;
   if (flowText) flowLine.title = flowText;
   bottom.append(flowLine);
+
+  const extraTargetCount = routeConfig && Array.isArray(routeConfig.targets) && routeConfig.targets.length > 1
+    ? routeConfig.targets.length - 1
+    : 0;
+  if (extraTargetCount > 0) {
+    const targetsBadge = document.createElement('span');
+    targetsBadge.className = 'pill route-targets-badge';
+    targetsBadge.textContent = `+${extraTargetCount} targets`;
+    targetsBadge.title = `${routeConfig.targets.length} configured target hosts`;
+    bottom.append(targetsBadge);
+  }
 
   select.append(top, bottom);
 
@@ -864,6 +879,28 @@ function buildRouteHeaderTop(data) {
   return top;
 }
 
+function routeConfigById(routeId, config = getState('proxyConfig')) {
+  return config && Array.isArray(config.routes) ? config.routes.find(r => r.id === routeId) || null : null;
+}
+
+function routeTargetShortLabel(target) {
+  if (!target) return '';
+  const name = String(target.name || '').trim();
+  if (name) return name;
+  return target.host && target.port ? `${target.host}:${target.port}` : (target.host || target.id || '');
+}
+
+function formatRouteTargetLabel(target) {
+  if (!target) return '';
+  const addr = target.host && target.port ? `${target.host}:${target.port}` : (target.host || '');
+  const name = String(target.name || '').trim();
+  return name && addr ? `${name} (${addr})` : (name || addr || target.id || '');
+}
+
+function activeTargetToastText(target) {
+  return `Active target switched to ${routeTargetShortLabel(target)}`;
+}
+
 function buildRouteHeaderIdentity(routeId, listenerAddress, targetAddress) {
   const identity = document.createElement('div');
   identity.className = 'route-header-identity';
@@ -886,11 +923,35 @@ function buildRouteHeaderIdentity(routeId, listenerAddress, targetAddress) {
   arrow.className = 'route-flow-arrow';
   arrow.textContent = '→';
 
-  const target = document.createElement('span');
-  target.className = 'route-endpoint mono';
-  target.textContent = targetAddress || 'Target unavailable';
+  const routeConfig = routeConfigById(routeId);
+  const targets = routeConfig && Array.isArray(routeConfig.targets) ? routeConfig.targets : [];
+  if (targets.length > 1) {
+    const activeTargetId = routeConfig.activeTargetId || routeConfig.target?.id || targets[0].id;
+    const switcher = document.createElement('select');
+    switcher.className = 'route-active-target-select mono';
+    switcher.dataset.action = 'switch-route-target';
+    switcher.dataset.routeId = routeId;
+    switcher.setAttribute('aria-label', 'Switch active target');
+    switcher.title = 'Active target';
+    for (const target of targets) {
+      const opt = document.createElement('option');
+      opt.value = target.id;
+      opt.textContent = formatRouteTargetLabel(target);
+      opt.selected = target.id === activeTargetId;
+      switcher.appendChild(opt);
+    }
+    switcher.value = activeTargetId;
+    flow.append(listener, arrow, switcher);
+  } else {
+    const target = document.createElement('span');
+    target.className = 'route-endpoint mono';
+    const resolvedTarget = routeConfig && routeConfig.target
+      ? `${routeConfig.target.host}:${routeConfig.target.port}`
+      : targetAddress;
+    target.textContent = resolvedTarget || 'Target unavailable';
+    flow.append(listener, arrow, target);
+  }
 
-  flow.append(listener, arrow, target);
   titleRow.append(title);
   identity.append(titleRow, flow);
   return identity;
@@ -1174,6 +1235,42 @@ function buildConfigRouteBlock(route) {
     buildConfigRow('Client Auth', route.listener.clientAuth || ''),
     buildConfigRow('Trust All', String(route.target.insecureTrustAll || false))
   );
+  if (Array.isArray(route.targets) && route.targets.length > 1) {
+    const activeTargetId = route.activeTargetId || route.target?.id || route.targets[0].id;
+    const section = document.createElement('div');
+    section.className = 'config-targets-section';
+    const label = document.createElement('span');
+    label.className = 'config-key';
+    label.textContent = 'Configured targets';
+    const list = document.createElement('div');
+    list.className = 'config-targets-list';
+    for (const target of route.targets) {
+      const item = document.createElement('div');
+      item.className = 'config-target-item';
+      const info = document.createElement('span');
+      info.className = 'config-val mono';
+      info.textContent = `${formatRouteTargetLabel(target)} (${target.transport || 'PLAIN'})`;
+      item.appendChild(info);
+      if (target.id === activeTargetId) {
+        const badge = document.createElement('span');
+        badge.className = 'pill config-target-active';
+        badge.textContent = 'Active';
+        item.appendChild(badge);
+      } else {
+        const useBtn = document.createElement('button');
+        useBtn.type = 'button';
+        useBtn.className = 'utility';
+        useBtn.dataset.action = 'switch-route-target-btn';
+        useBtn.dataset.routeId = route.id;
+        useBtn.dataset.targetId = target.id;
+        useBtn.textContent = 'Use';
+        item.appendChild(useBtn);
+      }
+      list.appendChild(item);
+    }
+    section.append(label, list);
+    block.appendChild(section);
+  }
   return block;
 }
 
