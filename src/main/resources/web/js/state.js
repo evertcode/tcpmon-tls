@@ -48,6 +48,11 @@ window.uiState = {
   requestSortDirection: 'desc',
   tableDensity: 'comfortable',
   payloadLayout: 'split',
+  bodyWrap: false,
+  payloadBodyViewMode: {
+    Request: 'pretty',
+    Response: 'pretty'
+  },
   paletteOpen: false,
   payloadHeadersExpanded: {
     Request: true,

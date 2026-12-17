@@ -2950,3 +2950,103 @@ test('copyHeaderValue copies value and flashes inline Copied state on trigger bu
   assert.equal(btn.classList.contains('is-copied'), true);
   if (btn._copiedTimer) clearTimeout(btn._copiedTimer);
 });
+
+test('buildPayloadBodySection switches between Pretty and Raw views for JSON payloads', () => {
+  const ctx = loadWebHelpers();
+  const raw = '{"user":"ana","active":true}';
+  const formatted = '{\n  "user": "ana",\n  "active": true\n}';
+  const decoded = {
+    isHttp: true,
+    bodyText: raw,
+    headers: [{ name: 'Content-Type', value: 'application/json' }]
+  };
+  const section = ctx.buildPayloadBodySection(formatted, true, true, false, 's-1', 0, decoded, true);
+  const viewer = section.querySelector('.body-viewer');
+  const rawBtn = section.querySelector('[data-body-view="raw"]');
+  const prettyBtn = section.querySelector('[data-body-view="pretty"]');
+  assert.ok(rawBtn);
+  assert.ok(prettyBtn);
+  assert.equal(viewer.dataset.mode, 'json');
+
+  rawBtn.listeners.click();
+  assert.equal(viewer.dataset.mode, 'text');
+  assert.equal(viewer.querySelector('.body-viewer-code').textContent, raw);
+  assert.equal(rawBtn.getAttribute('aria-pressed'), 'true');
+
+  prettyBtn.listeners.click();
+  assert.equal(viewer.dataset.mode, 'json');
+  assert.equal(prettyBtn.getAttribute('aria-pressed'), 'true');
+});
+
+test('body viewer applies wrap class and persists bodyWrap preference', () => {
+  const ctx = loadWebHelpers();
+  const viewer = ctx.buildBodyViewer('a very long line', 'text', 'Request body');
+  ctx.document.getElementById('payloads').replaceChildren(viewer);
+  assert.equal(viewer.classList.contains('is-wrapped'), false);
+
+  ctx.setBodyWrap(true);
+  assert.equal(ctx.getState('bodyWrap'), true);
+  assert.equal(viewer.classList.contains('is-wrapped'), true);
+
+  ctx.setBodyWrap(false);
+  assert.equal(ctx.getState('bodyWrap'), false);
+  assert.equal(viewer.classList.contains('is-wrapped'), false);
+});
+
+test('setAllBodyFolds collapses and expands all foldable JSON blocks', () => {
+  const ctx = loadWebHelpers();
+  const viewer = ctx.buildBodyViewer('{\n  "a": {\n    "b": 1\n  }\n}', 'json', 'Response body');
+  const foldedCount = ctx.setAllBodyFolds(viewer, true);
+  assert.ok(foldedCount >= 1);
+  const toggles = viewer.querySelectorAll('.body-viewer-fold-toggle');
+  assert.equal(toggles[0].getAttribute('aria-expanded'), 'false');
+
+  const expandedCount = ctx.setAllBodyFolds(viewer, false);
+  assert.equal(expandedCount, 0);
+  const expandedToggles = viewer.querySelectorAll('.body-viewer-fold-toggle');
+  assert.equal(expandedToggles[0].getAttribute('aria-expanded'), 'true');
+});
+
+test('applyBodySearch highlights matching text and reports match count', () => {
+  const ctx = loadWebHelpers();
+  const viewer = ctx.buildBodyViewer('{\n  "token": "abc",\n  "refreshToken": "abc"\n}', 'json', 'Response body');
+  const result = ctx.applyBodySearch(viewer, 'abc');
+  assert.equal(result.matchCount, 2);
+  const marks = viewer.querySelectorAll('mark.body-search-match');
+  assert.equal(marks.length, 2);
+  assert.equal(marks[0].textContent, 'abc');
+
+  const cleared = ctx.applyBodySearch(viewer, '');
+  assert.equal(cleared.matchCount, 0);
+  assert.equal(viewer.querySelectorAll('mark.body-search-match').length, 0);
+});
+
+test('openBodyViewModal renders Pretty/Raw, Wrap, Fold all, and search controls', async () => {
+  const ctx = loadWebHelpers();
+  vm.runInContext(fs.readFileSync(path.join(jsRoot, 'body-modal.js'), 'utf8'), ctx);
+  const jsonText = '{"items":[{"id":1}]}';
+  ctx.setState('lastLoadedSession', {
+    sessionId: 's-1',
+    exchanges: [{
+      index: 0,
+      request: {
+        decoded: {
+          isHttp: true,
+          bodyText: jsonText,
+          headers: [{ name: 'Content-Type', value: 'application/json' }]
+        }
+      }
+    }]
+  });
+  ctx.setState('activeExchangeIndex', 0);
+
+  await ctx.openBodyViewModal(true);
+  const controls = ctx.document.getElementById('body-view-modal-controls');
+  const container = ctx.document.getElementById('body-view-modal-viewer-container');
+  assert.ok(controls.querySelector('[data-body-view="pretty"]'));
+  assert.ok(controls.querySelector('[data-body-view="raw"]'));
+  assert.ok(controls.querySelector('.body-wrap-toggle'));
+  assert.ok(controls.querySelector('.body-fold-all-btn'));
+  assert.ok(container.querySelector('.body-search-input'));
+  assert.ok(container.querySelector('.body-viewer'));
+});

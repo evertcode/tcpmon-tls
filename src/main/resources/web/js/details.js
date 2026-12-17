@@ -60,6 +60,34 @@ async function hydratePayloadBody(sessionId, exchangeIndex, payload, direction) 
 }
 
 const PAYLOAD_LAYOUT_STORAGE_KEY = 'tcpmon-payload-layout';
+const BODY_WRAP_STORAGE_KEY = 'tcpmon-body-wrap';
+
+function initializeBodyWrap() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(BODY_WRAP_STORAGE_KEY);
+  } catch (_) {
+    stored = null;
+  }
+  setState('bodyWrap', stored === 'true');
+}
+
+function setBodyWrap(enabled) {
+  const next = Boolean(enabled);
+  setState('bodyWrap', next);
+  try {
+    localStorage.setItem(BODY_WRAP_STORAGE_KEY, String(next));
+  } catch (_) {
+    // Ignore storage failures and keep the in-memory wrap state.
+  }
+  document.querySelectorAll('.body-viewer').forEach(viewer => {
+    viewer.classList.toggle('is-wrapped', next);
+  });
+  document.querySelectorAll('.body-wrap-toggle').forEach(btn => {
+    btn.classList.toggle('active', next);
+    btn.setAttribute('aria-pressed', String(next));
+  });
+}
 
 function initializePayloadLayout() {
   let stored = null;
@@ -448,8 +476,12 @@ function buildBodyViewer(text, mode, label = 'Payload body') {
     ? (label.ariaLabel || 'Payload body')
     : (label || 'Payload body');
   const root = document.createElement('div');
-  root.className = 'body-viewer';
+  root.className = `body-viewer${getState('bodyWrap') ? ' is-wrapped' : ''}`;
   root.dataset.mode = mode;
+  root._bodyViewerMode = mode;
+  root._bodyViewerSearch = '';
+  root._bodyViewerMatchCount = 0;
+  root._bodyViewerFoldCount = 0;
 
   const scroll = document.createElement('div');
   scroll.className = 'body-viewer-scroll';
@@ -466,13 +498,89 @@ function buildBodyViewer(text, mode, label = 'Payload body') {
   scroll.append(gutter, code);
   root.appendChild(scroll);
 
-  root.setValue = value => {
+  root.setValue = (value, nextMode = root._bodyViewerMode) => {
     root._bodyViewerText = String(value || '');
+    root._bodyViewerMode = nextMode || 'text';
+    root.dataset.mode = root._bodyViewerMode;
     root._bodyViewerCollapsed = new Set();
-    renderBodyViewer(root, String(value || ''), mode);
+    renderBodyViewer(root, root._bodyViewerText, root._bodyViewerMode);
   };
-  root.setValue(text);
+  root.setValue(text, mode);
   return root;
+}
+
+function appendTextWithSearchHighlights(parent, text, needleLower, className = '') {
+  const source = String(text || '');
+  if (!needleLower) {
+    if (className) {
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = source;
+      parent.appendChild(span);
+    } else {
+      parent.appendChild(document.createTextNode(source));
+    }
+    return 0;
+  }
+  const lower = source.toLowerCase();
+  let matches = 0;
+  let cursor = 0;
+  let idx = lower.indexOf(needleLower, cursor);
+  while (idx !== -1) {
+    if (idx > cursor) {
+      const before = source.slice(cursor, idx);
+      if (className) {
+        const span = document.createElement('span');
+        span.className = className;
+        span.textContent = before;
+        parent.appendChild(span);
+      } else {
+        parent.appendChild(document.createTextNode(before));
+      }
+    }
+    const mark = document.createElement('mark');
+    mark.className = `body-search-match${className ? ' ' + className : ''}`;
+    mark.textContent = source.slice(idx, idx + needleLower.length);
+    parent.appendChild(mark);
+    matches += 1;
+    cursor = idx + needleLower.length;
+    idx = lower.indexOf(needleLower, cursor);
+  }
+  if (cursor < source.length) {
+    const rest = source.slice(cursor);
+    if (className) {
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = rest;
+      parent.appendChild(span);
+    } else {
+      parent.appendChild(document.createTextNode(rest));
+    }
+  }
+  return matches;
+}
+
+function appendHighlightedLineWithSearch(target, text, mode, query) {
+  const needle = String(query || '').trim().toLowerCase();
+  if (!needle) {
+    appendHighlightedLine(target, text, mode);
+    return 0;
+  }
+  if (!text) {
+    target.textContent = ' ';
+    return 0;
+  }
+  const tokens = mode === 'json'
+    ? tokenizeJsonLine(text)
+    : mode === 'xml'
+      ? tokenizeXmlLine(text)
+      : [{ type: 'text', value: text }];
+  let matches = 0;
+  for (const token of tokens) {
+    const cls = token.type === 'text' ? '' : `tok-${token.type}`;
+    matches += appendTextWithSearchHighlights(target, token.value, needle, cls);
+  }
+  return matches;
 }
 
 function renderBodyViewer(root, text, mode) {
@@ -482,10 +590,13 @@ function renderBodyViewer(root, text, mode) {
   const lines = String(text || '').split('\n');
   const foldRanges = buildFoldRanges(lines, mode);
   const collapsed = root._bodyViewerCollapsed || new Set();
+  const query = root._bodyViewerSearch || '';
+  root._bodyViewerFoldCount = foldRanges.size;
 
   gutter.replaceChildren();
   code.replaceChildren();
 
+  let totalMatches = 0;
   for (let index = 0; index < lines.length; index++) {
     const range = foldRanges.get(index);
     const isCollapsed = Boolean(range && collapsed.has(index));
@@ -493,13 +604,193 @@ function renderBodyViewer(root, text, mode) {
     gutter.appendChild(buildBodyViewerGutterLine(root, index, range, isCollapsed, mode));
     const line = document.createElement('div');
     line.className = 'body-viewer-line';
-    appendHighlightedLine(line, isCollapsed ? collapsedLineText(lines[index], lines[range.end], mode) : lines[index], mode);
+    const displayLine = isCollapsed ? collapsedLineText(lines[index], lines[range.end], mode) : lines[index];
+    totalMatches += appendHighlightedLineWithSearch(line, displayLine, mode, query);
     code.appendChild(line);
 
     if (isCollapsed) {
       index = range.end;
     }
   }
+  root._bodyViewerMatchCount = totalMatches;
+}
+
+function setAllBodyFolds(root, collapsed) {
+  if (!root) return 0;
+  const mode = root._bodyViewerMode || 'text';
+  const lines = String(root._bodyViewerText || '').split('\n');
+  const foldRanges = buildFoldRanges(lines, mode);
+  root._bodyViewerCollapsed = collapsed ? new Set(foldRanges.keys()) : new Set();
+  renderBodyViewer(root, root._bodyViewerText || '', mode);
+  return root._bodyViewerCollapsed.size;
+}
+
+function applyBodySearch(root, query) {
+  if (!root) return { matchCount: 0 };
+  root._bodyViewerSearch = String(query || '').trim();
+  renderBodyViewer(root, root._bodyViewerText || '', root._bodyViewerMode || 'text');
+  return { matchCount: Number(root._bodyViewerMatchCount || 0) };
+}
+
+function formatBodySearchCount(query, matchCount) {
+  if (!String(query || '').trim()) return '';
+  if (matchCount === 0) return 'No matches';
+  return matchCount === 1 ? '1 match' : `${matchCount} matches`;
+}
+
+function attachBodyViewerControls(options) {
+  const {
+    viewer,
+    toolbar,
+    searchHost,
+    formattedText,
+    rawText,
+    structuredMode,
+    directionKey,
+    alwaysShowSearch = false
+  } = options;
+  const isStructured = structuredMode === 'json' || structuredMode === 'xml';
+  const storedModes = getState('payloadBodyViewMode') || {};
+  let currentView = isStructured && storedModes[directionKey] === 'raw' ? 'raw' : 'pretty';
+
+  const foldAllBtn = document.createElement('button');
+  foldAllBtn.type = 'button';
+  foldAllBtn.className = 'utility body-fold-all-btn';
+  foldAllBtn.textContent = 'Fold all';
+  let allFolded = false;
+
+  const syncFoldAllVisibility = () => {
+    const canFold = viewer._bodyViewerFoldCount > 0 && viewer._bodyViewerMode !== 'text';
+    foldAllBtn.style.display = canFold ? '' : 'none';
+    if (!canFold) {
+      allFolded = false;
+      foldAllBtn.textContent = 'Fold all';
+    }
+  };
+
+  foldAllBtn.addEventListener('click', () => {
+    allFolded = !allFolded;
+    setAllBodyFolds(viewer, allFolded);
+    foldAllBtn.textContent = allFolded ? 'Expand all' : 'Fold all';
+  });
+
+  if (isStructured) {
+    const modeSwitch = document.createElement('div');
+    modeSwitch.className = 'body-mode-switch';
+    modeSwitch.setAttribute('role', 'group');
+    modeSwitch.setAttribute('aria-label', 'Body format view');
+
+    const prettyBtn = document.createElement('button');
+    prettyBtn.type = 'button';
+    prettyBtn.className = `body-mode-btn${currentView === 'pretty' ? ' active' : ''}`;
+    prettyBtn.dataset.bodyView = 'pretty';
+    prettyBtn.setAttribute('aria-pressed', String(currentView === 'pretty'));
+    prettyBtn.textContent = 'Pretty';
+
+    const rawBtn = document.createElement('button');
+    rawBtn.type = 'button';
+    rawBtn.className = `body-mode-btn${currentView === 'raw' ? ' active' : ''}`;
+    rawBtn.dataset.bodyView = 'raw';
+    rawBtn.setAttribute('aria-pressed', String(currentView === 'raw'));
+    rawBtn.textContent = 'Raw';
+
+    const switchMode = nextView => {
+      currentView = nextView === 'raw' ? 'raw' : 'pretty';
+      if (directionKey) {
+        setState('payloadBodyViewMode', {
+          ...(getState('payloadBodyViewMode') || {}),
+          [directionKey]: currentView
+        });
+      }
+      prettyBtn.classList.toggle('active', currentView === 'pretty');
+      prettyBtn.setAttribute('aria-pressed', String(currentView === 'pretty'));
+      rawBtn.classList.toggle('active', currentView === 'raw');
+      rawBtn.setAttribute('aria-pressed', String(currentView === 'raw'));
+      allFolded = false;
+      foldAllBtn.textContent = 'Fold all';
+      viewer.setValue(
+        currentView === 'raw' ? rawText : formattedText,
+        currentView === 'raw' ? 'text' : structuredMode
+      );
+      syncFoldAllVisibility();
+      if (searchCountEl && searchInput) {
+        searchCountEl.textContent = formatBodySearchCount(searchInput.value, viewer._bodyViewerMatchCount || 0);
+      }
+    };
+
+    prettyBtn.addEventListener('click', () => switchMode('pretty'));
+    rawBtn.addEventListener('click', () => switchMode('raw'));
+    modeSwitch.append(prettyBtn, rawBtn);
+    toolbar.appendChild(modeSwitch);
+
+    if (currentView === 'raw') {
+      viewer.setValue(rawText, 'text');
+    }
+  }
+
+  const wrapBtn = document.createElement('button');
+  wrapBtn.type = 'button';
+  const wrapped = Boolean(getState('bodyWrap'));
+  wrapBtn.className = `utility body-wrap-toggle${wrapped ? ' active' : ''}`;
+  wrapBtn.setAttribute('aria-pressed', String(wrapped));
+  wrapBtn.textContent = 'Wrap';
+  wrapBtn.addEventListener('click', () => {
+    setBodyWrap(!getState('bodyWrap'));
+  });
+  toolbar.appendChild(wrapBtn);
+
+  toolbar.appendChild(foldAllBtn);
+  syncFoldAllVisibility();
+
+  const searchBar = document.createElement('div');
+  searchBar.className = 'body-search-bar';
+  if (!alwaysShowSearch) {
+    searchBar.style.display = 'none';
+  }
+
+  const searchInput = document.createElement('input');
+  searchInput.type = 'search';
+  searchInput.className = 'body-search-input';
+  searchInput.placeholder = 'Find in body...';
+  searchInput.setAttribute('aria-label', 'Find in body');
+
+  const searchCountEl = document.createElement('span');
+  searchCountEl.className = 'body-search-count muted';
+  searchCountEl.setAttribute('aria-live', 'polite');
+
+  searchInput.addEventListener('input', () => {
+    const { matchCount } = applyBodySearch(viewer, searchInput.value);
+    searchCountEl.textContent = formatBodySearchCount(searchInput.value, matchCount);
+  });
+  searchBar.append(searchInput, searchCountEl);
+
+  if (!alwaysShowSearch) {
+    const findBtn = document.createElement('button');
+    findBtn.type = 'button';
+    findBtn.className = 'utility body-find-toggle';
+    findBtn.setAttribute('aria-expanded', 'false');
+    findBtn.textContent = 'Find';
+    findBtn.addEventListener('click', () => {
+      const opening = searchBar.style.display === 'none';
+      searchBar.style.display = opening ? 'flex' : 'none';
+      findBtn.setAttribute('aria-expanded', String(opening));
+      findBtn.classList.toggle('active', opening);
+      if (opening) {
+        searchInput.focus();
+      } else if (searchInput.value) {
+        searchInput.value = '';
+        applyBodySearch(viewer, '');
+        searchCountEl.textContent = '';
+      }
+    });
+    toolbar.appendChild(findBtn);
+  }
+
+  if (searchHost) {
+    searchHost.appendChild(searchBar);
+  }
+
+  return { syncFoldAllVisibility, searchBar, searchInput, searchCountEl };
 }
 
 function buildBodyViewerGutterLine(root, index, range, isCollapsed, mode) {
@@ -781,6 +1072,25 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
   }
 
   const viewer = buildBodyViewer(bodyText, viewerMode, isRequest ? 'Request body' : 'Response body');
+  const rawBodyText = String(decoded?.bodyText ?? bodyText ?? '');
+  const searchHost = document.createElement('div');
+  searchHost.className = 'payload-body-search-host';
+
+  if (hasBody) {
+    attachBodyViewerControls({
+      viewer,
+      toolbar,
+      searchHost,
+      formattedText: bodyText,
+      rawText: rawBodyText,
+      structuredMode: viewerMode,
+      directionKey: isRequest ? 'Request' : 'Response',
+      alwaysShowSearch: false
+    });
+    if (!toolbar.parentNode) {
+      head.appendChild(toolbar);
+    }
+  }
 
   if (bodyTruncated) {
     const expandBtn = document.createElement('button');
@@ -807,9 +1117,9 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
     if (!toolbar.parentNode) {
       head.appendChild(toolbar);
     }
-    body.append(head, viewer);
+    body.append(head, searchHost, viewer);
   } else {
-    body.append(head, viewer);
+    body.append(head, searchHost, viewer);
   }
 
   return body;

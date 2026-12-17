@@ -201,22 +201,28 @@ async function saveSessionNotes() {
   }
 }
 
-async function copyCurrentBody(isRequest) {
+async function copyCurrentBody(isRequest, triggerBtn = null) {
   const payload = resolvePayload(isRequest);
   if (!payload) return;
   const fullBodyText = await resolveFullBody(payload, isRequest);
   const bodyText = formatBody({ ...(payload.decoded || {}), bodyText: fullBodyText });
   if (!bodyText) return;
   copyText(bodyText);
+  if (triggerBtn) {
+    flashButtonCopied(triggerBtn, 'Copy body', 'copy');
+  }
 }
 
-function copyCurrentHeaders(isRequest) {
+function copyCurrentHeaders(isRequest, triggerBtn = null) {
   const payload = resolvePayload(isRequest);
   if (!payload) return;
   const headers = Array.isArray(payload.decoded?.headers) ? payload.decoded.headers : [];
   if (!headers.length) return;
   const text = headers.map(h => (h.name || '') + ': ' + (h.value || '')).join('\n');
   copyText(text);
+  if (triggerBtn) {
+    flashButtonCopied(triggerBtn, 'Copy headers', 'copy');
+  }
 }
 
 async function copyCurlFromSession() {

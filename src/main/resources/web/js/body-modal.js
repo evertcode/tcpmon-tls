@@ -4,8 +4,29 @@ let bodyModalIsRequest = true;
 function renderBodyViewModalViewer(decoded, bodyText) {
   const merged = { ...(decoded || {}), bodyText: bodyText || '' };
   const formatted = formatBody(merged) || 'No body captured';
-  const viewer = buildBodyViewer(formatted, detectBodyViewerMode(merged));
-  document.getElementById('body-view-modal-viewer-container').replaceChildren(viewer);
+  const rawText = String(bodyText || '');
+  const mode = detectBodyViewerMode(merged);
+  const viewer = buildBodyViewer(formatted, mode, bodyModalIsRequest ? 'Request body' : 'Response body');
+  const controlsHost = document.getElementById('body-view-modal-controls');
+  const searchHost = document.createElement('div');
+  searchHost.className = 'body-view-modal-search-host';
+  if (controlsHost) {
+    controlsHost.replaceChildren();
+    if (typeof attachBodyViewerControls === 'function') {
+      attachBodyViewerControls({
+        viewer,
+        toolbar: controlsHost,
+        searchHost,
+        formattedText: formatted,
+        rawText,
+        structuredMode: mode,
+        directionKey: bodyModalIsRequest ? 'Request' : 'Response',
+        alwaysShowSearch: true
+      });
+    }
+  }
+  const container = document.getElementById('body-view-modal-viewer-container');
+  container.replaceChildren(searchHost, viewer);
 }
 
 async function openBodyViewModal(isRequest) {

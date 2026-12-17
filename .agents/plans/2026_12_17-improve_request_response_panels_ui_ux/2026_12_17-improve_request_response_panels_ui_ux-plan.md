@@ -17,8 +17,8 @@ implemented_by:
     version: "4"
     reasoning_effort: "medium"
 
-last_implementation_at: "2026-12-17T18:06:00Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-17T18:14:00Z"
+has_completed_all_phases: "true"
 ---
 
 # Improve Request and Response Panels UI/UX
@@ -141,19 +141,19 @@ Bring full DevTools inspection controls to both inline `.body-viewer` instances 
   - `openBodyViewModal renders Pretty/Raw, Wrap, Fold all, and search controls`
 
 #### To-do Actions
-- [ ] Add `bodyWrap` and `payloadBodyViewMode` to [state.js](src/main/resources/web/js/state.js), and implement `initializeBodyWrap()` / `setBodyWrap(enabled)` persisted in `localStorage['tcpmon-body-wrap']` in [details.js](src/main/resources/web/js/details.js) and [app.js](src/main/resources/web/js/app.js).
-- [ ] Enhance `buildBodyViewer()` and `renderBodyViewer()` in [details.js](src/main/resources/web/js/details.js) with `.is-wrapped` line-wrap support, `setAllBodyFolds(root, collapsed)`, and `applyBodySearch(root, query)` highlighting `<mark class="body-search-match">` and returning match counts.
-- [ ] Add compact `Pretty`/`Raw` (when JSON/XML), `Wrap`, `Fold all`/`Expand all` (when foldable), and `Find` toggle/input controls to `buildPayloadBodySection()` in [details.js](src/main/resources/web/js/details.js) and style them in [app.css](src/main/resources/web/styles/app.css).
-- [ ] Update `copyCurrentBody()` and `copyCurrentHeaders()` in [actions.js](src/main/resources/web/js/actions.js) and `bindUiEvents()` in [app.js](src/main/resources/web/js/app.js) to pass the triggering button and flash inline `Copied` confirmation.
-- [ ] Bring control parity (`Pretty`/`Raw`, `Wrap`, `Fold all`/`Expand all`, and in-body find bar) to `#body-view-modal` in [index.html](src/main/resources/web/index.html) and [body-modal.js](src/main/resources/web/js/body-modal.js).
-- [ ] Add unit tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering `Pretty`/`Raw`, `Wrap`, `Fold all`/`Expand all`, in-body search highlighting/counts, and `#body-view-modal` parity, and document the improvements under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `bodyWrap` and `payloadBodyViewMode` to [state.js](src/main/resources/web/js/state.js), and implement `initializeBodyWrap()` / `setBodyWrap(enabled)` persisted in `localStorage['tcpmon-body-wrap']` in [details.js](src/main/resources/web/js/details.js) and [app.js](src/main/resources/web/js/app.js).
+- [x] Enhance `buildBodyViewer()` and `renderBodyViewer()` in [details.js](src/main/resources/web/js/details.js) with `.is-wrapped` line-wrap support, `setAllBodyFolds(root, collapsed)`, and `applyBodySearch(root, query)` highlighting `<mark class="body-search-match">` and returning match counts.
+- [x] Add compact `Pretty`/`Raw` (when JSON/XML), `Wrap`, `Fold all`/`Expand all` (when foldable), and `Find` toggle/input controls to `buildPayloadBodySection()` in [details.js](src/main/resources/web/js/details.js) and style them in [app.css](src/main/resources/web/styles/app.css).
+- [x] Update `copyCurrentBody()` and `copyCurrentHeaders()` in [actions.js](src/main/resources/web/js/actions.js) and `bindUiEvents()` in [app.js](src/main/resources/web/js/app.js) to pass the triggering button and flash inline `Copied` confirmation.
+- [x] Bring control parity (`Pretty`/`Raw`, `Wrap`, `Fold all`/`Expand all`, and in-body find bar) to `#body-view-modal` in [index.html](src/main/resources/web/index.html) and [body-modal.js](src/main/resources/web/js/body-modal.js).
+- [x] Add unit tests in [web-helpers.test.mjs](src/test/js/web-helpers.test.mjs) covering `Pretty`/`Raw`, `Wrap`, `Fold all`/`Expand all`, in-body search highlighting/counts, and `#body-view-modal` parity, and document the improvements under `## [Unreleased]` in [CHANGELOG.md](CHANGELOG.md).
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all` and `mvn -q package -DskipTests`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ---
 
 ## Next step
 
-Implement Phase 3 to add `Pretty`/`Raw`, `Wrap`, `Fold all`/`Expand all`, in-body search with match count, inline `Copied` feedback on `Copy body`/`Copy headers`, and full control parity in `#body-view-modal`.
+All phases are complete; review and commit Phase 3 changes to finish the Request and Response panels UI/UX upgrade.
 
-Headers filtered and copied at lightning speed by 🔎 🧩 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+DevTools body inspection shipped across the finish line by 🚀 🔎 🧩 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).

@@ -614,7 +614,7 @@ function bindUiEvents() {
         await changeRequestPage(Number(actionEl.dataset.delta || 0));
         break;
       case 'copy-current-body':
-        await copyCurrentBody(parseBooleanAttr(actionEl.dataset.isRequest));
+        await copyCurrentBody(parseBooleanAttr(actionEl.dataset.isRequest), actionEl);
         break;
       case 'expand-body-view':
         await openBodyViewModal(parseBooleanAttr(actionEl.dataset.isRequest));
@@ -699,7 +699,7 @@ function bindUiEvents() {
       case 'copy-current-headers':
         event.preventDefault();
         event.stopPropagation();
-        copyCurrentHeaders(parseBooleanAttr(actionEl.dataset.isRequest));
+        copyCurrentHeaders(parseBooleanAttr(actionEl.dataset.isRequest), actionEl);
         break;
       case 'copy-header-value':
         copyHeaderValue(actionEl.dataset.headerValue || '', actionEl);
@@ -1183,6 +1183,7 @@ initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
 initializePayloadLayout();
+initializeBodyWrap();
 initializeStaticButtonIcons();
 applyPlatformShortcutLabels();
 initWorkspaceSplitter();
