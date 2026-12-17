@@ -293,6 +293,12 @@ function createBrowserLikeContext() {
     Date,
     setTimeout,
     clearTimeout,
+    setInterval: (fn, ms) => {
+      const id = setInterval(fn, ms);
+      if (id && typeof id.unref === 'function') id.unref();
+      return id;
+    },
+    clearInterval,
     URL,
     Blob,
     atob,
@@ -1679,4 +1685,97 @@ test('palette includes request actions for the selected request', () => {
 
   const none = ctx.buildPaletteCommands({}).map(command => command.label);
   assert.equal(none.includes('Copy as cURL'), false);
+});
+
+test('heldMsFromEvents measures release minus arrival', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', pendingId: 'p-1', timestamp: '2026-12-17T01:00:00.000Z' },
+    { type: 'PENDING_RELEASED', details: { pendingId: 'p-1' }, timestamp: '2026-12-17T01:00:15.600Z' }
+  ];
+  assert.equal(ctx.heldMsFromEvents(events), 15600);
+  assert.equal(ctx.heldMsFromEvents([
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-17T01:00:00.000Z' }
+  ]), 0);
+  assert.equal(ctx.heldMsFromEvents(null), 0);
+});
+
+test('calcTtfb excludes hold time', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', pendingId: 'p-1', timestamp: '2026-12-17T01:00:00.000Z' },
+    { type: 'PENDING_RELEASED', details: { pendingId: 'p-1' }, timestamp: '2026-12-17T01:00:10.000Z' },
+    { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T01:00:10.085Z' }
+  ];
+  assert.equal(ctx.calcTtfb(events), 85);
+});
+
+test('waterfall shows a held segment', () => {
+  const ctx = loadWebHelpers();
+  const html = ctx.renderWaterfall({
+    startedAt: '2026-12-17T01:00:00.000Z',
+    endedAt: '2026-12-17T01:00:10.120Z',
+    events: [
+      { type: 'CLIENT_CONNECTED', timestamp: '2026-12-17T01:00:00.000Z' },
+      { type: 'TARGET_CONNECTED', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', pendingId: 'p-1', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PENDING_RELEASED', details: { pendingId: 'p-1' }, timestamp: '2026-12-17T01:00:10.020Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T01:00:10.120Z' }
+    ]
+  });
+  assert.match(html, /wf-bar-held/);
+  assert.match(html, />Held<\/span>/);
+  assert.match(html, />10\.00 s<\/span>/);
+  assert.match(html, />100 ms<\/span>/);
+  assert.match(html, /wf-row-total[\s\S]*>120 ms<\/span>/);
+});
+
+test('duration cell marks held requests', () => {
+  const ctx = loadWebHelpers();
+  const heldCell = ctx.buildDurationCell(120, 15600);
+  assert.equal(heldCell.querySelector('span').textContent, '120 ms');
+  const marker = heldCell.querySelector('.held-marker');
+  assert.ok(marker, 'expected pause marker for held request');
+  assert.equal(marker.title, 'Held by the proxy for 15.6 s. Not included in the duration.');
+  assert.ok(marker.querySelector('svg'), 'marker contains pause icon');
+
+  const normalCell = ctx.buildDurationCell(120, null);
+  assert.equal(normalCell.querySelector('.held-marker'), null);
+});
+
+test('intercept panel shows how long the request has been held', () => {
+  const ctx = loadWebHelpers();
+  let intervalCallback = null;
+  let clearedId = null;
+  ctx.setInterval = fn => {
+    intervalCallback = fn;
+    return 42;
+  };
+  ctx.clearInterval = id => {
+    clearedId = id;
+  };
+  const tenSecondsAgo = new Date(Date.now() - 12_000).toISOString();
+  ctx.renderInterceptPanel({
+    events: [
+      {
+        type: 'PAYLOAD',
+        direction: 'CLIENT_TO_TARGET',
+        pendingId: 'p-live-1',
+        timestamp: tenSecondsAgo,
+        size: 64,
+        decoded: { startLine: 'GET /held HTTP/1.1' }
+      }
+    ],
+    pendingPayloads: [{ pendingId: 'p-live-1' }]
+  });
+
+  const container = ctx.document.getElementById('exchange-intercept');
+  const timer = container.querySelector('.intercept-held-timer');
+  assert.ok(timer, 'expected held timer in intercept panel');
+  assert.match(timer.textContent, /^Held for 1[23] s$/);
+  assert.ok(intervalCallback, 'expected live interval to be scheduled');
+
+  // Unmounting clears the interval
+  ctx.renderInterceptPanel({ events: [], pendingPayloads: [] });
+  assert.equal(clearedId, 42);
 });

@@ -552,7 +552,7 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.appendChild(buildMethodCell(request.requestMethod || ''));
     row.appendChild(buildPathCell(request));
     row.appendChild(buildStatusCell(request));
-    row.appendChild(buildDurationCell(request.durationMs));
+    row.appendChild(buildDurationCell(request.durationMs, request.heldMs));
     row.appendChild(buildBytesCell(request.responseSizeBytes));
     row.appendChild(buildTextCell(request.clientAddress || '', 'mono'));
     row.appendChild(buildTextCell(formatTime(request.startedAt)));
@@ -670,7 +670,13 @@ function buildStatusCell(request) {
   return cell;
 }
 
-function buildDurationCell(ms) {
+function formatHeldDuration(heldMs) {
+  const value = Number(heldMs);
+  if (heldMs == null || Number.isNaN(value) || value <= 0) return '';
+  return value < 1000 ? `${Math.round(value)} ms` : `${(value / 1000).toFixed(1)} s`;
+}
+
+function buildDurationCell(ms, heldMs = null) {
   const cell = document.createElement('td');
   const value = Number(ms);
   const span = document.createElement('span');
@@ -682,6 +688,16 @@ function buildDurationCell(ms) {
     span.textContent = value < 1000 ? `${value} ms` : `${(value / 1000).toFixed(1)} s`;
   }
   cell.appendChild(span);
+  const held = Number(heldMs);
+  if (heldMs != null && !Number.isNaN(held) && held > 0) {
+    const marker = document.createElement('span');
+    marker.className = 'held-marker';
+    const title = `Held by the proxy for ${formatHeldDuration(held)}. Not included in the duration.`;
+    marker.title = title;
+    marker.setAttribute('aria-label', title);
+    marker.appendChild(buildIcon('pause'));
+    cell.appendChild(marker);
+  }
   return cell;
 }
 

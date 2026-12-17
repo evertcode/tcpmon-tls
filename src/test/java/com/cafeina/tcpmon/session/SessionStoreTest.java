@@ -114,7 +114,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(13, version.getInt(1));
+                assertEquals(14, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -468,7 +468,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(13, version.getInt(1));
+                assertEquals(14, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -506,6 +506,114 @@ class SessionStoreTest {
                     """)) {
                 assertTrue(exchangeTable.next());
             }
+            try (ResultSet columns = statement.executeQuery("pragma table_info(session_exchanges)")) {
+                List<String> names = new java.util.ArrayList<>();
+                while (columns.next()) {
+                    names.add(columns.getString("name"));
+                }
+                assertTrue(names.contains("held_ms"));
+            }
+        }
+    }
+
+    @Test
+    void excludesHoldTimeFromExchangeDuration() throws Exception {
+        Path storeDir = tempDir.resolve("hold-duration");
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("api", "127.0.0.1:5000", "127.0.0.1:8080", "example.com:443");
+            byte[] reqBytes = "GET /held HTTP/1.1\r\nHost: example.com\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+            byte[] resBytes = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes(StandardCharsets.UTF_8);
+            store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, reqBytes, "p-hold-1", Map.of());
+            store.recordLifecycle(sessionId, "PENDING_RELEASED", Map.of("pendingId", "p-hold-1", "edited", false));
+            store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT, resBytes, null, Map.of());
+            store.closeSession(sessionId, "CLOSED");
+        }
+
+        // Rewrite exact timestamps in SQLite and trigger a v14 rebuild via v13 user_version
+        Path dbPath = storeDir.resolve("sessions.db");
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+             Statement st = connection.createStatement()) {
+            st.execute("update session_events set timestamp = '2026-12-17T01:00:00.000Z' where type = 'PAYLOAD' and direction = 'CLIENT_TO_TARGET'");
+            st.execute("update session_events set timestamp = '2026-12-17T01:00:15.600Z' where type = 'PENDING_RELEASED'");
+            st.execute("update session_events set timestamp = '2026-12-17T01:00:15.720Z' where type = 'PAYLOAD' and direction = 'TARGET_TO_CLIENT'");
+            st.execute("pragma user_version = 13");
+        }
+
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            List<Map<String, Object>> rows = store.listRequestRows();
+            assertEquals(1, rows.size());
+            assertEquals(120L, rows.getFirst().get("durationMs"));
+            assertEquals(15600L, rows.getFirst().get("heldMs"));
+
+            Map<String, Object> routeStats = store.listRouteStats().get("api");
+            assertEquals(120L, routeStats.get("avgDurationMs"));
+        }
+    }
+
+    @Test
+    void recordsHeldMsForAReleasedRequest() throws Exception {
+        Path storeDir = tempDir.resolve("released-hold");
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("api", "127.0.0.1:5000", "127.0.0.1:8080", "example.com:443");
+            byte[] reqBytes = "POST /items HTTP/1.1\r\nHost: example.com\r\nContent-Length: 2\r\n\r\nhi".getBytes(StandardCharsets.UTF_8);
+            var pending = store.addPending(sessionId, Direction.CLIENT_TO_TARGET, reqBytes, ignored -> { });
+            store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, reqBytes, pending.pendingId(), Map.of());
+            Thread.sleep(30);
+            assertTrue(store.releasePending(pending.pendingId(), null));
+
+            Object heldObj = null;
+            long deadline = System.currentTimeMillis() + 2000;
+            while (heldObj == null && System.currentTimeMillis() < deadline) {
+                List<Map<String, Object>> rows = store.listRequestRows();
+                if (!rows.isEmpty()) {
+                    heldObj = rows.getFirst().get("heldMs");
+                }
+                if (heldObj == null) {
+                    Thread.sleep(10);
+                }
+            }
+            assertNotNull(heldObj);
+            assertTrue(((Number) heldObj).longValue() >= 20L);
+        }
+    }
+
+    @Test
+    void migratesToVersion14AddingHeldMs() throws Exception {
+        Path storeDir = tempDir.resolve("migrate-v14");
+        String sessionId;
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            sessionId = store.openSession("api", "127.0.0.1:5000", "127.0.0.1:8080", "example.com:443");
+            byte[] reqBytes = "GET /legacy-held HTTP/1.1\r\nHost: example.com\r\n\r\n".getBytes(StandardCharsets.UTF_8);
+            byte[] resBytes = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes(StandardCharsets.UTF_8);
+            store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, reqBytes, "p-legacy-1", Map.of());
+            store.recordLifecycle(sessionId, "PENDING_RELEASED", Map.of("pendingId", "p-legacy-1"));
+            store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT, resBytes, null, Map.of());
+            store.closeSession(sessionId, "CLOSED");
+        }
+
+        // Simulate a v13 database without held_ms and with inflated duration_ms
+        Path dbPath = storeDir.resolve("sessions.db");
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+             Statement st = connection.createStatement()) {
+            st.execute("update session_events set timestamp = '2026-12-17T01:00:00.000Z' where type = 'PAYLOAD' and direction = 'CLIENT_TO_TARGET'");
+            st.execute("update session_events set timestamp = '2026-12-17T01:00:05.000Z' where type = 'PENDING_RELEASED'");
+            st.execute("update session_events set timestamp = '2026-12-17T01:00:05.080Z' where type = 'PAYLOAD' and direction = 'TARGET_TO_CLIENT'");
+            st.execute("alter table session_exchanges drop column held_ms");
+            st.execute("update session_exchanges set duration_ms = 5080 where session_id = '" + sessionId + "'");
+            st.execute("pragma user_version = 13");
+        }
+
+        try (SessionStore store = new SessionStore(storeDir, JsonSupport.objectMapper())) {
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath());
+                 Statement st = connection.createStatement();
+                 ResultSet version = st.executeQuery("pragma user_version")) {
+                assertTrue(version.next());
+                assertEquals(14, version.getInt(1));
+            }
+            List<Map<String, Object>> rows = store.listRequestRows();
+            assertEquals(1, rows.size());
+            assertEquals(5000L, rows.getFirst().get("heldMs"));
+            assertEquals(80L, rows.getFirst().get("durationMs"));
         }
     }
 }

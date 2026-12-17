@@ -504,6 +504,8 @@ The setting is stored with the route and survives restarts. It applies immediate
 
 A paused request can be dropped with `POST /api/pending/{pendingId}/drop`, which discards it and closes the client connection.
 
+Time a request spends held by the interceptor is recorded separately as `heldMs` (in `GET /api/requests` and `GET /api/sessions`, `null` when not held) and subtracted from `durationMs`, TTFB, route averages, and Overview percentiles. In the UI, held requests show a live elapsed counter in the intercept panel, a pause marker in the duration column, and a dedicated **Held** segment in the timing waterfall.
+
 ## Current limitations
 
 - the UI HTTP parser supports `Content-Length`, `Transfer-Encoding: chunked`, `gzip`, `deflate`, and `br`

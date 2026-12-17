@@ -1279,16 +1279,35 @@ public final class ControlPlaneServer implements AutoCloseable {
         enriched.put("live", live);
         Object startedAt = summary.get("startedAt");
         Object endedAt = summary.get("endedAt");
+        Long totalHeldMs = sumHeldMs(requestRows);
+        Object latestHeld = latestRequest != null ? latestRequest.get("heldMs") : summary.get("heldMs");
+        Long heldMs = latestHeld instanceof Number number ? number.longValue() : totalHeldMs;
+        enriched.put("heldMs", heldMs);
         if (startedAt instanceof Instant start) {
             Instant effectiveEnd = endedAt instanceof Instant end ? end : responseTimestamp(latestRequest);
             if (effectiveEnd != null && !effectiveEnd.isBefore(start)) {
-                enriched.put("durationMs", Duration.between(start, effectiveEnd).toMillis());
+                long rawDuration = Duration.between(start, effectiveEnd).toMillis();
+                long holdToSubtract = totalHeldMs != null ? totalHeldMs : (heldMs != null ? heldMs : 0L);
+                enriched.put("durationMs", holdToSubtract > 0 ? Math.max(0L, rawDuration - holdToSubtract) : rawDuration);
             }
         }
         if (latestRequest != null && latestRequest.get("responseSizeBytes") instanceof Number number) {
             enriched.put("responseSizeBytes", number.longValue());
         }
         return enriched;
+    }
+
+    private static Long sumHeldMs(List<Map<String, Object>> requestRows) {
+        long total = 0L;
+        boolean any = false;
+        for (Map<String, Object> row : requestRows) {
+            Object value = row.get("heldMs");
+            if (value instanceof Number number) {
+                total += Math.max(0L, number.longValue());
+                any = true;
+            }
+        }
+        return any ? total : null;
     }
 
     private static Map<String, Object> latestRequestRow(List<Map<String, Object>> requestRows) {

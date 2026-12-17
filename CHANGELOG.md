@@ -33,6 +33,7 @@
 
 ### Bug fixes
 
+- **Intercept hold time no longer inflates latency metrics** — time a request spends paused by the interceptor is now stored separately (`held_ms`, schema v14) and exposed as `heldMs` in request rows and session summaries (`null` when not held). `durationMs`, TTFB, route averages and Overview percentiles exclude the hold, the timing waterfall renders a separate `Held` segment, the request table marks held durations with a pause icon and tooltip, and the intercept panel shows a live `Held for N s` counter
 - **The Overview no longer marks a route Failing over a handful of requests** — a route needs at least 20 requests in the window before it can be marked `failing`; with fewer it is at most `degraded`. Before, one 500 out of two requests turned the route red
 - **Arrow keys work right after clicking a request** — a click moved focus to the page instead of the row, so ↑ and ↓ did nothing until you tabbed back into the table
 - **Clearing the filters clears their message** — the detail kept saying the selected request was hidden by the filters after they were cleared

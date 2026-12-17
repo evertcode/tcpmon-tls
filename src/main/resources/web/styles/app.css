@@ -636,6 +636,7 @@ button.action-edit {
 .wf-bar-tls-in  { background: var(--accent); opacity: .75; }
 .wf-bar-tls-out { background: var(--ok); }
 .wf-bar-connect { background: var(--ok); }
+.wf-bar-held    { background: var(--text-muted); opacity: .45; }
 .wf-bar-wait    { background: var(--warn); }
 .wf-bar-dl      { background: var(--route); }
 .wf-bar-total   { background: var(--border-strong); }
@@ -1413,6 +1414,26 @@ pre {
 }
 .intercept-item:last-child {
   border-bottom: none;
+}
+.intercept-item-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+.intercept-held-timer {
+  font-variant-numeric: tabular-nums;
+}
+.held-marker {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 6px;
+  color: var(--text-muted);
+  vertical-align: middle;
+}
+.held-marker .icon {
+  width: 12px;
+  height: 12px;
 }
 .timeline {
   display: flex;

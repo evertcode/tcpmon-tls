@@ -51,7 +51,7 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 13;
+    private static final int SCHEMA_VERSION = 14;
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT");
 
@@ -73,7 +73,11 @@ public final class SessionStore implements AutoCloseable {
             Direction direction,
             int size,
             byte[] bytes,
-            boolean mocked) {
+            boolean mocked,
+            String pendingId) {
+        public PayloadChunk(Instant timestamp, Direction direction, int size, byte[] bytes, boolean mocked) {
+            this(timestamp, direction, size, bytes, mocked, null);
+        }
     }
 
     public SessionStore(Path rootDir, ObjectMapper objectMapper) throws IOException {
@@ -175,7 +179,9 @@ public final class SessionStore implements AutoCloseable {
         Instant timestamp = Instant.now();
         SessionEvent event = new SessionEvent(nextEventId(), type, timestamp, null, 0, null, null, null, null, details);
         insertEvent(sessionId, event, null);
-        if (!"PENDING_RELEASED".equals(type) && !"PENDING_DROPPED".equals(type)) {
+        if ("PENDING_RELEASED".equals(type) || "PENDING_DROPPED".equals(type)) {
+            rebuildExchangeSummaries(sessionId);
+        } else {
             publishChange(new SessionChangeEvent("session-updated", sessionId, routeIdForSession(sessionId), timestamp, type));
         }
     }
@@ -305,6 +311,10 @@ public final class SessionStore implements AutoCloseable {
                      where x.session_id = s.session_id order by x.exchange_index desc limit 1) as latest_ended_at,
                     (select x.response_size_bytes from session_exchanges x
                      where x.session_id = s.session_id order by x.exchange_index desc limit 1) as latest_response_size_bytes,
+                    (select x.held_ms from session_exchanges x
+                     where x.session_id = s.session_id order by x.exchange_index desc limit 1) as latest_held_ms,
+                    (select sum(x.held_ms) from session_exchanges x
+                     where x.session_id = s.session_id and x.held_ms is not null) as total_held_ms,
                     (select count(*) from session_exchanges x
                      where x.session_id = s.session_id and x.status = 'OPEN') as open_exchange_count
                 from sessions s
@@ -332,10 +342,17 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("requestPath", emptyIfNull(resultSet.getString("latest_request_path")));
                 payload.put("responseStatusCode", emptyIfNull(resultSet.getString("latest_response_status_code")));
                 payload.put("live", live);
+                long latestHeld = resultSet.getLong("latest_held_ms");
+                Long latestHeldMs = resultSet.wasNull() ? null : latestHeld;
+                payload.put("heldMs", latestHeldMs);
+                long totalHeld = resultSet.getLong("total_held_ms");
+                Long totalHeldMs = resultSet.wasNull() ? null : totalHeld;
                 Instant sessionStart = parseInstant(resultSet.getString("started_at"));
                 Instant latestEnd = parseInstant(resultSet.getString("latest_ended_at"));
                 if (sessionStart != null && latestEnd != null && !latestEnd.isBefore(sessionStart)) {
-                    payload.put("durationMs", java.time.Duration.between(sessionStart, latestEnd).toMillis());
+                    long rawDuration = java.time.Duration.between(sessionStart, latestEnd).toMillis();
+                    long holdToSubtract = totalHeldMs != null ? totalHeldMs : (latestHeldMs != null ? latestHeldMs : 0L);
+                    payload.put("durationMs", holdToSubtract > 0 ? Math.max(0L, rawDuration - holdToSubtract) : rawDuration);
                 }
                 long responseSize = resultSet.getLong("latest_response_size_bytes");
                 if (!resultSet.wasNull()) {
@@ -398,6 +415,7 @@ public final class SessionStore implements AutoCloseable {
                     e.request_size_bytes,
                     e.response_size_bytes,
                     e.duration_ms,
+                    e.held_ms,
                     e.status as exchange_status,
                     e.mocked,
                     s.status as session_status,
@@ -655,7 +673,8 @@ public final class SessionStore implements AutoCloseable {
                     direction,
                     size,
                     payload_bytes,
-                    details_json
+                    details_json,
+                    pending_id
                 from session_events
                 where session_id = ?
                   and type = 'PAYLOAD'
@@ -674,7 +693,8 @@ public final class SessionStore implements AutoCloseable {
                                 Direction.valueOf(direction),
                                 resultSet.getInt("size"),
                                 bytes,
-                                mocked));
+                                mocked,
+                                resultSet.getString("pending_id")));
                     }
                 }
                 return chunks;
@@ -699,6 +719,7 @@ public final class SessionStore implements AutoCloseable {
                     e.request_size_bytes,
                     e.response_size_bytes,
                     e.duration_ms,
+                    e.held_ms,
                     e.status as exchange_status,
                     s.status as session_status,
                     s.client_address,
@@ -734,6 +755,8 @@ public final class SessionStore implements AutoCloseable {
                 if (!resultSet.wasNull()) {
                     row.put("durationMs", durationMs);
                 }
+                long heldMs = resultSet.getLong("held_ms");
+                row.put("heldMs", resultSet.wasNull() ? null : heldMs);
                 long responseSize = resultSet.getLong("response_size_bytes");
                 if (!resultSet.wasNull()) {
                     row.put("responseSizeBytes", responseSize);
@@ -861,6 +884,10 @@ public final class SessionStore implements AutoCloseable {
         if (currentVersion < 13) {
             migrateToVersion13();
             currentVersion = 13;
+        }
+        if (currentVersion < 14) {
+            migrateToVersion14();
+            currentVersion = 14;
         }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
@@ -1062,6 +1089,28 @@ public final class SessionStore implements AutoCloseable {
         writeSchemaVersion(13);
     }
 
+    private void migrateToVersion14() throws SQLException {
+        try (Statement st = connection.createStatement()) {
+            st.execute("ALTER TABLE session_exchanges ADD COLUMN held_ms INTEGER");
+        } catch (SQLException ignored) {
+            // column already exists
+        }
+        List<String> sessionIds = new ArrayList<>();
+        try (Statement select = connection.createStatement();
+             ResultSet rs = select.executeQuery("""
+                     select distinct session_id
+                     from session_exchanges
+                     """)) {
+            while (rs.next()) {
+                sessionIds.add(rs.getString("session_id"));
+            }
+        }
+        for (String sessionId : sessionIds) {
+            rebuildExchangeSummaries(sessionId);
+        }
+        writeSchemaVersion(14);
+    }
+
     private void migrateToVersion12() throws SQLException {
         try (Statement st = connection.createStatement()) {
             st.execute("ALTER TABLE routes ADD COLUMN mock_rules_json TEXT");
@@ -1189,8 +1238,42 @@ public final class SessionStore implements AutoCloseable {
         }
     }
 
+    public static Map<String, Long> holdDurations(List<SessionEvent> events) {
+        Map<String, Instant> arrivals = new LinkedHashMap<>();
+        Map<String, Long> durations = new LinkedHashMap<>();
+        if (events == null || events.isEmpty()) {
+            return durations;
+        }
+        for (SessionEvent event : events) {
+            if (event == null || event.timestamp() == null) {
+                continue;
+            }
+            if ("PAYLOAD".equals(event.type()) && event.pendingId() != null && !event.pendingId().isBlank()) {
+                arrivals.putIfAbsent(event.pendingId(), event.timestamp());
+            } else if ("PENDING_RELEASED".equals(event.type()) || "PENDING_DROPPED".equals(event.type())) {
+                String pendingId = null;
+                if (event.details() != null && event.details().get("pendingId") != null) {
+                    pendingId = String.valueOf(event.details().get("pendingId"));
+                } else if (event.pendingId() != null && !event.pendingId().isBlank()) {
+                    pendingId = event.pendingId();
+                }
+                if (pendingId != null && !pendingId.isBlank()) {
+                    Instant arrival = arrivals.get(pendingId);
+                    if (arrival != null) {
+                        long ms = Math.max(0L, java.time.Duration.between(arrival, event.timestamp()).toMillis());
+                        durations.put(pendingId, ms);
+                    }
+                }
+            }
+        }
+        return durations;
+    }
+
     private void rebuildExchangeSummaries(String sessionId) {
         String routeId = routeIdForSession(sessionId);
+        boolean sessionOpen = isSessionOpen(sessionId);
+        List<SessionEvent> events = loadEvents(sessionId);
+        Map<String, Long> holdDurations = holdDurations(events);
         List<PayloadChunk> chunks = payloadChunks(sessionId);
         List<PayloadMessageSummary> requests = summarizePayloadMessages(chunks, Direction.CLIENT_TO_TARGET);
         List<PayloadMessageSummary> responses = summarizePayloadMessages(chunks, Direction.TARGET_TO_CLIENT);
@@ -1209,8 +1292,9 @@ public final class SessionStore implements AutoCloseable {
                          response_size_bytes,
                          duration_ms,
                          status,
-                         mocked
-                     ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                         mocked,
+                         held_ms
+                     ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                      """)) {
             delete.setString(1, sessionId);
             delete.executeUpdate();
@@ -1218,7 +1302,8 @@ public final class SessionStore implements AutoCloseable {
             for (int index = 0; index < requests.size(); index++) {
                 PayloadMessageSummary request = requests.get(index);
                 PayloadMessageSummary response = index < responses.size() ? responses.get(index) : null;
-                Long durationMs = requestDuration(request, response);
+                Long heldMs = request.pendingId() != null ? holdDurations.get(request.pendingId()) : null;
+                Long durationMs = requestDuration(request, response, heldMs);
                 insert.setString(1, sessionId);
                 insert.setString(2, routeId);
                 insert.setInt(3, index);
@@ -1231,7 +1316,7 @@ public final class SessionStore implements AutoCloseable {
                 if (response == null) {
                     insert.setNull(10, Types.INTEGER);
                     insert.setNull(11, Types.INTEGER);
-                    insert.setString(12, "OPEN");
+                    insert.setString(12, sessionOpen ? "OPEN" : "CLOSED");
                 } else {
                     insert.setInt(10, response.size());
                     if (durationMs == null) {
@@ -1242,10 +1327,26 @@ public final class SessionStore implements AutoCloseable {
                     insert.setString(12, "COMPLETE");
                 }
                 insert.setBoolean(13, response != null && response.mocked());
+                if (heldMs == null) {
+                    insert.setNull(14, Types.INTEGER);
+                } else {
+                    insert.setLong(14, heldMs);
+                }
                 insert.executeUpdate();
             }
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to rebuild exchange summaries for session " + sessionId, exception);
+        }
+    }
+
+    private boolean isSessionOpen(String sessionId) {
+        try (PreparedStatement statement = connection.prepareStatement("select status from sessions where session_id = ?")) {
+            statement.setString(1, sessionId);
+            try (ResultSet rs = statement.executeQuery()) {
+                return rs.next() && "OPEN".equalsIgnoreCase(rs.getString("status"));
+            }
+        } catch (SQLException exception) {
+            return true;
         }
     }
 
@@ -1302,8 +1403,10 @@ public final class SessionStore implements AutoCloseable {
         List<Integer> chunkOffsets = new ArrayList<>();
         List<Instant> chunkTimestamps = new ArrayList<>();
         List<Boolean> chunkMocked = new ArrayList<>();
+        List<String> chunkPendingIds = new ArrayList<>();
         Instant latestTimestamp = null;
         boolean anyMocked = false;
+        String firstPendingId = null;
 
         for (PayloadChunk chunk : chunks) {
             if (chunk.direction() != direction) {
@@ -1312,9 +1415,13 @@ public final class SessionStore implements AutoCloseable {
             chunkOffsets.add(buffer.size());
             chunkTimestamps.add(chunk.timestamp());
             chunkMocked.add(chunk.mocked());
+            chunkPendingIds.add(chunk.pendingId());
             buffer.writeBytes(chunk.bytes());
             latestTimestamp = chunk.timestamp();
             anyMocked = anyMocked || chunk.mocked();
+            if (firstPendingId == null && chunk.pendingId() != null && !chunk.pendingId().isBlank()) {
+                firstPendingId = chunk.pendingId();
+            }
         }
 
         if (latestTimestamp == null) {
@@ -1324,7 +1431,7 @@ public final class SessionStore implements AutoCloseable {
         byte[] payload = buffer.toByteArray();
         List<byte[]> messages = splitHttpMessages(payload);
         if (messages.size() <= 1) {
-            return List.of(parsePayloadSummary(payload, latestTimestamp, anyMocked));
+            return List.of(parsePayloadSummary(payload, latestTimestamp, anyMocked, firstPendingId));
         }
 
         int messageOffset = 0;
@@ -1332,7 +1439,8 @@ public final class SessionStore implements AutoCloseable {
         for (byte[] message : messages) {
             Instant timestamp = timestampAtOffset(messageOffset, chunkOffsets, chunkTimestamps, latestTimestamp);
             boolean mocked = mockedAtOffset(messageOffset, chunkOffsets, chunkMocked);
-            summaries.add(parsePayloadSummary(message, timestamp, mocked));
+            String pendingId = pendingIdAtOffset(messageOffset, chunkOffsets, chunkPendingIds);
+            summaries.add(parsePayloadSummary(message, timestamp, mocked, pendingId));
             messageOffset += message.length;
         }
         return summaries;
@@ -1460,7 +1568,7 @@ public final class SessionStore implements AutoCloseable {
         return HTTP_METHODS.contains(startLine.substring(0, separator));
     }
 
-    private static PayloadMessageSummary parsePayloadSummary(byte[] payload, Instant timestamp, boolean mocked) {
+    private static PayloadMessageSummary parsePayloadSummary(byte[] payload, Instant timestamp, boolean mocked, String pendingId) {
         int lineEnd = indexOf(payload, 0, "\r\n".getBytes(StandardCharsets.ISO_8859_1));
         if (lineEnd < 0) {
             lineEnd = indexOf(payload, 0, "\n".getBytes(StandardCharsets.ISO_8859_1));
@@ -1484,7 +1592,7 @@ public final class SessionStore implements AutoCloseable {
             }
         }
 
-        return new PayloadMessageSummary(timestamp, payload.length, requestMethod, requestPath, responseStatusCode, mocked);
+        return new PayloadMessageSummary(timestamp, payload.length, requestMethod, requestPath, responseStatusCode, mocked, pendingId);
     }
 
     private static Instant timestampAtOffset(int offset, List<Integer> chunkOffsets, List<Instant> chunkTimestamps, Instant fallback) {
@@ -1511,12 +1619,28 @@ public final class SessionStore implements AutoCloseable {
         return result;
     }
 
-    private static Long requestDuration(PayloadMessageSummary request, PayloadMessageSummary response) {
+    private static String pendingIdAtOffset(int offset, List<Integer> chunkOffsets, List<String> chunkPendingIds) {
+        String result = null;
+        for (int index = 0; index < chunkOffsets.size(); index++) {
+            if (chunkOffsets.get(index) <= offset) {
+                result = chunkPendingIds.get(index);
+            } else {
+                break;
+            }
+        }
+        return result;
+    }
+
+    private static Long requestDuration(PayloadMessageSummary request, PayloadMessageSummary response, Long heldMs) {
         if (request == null || response == null || request.timestamp() == null || response.timestamp() == null
                 || response.timestamp().isBefore(request.timestamp())) {
             return null;
         }
-        return java.time.Duration.between(request.timestamp(), response.timestamp()).toMillis();
+        long rawMs = java.time.Duration.between(request.timestamp(), response.timestamp()).toMillis();
+        if (heldMs == null || heldMs <= 0) {
+            return rawMs;
+        }
+        return Math.max(0L, rawMs - heldMs);
     }
 
     private static void setInstant(PreparedStatement statement, int index, Instant value) throws SQLException {
@@ -1550,7 +1674,8 @@ public final class SessionStore implements AutoCloseable {
             String requestMethod,
             String requestPath,
             String responseStatusCode,
-            boolean mocked) {
+            boolean mocked,
+            String pendingId) {
     }
 
     private Map<String, Object> mapRequestRow(ResultSet rs) throws SQLException {
@@ -1574,6 +1699,8 @@ public final class SessionStore implements AutoCloseable {
         if (!rs.wasNull()) {
             row.put("durationMs", durationMs);
         }
+        long heldMs = rs.getLong("held_ms");
+        row.put("heldMs", rs.wasNull() ? null : heldMs);
         long responseSize = rs.getLong("response_size_bytes");
         if (!rs.wasNull()) {
             row.put("responseSizeBytes", responseSize);

@@ -99,6 +99,55 @@ function buildTlsPanel(data) {
   return details;
 }
 
+let interceptHoldTimerId = null;
+
+function clearInterceptHoldTimer() {
+  if (interceptHoldTimerId !== null) {
+    clearInterval(interceptHoldTimerId);
+    interceptHoldTimerId = null;
+  }
+}
+
+function holdIntervalFromEvents(events) {
+  if (!Array.isArray(events)) return null;
+  const arrivals = new Map();
+  let firstStart = null;
+  let lastEnd = null;
+  let totalMs = 0;
+  for (const event of events) {
+    if (!event || !event.timestamp) continue;
+    const ts = new Date(event.timestamp).getTime();
+    if (Number.isNaN(ts)) continue;
+    if (event.type === 'PAYLOAD' && event.pendingId) {
+      if (!arrivals.has(event.pendingId)) {
+        arrivals.set(event.pendingId, ts);
+      }
+    } else if (event.type === 'PENDING_RELEASED' || event.type === 'PENDING_DROPPED') {
+      const pendingId = (event.details && event.details.pendingId) || event.pendingId;
+      if (pendingId && arrivals.has(pendingId)) {
+        const arrival = arrivals.get(pendingId);
+        const dur = Math.max(0, ts - arrival);
+        totalMs += dur;
+        if (firstStart === null || arrival < firstStart) firstStart = arrival;
+        if (lastEnd === null || ts > lastEnd) lastEnd = ts;
+      }
+    }
+  }
+  return totalMs > 0 ? { start: firstStart, end: lastEnd, durationMs: totalMs } : null;
+}
+
+function heldMsFromEvents(events) {
+  const interval = holdIntervalFromEvents(events);
+  return interval ? interval.durationMs : 0;
+}
+
+function formatHeldElapsed(timestamp, nowMs = Date.now()) {
+  const started = timestamp ? new Date(timestamp).getTime() : NaN;
+  if (Number.isNaN(started)) return 'Held for 0 s';
+  const seconds = Math.max(0, Math.floor((nowMs - started) / 1000));
+  return `Held for ${seconds} s`;
+}
+
 function calcTtfb(events) {
   if (!Array.isArray(events)) return null;
   const firstReq = events.find(e => e.type === 'PAYLOAD' && isClientToTarget(e.direction));
@@ -107,7 +156,8 @@ function calcTtfb(events) {
   const t1 = new Date(firstReq.timestamp).getTime();
   const t2 = new Date(firstRes.timestamp).getTime();
   if (isNaN(t1) || isNaN(t2) || t2 < t1) return null;
-  return t2 - t1;
+  const heldMs = heldMsFromEvents(events);
+  return Math.max(0, (t2 - t1) - heldMs);
 }
 
 function buildTlsColumn(label, tls) {
@@ -636,10 +686,12 @@ function renderWaterfall(data) {
     const evs = events.filter(e => e.type === 'PAYLOAD' && matchDirection(e.direction));
     return evs.length ? new Date(evs[evs.length - 1].timestamp).getTime() : null;
   }
-  function fmtMs(ta, tb) {
-    const d = tb - ta;
+  function fmtDur(d) {
     if (d < 1) return '< 1 ms';
     return d < 1000 ? d + ' ms' : (d / 1000).toFixed(2) + ' s';
+  }
+  function fmtMs(ta, tb) {
+    return fmtDur(tb - ta);
   }
   const t0 = data.startedAt ? new Date(data.startedAt).getTime() : firstTs('CLIENT_CONNECTED');
   const tClientConn = firstTs('CLIENT_CONNECTED');
@@ -650,6 +702,8 @@ function renderWaterfall(data) {
   const tFirstRes = firstPayloadTs(isTargetToClient);
   const tLastRes = lastPayloadTs(isTargetToClient);
   const tEnd = data.endedAt ? new Date(data.endedAt).getTime() : tLastRes || firstTs('CLIENT_CLOSED');
+  const hold = holdIntervalFromEvents(events);
+  const heldMs = hold ? hold.durationMs : 0;
   if (!t0 || !tEnd || tEnd <= t0) {
     return '<div class="wf-empty">Timing data not available for this session.</div>';
   }
@@ -677,8 +731,13 @@ function renderWaterfall(data) {
     const cls = tTlsOut ? 'wf-bar-tls-out' : 'wf-bar-connect';
     rows.push(wfRow(label, wfBar(pct(connStart), wpct(connStart, connEnd), cls), fmtMs(connStart, connEnd)));
   }
+  if (hold && hold.durationMs > 0) {
+    rows.push(wfRow('Held', wfBar(pct(hold.start), wpct(hold.start, hold.end), 'wf-bar-held'), fmtDur(hold.durationMs)));
+  }
   if (tFirstReq && tFirstRes && tFirstRes > tFirstReq) {
-    rows.push(wfRow('Wait (TTFB)', wfBar(pct(tFirstReq), wpct(tFirstReq, tFirstRes), 'wf-bar-wait'), fmtMs(tFirstReq, tFirstRes)));
+    const waitStart = (hold && hold.end > tFirstReq && hold.end <= tFirstRes) ? hold.end : tFirstReq;
+    const waitMs = Math.max(0, (tFirstRes - tFirstReq) - heldMs);
+    rows.push(wfRow('Wait (TTFB)', wfBar(pct(waitStart), wpct(waitStart, tFirstRes), 'wf-bar-wait'), fmtDur(waitMs)));
   }
   if (tFirstRes && tLastRes && tLastRes > tFirstRes) {
     rows.push(wfRow('Download', wfBar(pct(tFirstRes), wpct(tFirstRes, tLastRes), 'wf-bar-dl'), fmtMs(tFirstRes, tLastRes)));
@@ -686,7 +745,8 @@ function renderWaterfall(data) {
   if (!rows.length) {
     return '<div class="wf-empty">Not enough events to calculate timing breakdown.</div>';
   }
-  const totalRow = wfRow('Total', wfBar('0', '100', 'wf-bar-total'), fmtMs(t0, tEnd), ' wf-row-total');
+  const netTotalMs = Math.max(0, (tEnd - t0) - heldMs);
+  const totalRow = wfRow('Total', wfBar('0', '100', 'wf-bar-total'), fmtDur(netTotalMs), ' wf-row-total');
   return '<div class="waterfall">' + rows.join('') + '<div class="wf-sep"></div>' + totalRow + '</div>';
 }
 
@@ -714,8 +774,10 @@ function renderEventsAndEditor(data) {
   const events = data.events || [];
   const startMs = data.startedAt ? new Date(data.startedAt).getTime() : null;
   const endMs = data.endedAt ? new Date(data.endedAt).getTime() : null;
-  const durLabel = (startMs && endMs && endMs > startMs)
-    ? ' \u00b7 ' + (endMs - startMs < 1000 ? (endMs - startMs) + ' ms' : ((endMs - startMs) / 1000).toFixed(2) + ' s')
+  const heldMs = heldMsFromEvents(events);
+  const netDurMs = (startMs && endMs && endMs > startMs) ? Math.max(0, (endMs - startMs) - heldMs) : null;
+  const durLabel = netDurMs != null
+    ? ' \u00b7 ' + (netDurMs < 1000 ? netDurMs + ' ms' : (netDurMs / 1000).toFixed(2) + ' s')
     : '';
   const container = document.getElementById('events-and-editor');
   const details = document.createElement('details');
@@ -750,6 +812,7 @@ function renderEventsAndEditor(data) {
  * instead of at the bottom of the Timing card. The edit form opens in the same place.
  */
 function renderInterceptPanel(data) {
+  clearInterceptHoldTimer();
   const container = document.getElementById('exchange-intercept');
   if (!container) return;
   const pendingEvents = livePendingEvents(data);
@@ -766,7 +829,18 @@ function renderInterceptPanel(data) {
     && container.contains(previousEditor);
   const editor = keepEditor ? previousEditor : document.createElement('div');
   editor.id = 'editor';
-  container.replaceChildren(buildInterceptPanel(pendingEvents), editor);
+  const panel = buildInterceptPanel(pendingEvents);
+  container.replaceChildren(panel, editor);
+  interceptHoldTimerId = setInterval(() => {
+    const timers = container.querySelectorAll('.intercept-held-timer');
+    if (!timers.length) {
+      clearInterceptHoldTimer();
+      return;
+    }
+    for (const timer of timers) {
+      timer.textContent = formatHeldElapsed(timer.dataset.heldSince);
+    }
+  }, 1000);
 }
 
 function buildInterceptPanel(pendingEvents) {
@@ -832,12 +906,22 @@ function buildInterceptItem(event, preview) {
   previewEl.textContent = preview;
   top.appendChild(previewEl);
 
+  const meta = document.createElement('span');
+  meta.className = 'intercept-item-meta';
+
+  const heldTimer = document.createElement('span');
+  heldTimer.className = 'muted intercept-held-timer';
+  heldTimer.dataset.heldSince = event.timestamp || '';
+  heldTimer.textContent = formatHeldElapsed(event.timestamp);
+  meta.appendChild(heldTimer);
+
   if (event.size) {
     const size = document.createElement('span');
     size.className = 'muted';
     size.textContent = `${event.size} B`;
-    top.appendChild(size);
+    meta.appendChild(size);
   }
+  top.appendChild(meta);
 
   const actions = document.createElement('div');
   actions.className = 'intercept-actions';
@@ -1116,6 +1200,7 @@ function restoreEventsScroll() {
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  clearInterceptHoldTimer();
   setState('activePendingIds', []);
   document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren(buildEmptyState(message, hint));
@@ -1123,6 +1208,7 @@ function renderDetailEmpty(message, hint = 'Select a route and captured request 
 }
 
 function renderEmptyState(message) {
+  clearInterceptHoldTimer();
   document.getElementById('status-banner').replaceChildren();
 
   document.getElementById('route-header').replaceChildren(

@@ -684,7 +684,64 @@ class ControlPlaneServerTest {
         }
     }
 
+    @Test
+    void requestRowsExposeHeldMs(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String heldSession = store.openSession("route-a", "client", "listener", "target");
+            byte[] req = "GET /held HTTP/1.1\r\nHost: example.com\r\n\r\n".getBytes();
+            byte[] res = "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nOK".getBytes();
+            var pending = store.addPending(heldSession, Direction.CLIENT_TO_TARGET, req, ignored -> { });
+            store.recordPayload(heldSession, Direction.CLIENT_TO_TARGET, req, pending.pendingId(), Map.of());
+            Thread.sleep(25);
+            store.releasePending(pending.pendingId(), null);
+            long deadline = System.currentTimeMillis() + 2000;
+            while (System.currentTimeMillis() < deadline) {
+                var rows = store.listRequestRows();
+                if (!rows.isEmpty() && rows.getFirst().get("heldMs") != null) {
+                    break;
+                }
+                Thread.sleep(10);
+            }
+            store.recordPayload(heldSession, Direction.TARGET_TO_CLIENT, res, null, Map.of());
+            store.closeSession(heldSession, "CLOSED");
+
+            recordExchange(store, "route-a", "GET /plain", "200 OK");
+
+            var response = api.get("/api/requests?routeId=route-a");
+            assertEquals(200, response.statusCode());
+            Map<String, Object> body = JsonSupport.objectMapper().readValue(
+                    response.body(), new com.fasterxml.jackson.core.type.TypeReference<>() { });
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> requests = (List<Map<String, Object>>) body.get("requests");
+            Map<String, Object> heldRow = requests.stream()
+                    .filter(r -> "/held".equals(r.get("requestPath")))
+                    .findFirst().orElseThrow();
+            Map<String, Object> plainRow = requests.stream()
+                    .filter(r -> "/plain".equals(r.get("requestPath")))
+                    .findFirst().orElseThrow();
+
+            org.junit.jupiter.api.Assertions.assertNotNull(heldRow.get("heldMs"));
+            assertTrue(((Number) heldRow.get("heldMs")).longValue() >= 20L);
+            assertTrue(plainRow.containsKey("heldMs"));
+            assertNull(plainRow.get("heldMs"));
+
+            var sessionsResponse = api.get("/api/sessions");
+            assertEquals(200, sessionsResponse.statusCode());
+            Map<String, Object> sessionsBody = JsonSupport.objectMapper().readValue(
+                    sessionsResponse.body(), new com.fasterxml.jackson.core.type.TypeReference<>() { });
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> sessions = (List<Map<String, Object>>) sessionsBody.get("sessions");
+            Map<String, Object> heldSessionSummary = sessions.stream()
+                    .filter(s -> heldSession.equals(s.get("sessionId")))
+                    .findFirst().orElseThrow();
+            org.junit.jupiter.api.Assertions.assertNotNull(heldSessionSummary.get("heldMs"));
+            assertTrue(((Number) heldSessionSummary.get("heldMs")).longValue() >= 20L);
+        });
+    }
+
     private interface ApiClient {
+        java.net.http.HttpResponse<String> get(String path) throws Exception;
+
         java.net.http.HttpResponse<String> put(String path, String body) throws Exception;
 
         java.net.http.HttpResponse<String> post(String path, String body) throws Exception;
@@ -716,6 +773,13 @@ class ControlPlaneServerTest {
                 java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
                 String base = "http://127.0.0.1:" + port;
                 ApiClient api = new ApiClient() {
+                    @Override
+                    public java.net.http.HttpResponse<String> get(String path) throws Exception {
+                        return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))
+                                        .GET().build(),
+                                java.net.http.HttpResponse.BodyHandlers.ofString());
+                    }
+
                     @Override
                     public java.net.http.HttpResponse<String> put(String path, String body) throws Exception {
                         return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))

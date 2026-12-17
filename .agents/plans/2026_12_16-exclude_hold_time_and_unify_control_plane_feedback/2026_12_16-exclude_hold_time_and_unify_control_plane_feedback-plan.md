@@ -9,6 +9,16 @@ created_by:
     name: "Claude Opus"
     version: "5.5"
     reasoning_effort: "low"
+
+implemented_by:
+  tool: "Antigravity"
+  model:
+    name: "Gemini"
+    version: "4"
+    reasoning_effort: "medium"
+
+last_implementation_at: "2026-12-17T02:48:25Z"
+has_completed_all_phases: "false"
 ---
 
 # Exclude hold time and unify control plane feedback
@@ -81,19 +91,19 @@ Close the issues from the third Impeccable critique (27/40).
 
 **To-do**
 
-- [ ] Add `migrateToVersion14` and the `held_ms` column, rebuilding existing exchange summaries.
-- [ ] Implement `holdDurations` and store `held_ms` in `rebuildExchangeSummaries`.
-- [ ] Change `requestDuration` to subtract the hold.
-- [ ] Expose `heldMs` in request rows and session list items, and subtract it in `summarizeSession`.
-- [ ] Add `heldMsFromEvents` and make `calcTtfb` and `renderWaterfall` exclude the hold, with a "Held" waterfall row.
-- [ ] Mark held requests in `buildDurationCell` with the pause icon and its title.
-- [ ] Add the live "Held for N s" counter to the intercept panel, cleared when the panel unmounts.
-- [ ] Add SessionStoreTest cases `excludesHoldTimeFromExchangeDuration`, `recordsHeldMsForAReleasedRequest` and `migratesToVersion14AddingHeldMs`.
-- [ ] Add ControlPlaneServerTest case `requestRowsExposeHeldMs`.
-- [ ] Add web tests `heldMsFromEvents measures release minus arrival`, `calcTtfb excludes hold time`, `waterfall shows a held segment`, `duration cell marks held requests` and `intercept panel shows how long the request has been held`.
-- [ ] Document `heldMs` in the README and add a CHANGELOG entry.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and wait for approval before continuing with the next phase.
+- [x] Add `migrateToVersion14` and the `held_ms` column, rebuilding existing exchange summaries.
+- [x] Implement `holdDurations` and store `held_ms` in `rebuildExchangeSummaries`.
+- [x] Change `requestDuration` to subtract the hold.
+- [x] Expose `heldMs` in request rows and session list items, and subtract it in `summarizeSession`.
+- [x] Add `heldMsFromEvents` and make `calcTtfb` and `renderWaterfall` exclude the hold, with a "Held" waterfall row.
+- [x] Mark held requests in `buildDurationCell` with the pause icon and its title.
+- [x] Add the live "Held for N s" counter to the intercept panel, cleared when the panel unmounts.
+- [x] Add SessionStoreTest cases `excludesHoldTimeFromExchangeDuration`, `recordsHeldMsForAReleasedRequest` and `migratesToVersion14AddingHeldMs`.
+- [x] Add ControlPlaneServerTest case `requestRowsExposeHeldMs`.
+- [x] Add web tests `heldMsFromEvents measures release minus arrival`, `calcTtfb excludes hold time`, `waterfall shows a held segment`, `duration cell marks held requests` and `intercept panel shows how long the request has been held`.
+- [x] Document `heldMs` in the README and add a CHANGELOG entry.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and wait for approval before continuing with the next phase.
 
 ### Phase 2: Replay in the exchange header and consistent wording
 
@@ -143,6 +153,6 @@ Close the issues from the third Impeccable critique (27/40).
 
 ## ⏭️ Next step
 
-Implement Phase 1: Hold time excluded from metrics and shown on its own.
+Implement Phase 2: Replay in the exchange header and consistent wording.
 
-Plan powered by [Codely](https://codely.com) 🐢 💨
+Hold time clocked and tamed thanks to [Codely](https://codely.com) AI tooling. ⏱️ 🐢 💨
