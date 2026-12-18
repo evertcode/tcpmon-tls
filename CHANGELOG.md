@@ -28,6 +28,7 @@
 ### Bug fixes
 
 - **Released intercepts no longer race the idle timeout** — forwarding a held payload could let the next idle check close the client connection before the upstream response arrived
+- **The routes view shows again on screens 1180 px wide or narrower** — since 0.6.16 a misplaced CSS selector hid the whole route list, request table and exchange detail on tablets and phones
 - **WebSocket traffic is no longer parsed as HTTP** — bytes after the upgrade used to be stored as payloads of the `101` exchange
 - **Documentation matches the server** — the README no longer promises a `?token=` query parameter on `/api/events` (use the session cookie or the `Authorization` header) or an `X-XSS-Protection` header, and now lists the security headers actually sent
 - **CI runs the proxy integration tests** — the build and release workflows run `mvn verify`, so the tests that drive a real proxy over sockets (TLS, interception, timeouts, WebSocket) gate every change

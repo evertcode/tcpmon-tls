@@ -1617,11 +1617,11 @@ pre {
   background: var(--surface);
 }
 @media (max-width: 1180px) {
-  .layout,
   .payloads-layout-bar {
     display: none;
   }
 
+  .layout,
   .payload-grid {
     grid-template-columns: 1fr;
   }
