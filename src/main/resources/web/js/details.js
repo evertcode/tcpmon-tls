@@ -285,9 +285,19 @@ function renderWebSocketFramesPanel() {
     panel.replaceChildren(empty);
     return;
   }
+  const filter = getState('webSocketFrameFilter') || 'all';
+  const visible = filterWebSocketFrames(frames, filter);
   const list = document.createElement('div');
   list.className = 'ws-frames-list';
-  list.appendChild(buildWebSocketFramesTable(frames, selectedSeq));
+  list.appendChild(buildWebSocketFrameFilterChips(filter));
+  if (visible.length) {
+    list.appendChild(buildWebSocketFramesTable(visible, selectedSeq));
+  } else {
+    const none = document.createElement('p');
+    none.className = 'muted ws-frames-empty';
+    none.textContent = filter === 'control' ? 'No control frames.' : 'No data frames.';
+    list.appendChild(none);
+  }
   if (hasMore) {
     const more = document.createElement('button');
     more.type = 'button';
@@ -296,7 +306,11 @@ function renderWebSocketFramesPanel() {
     more.textContent = 'Load more frames';
     list.appendChild(more);
   }
-  const selected = frames.find(frame => frame.seq === selectedSeq) || frames[0];
+  const selected = visible.find(frame => frame.seq === selectedSeq) || visible[0];
+  if (!selected) {
+    panel.replaceChildren(list);
+    return;
+  }
   // Live updates re-render the list often: keep its scroll position, and keep the preview (and its
   // Pretty/Raw/Hex choice) while the same frame stays selected.
   const previousList = panel.querySelector('.ws-frames-list');
@@ -306,6 +320,29 @@ function renderWebSocketFramesPanel() {
     ? previousPreview
     : buildWebSocketFramePreview(selected);
   panel.replaceChildren(list, preview);
+}
+
+function buildWebSocketFrameFilterChips(activeFilter) {
+  const chips = document.createElement('div');
+  chips.className = 'segmented-control ws-frames-filter';
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Frame types');
+  for (const [value, label] of WEBSOCKET_FRAME_FILTERS) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'segmented-option';
+    chip.dataset.action = 'filter-ws-frames';
+    chip.dataset.filter = value;
+    chip.setAttribute('aria-pressed', String(value === activeFilter));
+    chip.textContent = label;
+    chips.appendChild(chip);
+  }
+  return chips;
+}
+
+function setWebSocketFrameFilter(filter) {
+  setState('webSocketFrameFilter', ['data', 'control'].includes(filter) ? filter : 'all');
+  renderWebSocketFramesPanel();
 }
 
 function buildWebSocketFramesTable(frames, selectedSeq) {
@@ -331,13 +368,14 @@ function buildWebSocketFramesTable(frames, selectedSeq) {
     const cells = [
       String(frame.seq),
       websocketDirectionLabel(frame.direction),
-      websocketFrameTypeLabel(frame.opcode),
+      websocketFrameTypeLabel(frame),
       formatBytesText(frame.length),
       formatTime(frame.timestamp)
     ];
-    for (const text of cells) {
+    for (const [index, text] of cells.entries()) {
       const td = document.createElement('td');
       td.textContent = text;
+      if (index === 2 && frame.compressed) td.appendChild(buildWebSocketCompressedTag());
       row.appendChild(td);
     }
     tbody.appendChild(row);
@@ -346,13 +384,26 @@ function buildWebSocketFramesTable(frames, selectedSeq) {
   return table;
 }
 
-/** Preview of one frame: Pretty/Raw for JSON or XML text, Text otherwise, and Hex for every frame. */
+function buildWebSocketCompressedTag() {
+  const tag = document.createElement('span');
+  tag.className = 'ws-frame-tag';
+  tag.textContent = 'compressed';
+  tag.title = 'Sent with permessage-deflate; the payload shown is inflated.';
+  return tag;
+}
+
+/**
+ * Preview of one frame: Pretty/Raw for JSON or XML text, Text otherwise, and Hex for every frame. The final
+ * fragment of a fragmented message shows the whole reassembled message.
+ */
 function buildWebSocketFramePreview(frame) {
   const preview = document.createElement('div');
   preview.className = 'payload-body ws-frame-preview';
   preview.dataset.seq = String(frame.seq);
-  const bytes = decodeBase64Bytes(frame.payloadBase64 || '');
-  const isText = Number(frame.opcode) === 1;
+  const message = frame.message || null;
+  const content = message || frame;
+  const bytes = decodeBase64Bytes(content.payloadBase64 || '');
+  const isText = Number(content.opcode) === 1;
   const text = new TextDecoder('utf-8').decode(bytes);
   const binary = !isText || isBinaryBody({ bytes });
   const decoded = { isHttp: true, headers: [], bodyText: binary ? '' : text };
@@ -367,12 +418,20 @@ function buildWebSocketFramePreview(frame) {
   label.textContent = `Frame #${frame.seq}`;
   const chip = document.createElement('span');
   chip.className = 'payload-meta-chip';
-  chip.textContent = `${websocketFrameTypeLabel(frame.opcode)} · ${formatBytesText(frame.length)}`;
+  chip.textContent = `${websocketFrameTypeLabel(frame)} · ${formatBytesText(frame.length)}`;
   title.append(label, chip);
-  if (Number(frame.storedBytes) < Number(frame.length)) {
+  if (message) {
+    const messageChip = document.createElement('span');
+    messageChip.className = 'payload-meta-chip';
+    messageChip.textContent = `${websocketFrameTypeLabel(message)} message reassembled from fragments · ${formatBytesText(message.payloadBytes)}`;
+    title.appendChild(messageChip);
+  }
+  if (frame.compressed) title.appendChild(buildWebSocketCompressedTag());
+  const payloadBytes = Number(content.payloadBytes ?? content.storedBytes);
+  if (Number(content.storedBytes) < payloadBytes) {
     const cut = document.createElement('span');
     cut.className = 'payload-meta-chip';
-    cut.textContent = `first ${formatBytesText(frame.storedBytes)} stored`;
+    cut.textContent = `first ${formatBytesText(content.storedBytes)} stored`;
     title.appendChild(cut);
   }
   head.appendChild(title);

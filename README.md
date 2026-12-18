@@ -450,11 +450,15 @@ To compare two requests, for example an original call and its replay, Cmd+click 
 
 When the target answers a request with `101 Switching Protocols` and `Upgrade: websocket`, the connection is treated as WebSocket from then on. The upgrade request and the `101` response stay in the request table as one exchange with a `WebSocket` badge; every frame after it is stored separately, with client frames unmasked. Mock rules, interception and Host rewriting only apply to the HTTP part.
 
-For those sessions the detail panel shows `Exchange` and `Frames` tabs. `Frames` lists each frame with `#`, `Direction`, `Type`, `Size` and `Time`, and adds new frames live while the connection is open. Selecting a frame shows its payload with the same `Pretty`/`Raw`/`Hex` viewer as HTTP bodies; binary frames open in `Hex`.
+For those sessions the detail panel shows `Exchange` and `Frames` tabs. `Frames` lists each frame with `#`, `Direction`, `Type`, `Size` and `Time`, and adds new frames live while the connection is open. The type is `Text`, `Binary`, `Continuation`, `Ping`, `Pong` or `Close {code} {reason}`, and the `All`, `Data` and `Control` chips filter the list. Selecting a frame shows its payload with the same `Pretty`/`Raw`/`Hex` viewer as HTTP bodies; binary and control frames open in `Hex`.
 
-Frame payloads count towards the [capture limit](#capture-limit). A frame larger than 16 MiB, or a connection using an extension such as `permessage-deflate`, stops frame capture for that direction and records a `WEBSOCKET_CAPTURE_STOPPED` event; the traffic is still forwarded.
+- **Fragmented messages:** every fragment is listed, and the final one shows the whole message reassembled from its fragments.
+- **Compression:** when the handshake negotiates `permessage-deflate`, compressed messages are inflated (with or without context takeover) and tagged `compressed`; `Size` stays the size on the wire.
+- **Frames split across TCP reads** are joined before they are stored.
 
-The frames are also available from `GET /api/sessions/{id}/ws-frames?afterSeq=N&limit=N` (`limit` defaults to 200, up to 1000). Each frame has `seq`, `direction`, `opcode`, `fin`, `length`, `storedBytes`, `payloadBase64` and `timestamp`, and `hasMore` tells whether more frames follow. The SSE stream sends a `ws-frame` event for each stored frame. Session export and import (`/api/export`) does not include frames yet.
+Frame payloads count towards the [capture limit](#capture-limit). A protocol error (for example a control frame longer than 125 bytes or a continuation without a first fragment), a frame or message larger than 16 MiB, or a payload that does not inflate stops frame capture for that direction and records a `WEBSOCKET_CAPTURE_STOPPED` event with the reason; the traffic is still forwarded.
+
+The frames are also available from `GET /api/sessions/{id}/ws-frames?afterSeq=N&limit=N` (`limit` defaults to 200, up to 1000). Each frame has `seq`, `direction`, `opcode`, `fin`, `length` (wire size), `payloadBytes`, `storedBytes`, `payloadBase64`, `compressed`, `closeCode`, `closeReason`, `message` (`opcode`, `payloadBytes`, `storedBytes`, `payloadBase64` on the final fragment of a fragmented message) and `timestamp`, and `hasMore` tells whether more frames follow. The SSE stream sends a `ws-frame` event for each stored frame. Session export and import (`/api/export`) does not include frames yet.
 
 ### Request Builder
 
@@ -686,9 +690,8 @@ Time a request spends held by the interceptor is recorded separately as `heldMs`
 
 - the UI HTTP parser supports `Content-Length`, `Transfer-Encoding: chunked`, `gzip`, `deflate`, and `br`
 - it still does not interpret incremental HTTP streaming
-- WebSocket capture covers plain frames: messages split into continuation frames are listed frame by frame, and
-  compressed connections (`permessage-deflate`) stop being split into frames after the upgrade (the traffic is
-  still forwarded)
+- WebSocket capture decodes `permessage-deflate` but no other extension; a connection using another one stops
+  frame capture after the upgrade (the traffic is still forwarded)
 - the tool is optimized for local debugging, not high throughput
 - the UI is focused on HTTP; generic TCP traffic falls back to raw view
 

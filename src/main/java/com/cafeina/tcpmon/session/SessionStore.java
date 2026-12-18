@@ -52,7 +52,7 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 17;
+    private static final int SCHEMA_VERSION = 18;
     /** Lifecycle event recorded when the target accepts a WebSocket upgrade; marks the session as WebSocket. */
     public static final String WEBSOCKET_UPGRADED_EVENT = "WEBSOCKET_UPGRADED";
 
@@ -305,7 +305,12 @@ public final class SessionStore implements AutoCloseable {
     public synchronized StoredWebSocketFrame recordWebSocketFrame(String sessionId, WebSocketFrame frame) {
         requireSessionExists(sessionId);
         byte[] payload = applyCaptureLimit(sessionId, frame.payload(), null);
-        if (payload.length < frame.payload().length && !captureTruncatedSessions.contains(sessionId)) {
+        WebSocketFrame.WebSocketMessage message = frame.message() == null ? null
+                : new WebSocketFrame.WebSocketMessage(frame.message().opcode(),
+                        applyCaptureLimit(sessionId, frame.message().payload(), null));
+        boolean cut = payload.length < frame.payload().length
+                || (message != null && message.payload().length < frame.message().payload().length);
+        if (cut && !captureTruncatedSessions.contains(sessionId)) {
             markCaptureTruncated(sessionId);
         }
         if (payload.length == 0 && frame.payload().length > 0) {
@@ -323,8 +328,9 @@ public final class SessionStore implements AutoCloseable {
             throw new IllegalStateException("Unable to number websocket frame for session " + sessionId, exception);
         }
         try (PreparedStatement statement = connection.prepareStatement("""
-                insert into websocket_frames (session_id, seq, direction, opcode, fin, length, payload, ts)
-                values (?, ?, ?, ?, ?, ?, ?, ?)
+                insert into websocket_frames (session_id, seq, direction, opcode, fin, length, payload, ts,
+                                              compressed, payload_length, message_opcode, message, message_length)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """)) {
             statement.setString(1, sessionId);
             statement.setLong(2, seq);
@@ -334,13 +340,25 @@ public final class SessionStore implements AutoCloseable {
             statement.setLong(6, frame.length());
             statement.setBytes(7, payload);
             statement.setString(8, frame.timestamp().toString());
+            statement.setInt(9, frame.compressed() ? 1 : 0);
+            statement.setInt(10, frame.payload().length);
+            if (message == null) {
+                statement.setNull(11, java.sql.Types.INTEGER);
+                statement.setNull(12, java.sql.Types.BLOB);
+                statement.setNull(13, java.sql.Types.INTEGER);
+            } else {
+                statement.setInt(11, message.opcode());
+                statement.setBytes(12, message.payload());
+                statement.setInt(13, frame.message().payload().length);
+            }
             statement.executeUpdate();
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to store websocket frame for session " + sessionId, exception);
         }
         publishChange(new SessionChangeEvent("ws-frame", sessionId, routeIdForSession(sessionId), frame.timestamp(),
                 Long.toString(seq)));
-        return new StoredWebSocketFrame(seq, frame.withPayload(payload));
+        return new StoredWebSocketFrame(seq, frame.withPayloads(payload, message), frame.payload().length,
+                frame.message() == null ? null : frame.message().payload().length);
     }
 
     public void recordWebSocketFrameAsync(String sessionId, WebSocketFrame frame) {
@@ -355,7 +373,8 @@ public final class SessionStore implements AutoCloseable {
     public synchronized List<StoredWebSocketFrame> listWebSocketFrames(String sessionId, int limit, Long afterSeq) {
         requireSessionExists(sessionId);
         try (PreparedStatement statement = connection.prepareStatement("""
-                select seq, direction, opcode, fin, length, payload, ts
+                select seq, direction, opcode, fin, length, payload, ts, compressed, payload_length, message_opcode, message,
+                       message_length
                 from websocket_frames
                 where session_id = ? and seq > ?
                 order by seq
@@ -367,13 +386,23 @@ public final class SessionStore implements AutoCloseable {
             try (ResultSet resultSet = statement.executeQuery()) {
                 List<StoredWebSocketFrame> frames = new ArrayList<>();
                 while (resultSet.next()) {
+                    byte[] payload = resultSet.getBytes("payload");
+                    int payloadLength = resultSet.getInt("payload_length");
+                    if (resultSet.wasNull()) {
+                        payloadLength = payload.length;
+                    }
+                    int messageOpcode = resultSet.getInt("message_opcode");
+                    WebSocketFrame.WebSocketMessage message = resultSet.wasNull() ? null
+                            : new WebSocketFrame.WebSocketMessage(messageOpcode, resultSet.getBytes("message"));
                     frames.add(new StoredWebSocketFrame(resultSet.getLong("seq"), new WebSocketFrame(
                             Direction.valueOf(resultSet.getString("direction")),
                             resultSet.getInt("opcode"),
                             resultSet.getInt("fin") == 1,
                             resultSet.getLong("length"),
-                            resultSet.getBytes("payload"),
-                            Instant.parse(resultSet.getString("ts")))));
+                            payload,
+                            Instant.parse(resultSet.getString("ts")),
+                            resultSet.getInt("compressed") == 1,
+                            message), payloadLength, message == null ? null : resultSet.getInt("message_length")));
                 }
                 return frames;
             }
@@ -1116,6 +1145,10 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion17();
             currentVersion = 17;
         }
+        if (currentVersion < 18) {
+            migrateToVersion18();
+            currentVersion = 18;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1347,6 +1380,25 @@ public final class SessionStore implements AutoCloseable {
             }
         }
         writeSchemaVersion(16);
+    }
+
+    /** Compression flag, payload size before the capture limit and the message reassembled from fragments (and its size). */
+    private void migrateToVersion18() throws SQLException {
+        for (String column : List.of(
+                "compressed integer not null default 0",
+                "payload_length integer",
+                "message_opcode integer",
+                "message blob",
+                "message_length integer")) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("alter table websocket_frames add column " + column);
+            } catch (SQLException exception) {
+                if (!String.valueOf(exception.getMessage()).contains("duplicate column")) {
+                    throw exception;
+                }
+            }
+        }
+        writeSchemaVersion(18);
     }
 
     private void migrateToVersion17() throws SQLException {

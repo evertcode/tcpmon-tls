@@ -494,12 +494,27 @@ function diffHeaders(a, b) {
   });
 }
 
-const WEBSOCKET_FRAME_TYPES = { 1: 'Text', 2: 'Binary' };
+const WEBSOCKET_FRAME_TYPES = { 0: 'Continuation', 1: 'Text', 2: 'Binary', 8: 'Close', 9: 'Ping', 10: 'Pong' };
+const WEBSOCKET_CONTROL_OPCODES = new Set([8, 9, 10]);
+const WEBSOCKET_FRAME_FILTERS = [['all', 'All'], ['data', 'Data'], ['control', 'Control']];
 
-/** Label of a WebSocket frame opcode for the Frames table. */
-function websocketFrameTypeLabel(opcode) {
-  const value = Number(opcode);
-  return WEBSOCKET_FRAME_TYPES[value] || `Opcode 0x${value.toString(16).toUpperCase()}`;
+/** Label of a frame for the Frames table: `Text`, `Binary`, `Continuation`, `Ping`, `Pong` or `Close {code} {reason}`. */
+function websocketFrameTypeLabel(frame) {
+  const opcode = Number(frame?.opcode);
+  const label = WEBSOCKET_FRAME_TYPES[opcode] || `Opcode 0x${opcode.toString(16).toUpperCase()}`;
+  if (opcode !== 8) return label;
+  return [label, frame.closeCode, frame.closeReason].filter(part => part != null && part !== '').join(' ');
+}
+
+function isWebSocketControlFrame(frame) {
+  return WEBSOCKET_CONTROL_OPCODES.has(Number(frame?.opcode));
+}
+
+/** Frames shown for a filter chip: `all`, `data` (text, binary, continuation) or `control` (close, ping, pong). */
+function filterWebSocketFrames(frames, filter) {
+  if (filter === 'data') return frames.filter(frame => !isWebSocketControlFrame(frame));
+  if (filter === 'control') return frames.filter(isWebSocketControlFrame);
+  return frames;
 }
 
 function websocketDirectionLabel(direction) {

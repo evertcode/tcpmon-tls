@@ -26,6 +26,7 @@ window.uiState = {
   requestResolvedRange: { from: null, to: null },
   compareSelection: [],
   detailTab: 'exchange',
+  webSocketFrameFilter: 'all',
   webSocketFramesRefreshTimer: null,
   webSocketFrames: { sessionId: null, frames: [], hasMore: false, selectedSeq: null, loading: false, error: null },
   requestSearchDebounceTimer: null,

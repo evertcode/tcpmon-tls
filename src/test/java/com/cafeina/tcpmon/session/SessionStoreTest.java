@@ -113,14 +113,14 @@ class SessionStoreTest {
     }
 
     @Test
-    void migratesSchemaToVersion17() throws Exception {
+    void migratesSchemaToVersion18() throws Exception {
         try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             // opening the store runs the migrations
         }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
-                assertEquals(17, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             boolean hasColumn = false;
             try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
@@ -137,6 +137,14 @@ class SessionStoreTest {
                     "select count(*) from sqlite_master where type = 'index' and name = 'idx_websocket_frames_session_seq'")) {
                 assertEquals(1, index.getInt(1), "websocket_frames (session_id, seq) index");
             }
+            java.util.Set<String> frameColumns = new java.util.HashSet<>();
+            try (ResultSet columns = statement.executeQuery("pragma table_info(websocket_frames)")) {
+                while (columns.next()) {
+                    frameColumns.add(columns.getString("name"));
+                }
+            }
+            assertTrue(frameColumns.containsAll(List.of("compressed", "payload_length", "message_opcode", "message", "message_length")),
+                    frameColumns.toString());
         }
     }
 
@@ -163,6 +171,25 @@ class SessionStoreTest {
             assertEquals(1, store.listWebSocketFrames(sessionId, 1, null).size());
             assertEquals(List.of("1", "2"), changes.stream()
                     .filter(change -> "ws-frame".equals(change.type())).map(SessionChangeEvent::reason).toList());
+        }
+    }
+
+    @Test
+    void storesCompressedFlagReassembledMessageAndOriginalSizes() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(8L);
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(Direction.TARGET_TO_CLIENT, WebSocketFrame.OPCODE_CONTINUATION,
+                    true, 3, "def".getBytes(StandardCharsets.UTF_8), java.time.Instant.now(), true,
+                    new WebSocketFrame.WebSocketMessage(WebSocketFrame.OPCODE_TEXT, "abcdefghij".getBytes(StandardCharsets.UTF_8))));
+
+            StoredWebSocketFrame stored = store.listWebSocketFrames(sessionId, 10, null).get(0);
+            assertTrue(stored.frame().compressed());
+            assertEquals(3, stored.payloadBytes());
+            assertEquals(WebSocketFrame.OPCODE_TEXT, stored.frame().message().opcode());
+            assertEquals("abcde", new String(stored.frame().message().payload(), StandardCharsets.UTF_8));
+            assertEquals(10, stored.messageBytes());
+            assertEquals(true, store.sessionDetails(sessionId).get("captureTruncated"));
         }
     }
 
@@ -403,7 +430,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(17, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -828,7 +855,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(17, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -1048,7 +1075,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(17, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

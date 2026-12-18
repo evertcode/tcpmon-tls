@@ -971,6 +971,22 @@ class ControlPlaneServerTest {
             assertEquals(3, rest.path("frames").get(0).path("seq").asLong());
             assertFalse(rest.path("hasMore").asBoolean());
 
+            store.recordWebSocketFrame(sessionId, new com.cafeina.tcpmon.WebSocketFrame(Direction.TARGET_TO_CLIENT,
+                    com.cafeina.tcpmon.WebSocketFrame.OPCODE_CLOSE, true, 5, new byte[]{0x03, (byte) 0xE9, 'b', 'y', 'e'}, now));
+            store.recordWebSocketFrame(sessionId, new com.cafeina.tcpmon.WebSocketFrame(Direction.TARGET_TO_CLIENT,
+                    com.cafeina.tcpmon.WebSocketFrame.OPCODE_CONTINUATION, true, 2, new byte[]{'l', 'o'}, now, true,
+                    new com.cafeina.tcpmon.WebSocketFrame.WebSocketMessage(1, "hello".getBytes(StandardCharsets.UTF_8))));
+            var later = mapper.readTree(api.get("/api/sessions/" + sessionId + "/ws-frames?afterSeq=3").body()).path("frames");
+            assertEquals(1001, later.get(0).path("closeCode").asInt());
+            assertEquals("bye", later.get(0).path("closeReason").asText());
+            assertTrue(later.get(0).path("message").isNull());
+            assertTrue(later.get(1).path("compressed").asBoolean());
+            assertEquals(1, later.get(1).path("message").path("opcode").asInt());
+            assertEquals(5, later.get(1).path("message").path("payloadBytes").asInt());
+            assertEquals("hello", new String(Base64.getDecoder().decode(
+                    later.get(1).path("message").path("payloadBase64").asText()), StandardCharsets.UTF_8));
+            assertTrue(later.get(1).path("closeCode").isNull());
+
             assertEquals(400, api.get("/api/sessions/" + sessionId + "/ws-frames?afterSeq=x").statusCode());
             assertEquals(404, api.get("/api/sessions/missing/ws-frames").statusCode());
         });

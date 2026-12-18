@@ -311,6 +311,10 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         } else {
             closeOnFlush(outboundChannel);
         }
+        if (webSocket != null) {
+            // Same event loop as the backend handler, so no frame is being parsed concurrently.
+            webSocket.close();
+        }
         if (sessionId != null) {
             sessionStore.closeSessionAsync(sessionId, closeStatus);
             log.debug("Client disconnected routeId={} sessionId={}", route.id(), sessionId);

@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T15:50:00Z"
+last_implementation_at: "2026-12-18T16:20:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -467,7 +467,7 @@ Detect WebSocket upgrades and capture complete text and binary frames end to end
 - [x] Add the Frames tab in `details.js`.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - `WebSocketFrame` lives in the root package next to `Direction`, so `session` does not depend on `proxy`. `SessionStore` returns `StoredWebSocketFrame(seq, frame)`, and the endpoint answers with `WebSocketFramesPage(frames, hasMore)` of `WebSocketFrameView` (`storedBytes` < `length` when the capture limit cut a payload).
@@ -499,11 +499,19 @@ Make frame capture correct for real-world traffic.
 
 **To-do**
 
-- [ ] Extend the parser state machine and the handshake extension detection.
-- [ ] Add the frame type rendering and filter chips in the UI.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Extend the parser state machine and the handshake extension detection.
+- [x] Add the frame type rendering and filter chips in the UI.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - Parser rewritten as a per-direction state machine: buffer, fragmented message in progress, and inflater. `parseUpgradeResponse` replaces `upgradeResponseHeadLength` and returns `UpgradeResponse(headLength, PermessageDeflate)`, read from `Sec-WebSocket-Extensions` including `server_/client_no_context_takeover`. `WEBSOCKET_UPGRADED` now records `permessageDeflate`.
+> - `WebSocketFrame` gained `compressed`, `message` (`WebSocketMessage(opcode, payload)`, set on the final fragment only) and `closeCode()`/`closeReason()`. A 6-argument constructor keeps uncompressed frames short. Compressed whole messages store the inflated payload; fragments of a compressed message keep their raw bytes, and the final fragment carries the inflated message.
+> - Protocol errors stop capture for that direction with a reason recorded in `WEBSOCKET_CAPTURE_STOPPED`. They include control frames over 125 bytes or fragmented, RSV2/RSV3, RSV1 without negotiated deflate or on continuation/control frames, an unknown opcode, a continuation without a first fragment, a new data frame inside a fragmented message, sizes over 16 MiB (frame, message or inflated output) and inflate errors. Inflaters are released when the client connection closes.
+> - Deviation: schema v18 (not in the contract) adds `compressed`, `payload_length`, `message_opcode`, `message` and `message_length` to `websocket_frames`. v17 could already exist in local databases, so it was not edited. `SessionStoreTest.migratesSchemaToVersion17` became `migratesSchemaToVersion18`. The API frame view adds `payloadBytes`, `compressed`, `closeCode`, `closeReason` and `message`.
+> - UI: `websocketFrameTypeLabel(frame)` gives `Text`/`Binary`/`Continuation`/`Ping`/`Pong`/`Close {code} {reason}`. Filter chips `All`/`Data`/`Control` (state `webSocketFrameFilter`); the selection falls back to the first visible frame. A `compressed` tag shows in the table and preview, and the final fragment previews the reassembled message.
+> - Verified: JS 176, Java 194, integration 13 (`mvn -q verify`). Jar smoke test with a Node 24 `WebSocket` client that negotiated `permessage-deflate` (no context takeover) against a raw server: compressed server messages inflated (42 B wire → 535 B), a fragmented message with an interleaved ping reassembled, client auto-pong, and both close frames with code/reason (`Close 4000 client done`, `Close 1000 server says bye`). Playwright checked labels, tags, the reassembled JSON preview and the `Control` filter. Context takeover is covered by the parser unit test only (the smoke server used no context takeover).
 
 ### Phase 15: Release 0.7.0
 
@@ -524,6 +532,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 14 (WebSocket edge cases) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 15 (Release 0.7.0) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, and a two-way radio tuned in to catch every frame by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, a two-way radio tuned in to catch every frame, and the scrambled, chopped-up messages pieced back together like a puzzle by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🧩 🐢 💨

@@ -3728,11 +3728,16 @@ const wsFrame = (seq, direction, opcode, text, extra = {}) => ({
   ...extra
 });
 
-test('websocket frame labels name text and binary frames and directions', () => {
+test('websocket frame labels name every frame type and direction', () => {
   const ctx = loadWebHelpers();
-  assert.equal(ctx.websocketFrameTypeLabel(1), 'Text');
-  assert.equal(ctx.websocketFrameTypeLabel(2), 'Binary');
-  assert.equal(ctx.websocketFrameTypeLabel(9), 'Opcode 0x9');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 1 }), 'Text');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 2 }), 'Binary');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 0 }), 'Continuation');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 9 }), 'Ping');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 10 }), 'Pong');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 8, closeCode: 1000, closeReason: 'bye' }), 'Close 1000 bye');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 8, closeCode: null, closeReason: null }), 'Close');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 3 }), 'Opcode 0x3');
   assert.equal(ctx.websocketDirectionLabel('CLIENT_TO_TARGET'), 'Client → Target');
   assert.equal(ctx.websocketDirectionLabel('TARGET_TO_CLIENT'), 'Target → Client');
   assert.equal(ctx.formatBytesText(1536), '1.5 KB');
@@ -3832,4 +3837,50 @@ test('frames panel keeps the preview while the same frame stays selected', () =>
 
   ctx.selectWebSocketFrame(2);
   assert.notEqual(panel.querySelector('.ws-frame-preview'), preview);
+});
+
+test('frame filter chips show all, data or control frames', () => {
+  const ctx = loadWebHelpers();
+  const frames = [
+    wsFrame(1, 'CLIENT_TO_TARGET', 1, 'a'),
+    wsFrame(2, 'TARGET_TO_CLIENT', 9, 'p'),
+    wsFrame(3, 'TARGET_TO_CLIENT', 0, 'b'),
+    wsFrame(4, 'TARGET_TO_CLIENT', 8, '', { closeCode: 1000, closeReason: 'done' })
+  ];
+  assert.deepEqual(Array.from(ctx.filterWebSocketFrames(frames, 'all'), frame => frame.seq), [1, 2, 3, 4]);
+  assert.deepEqual(Array.from(ctx.filterWebSocketFrames(frames, 'data'), frame => frame.seq), [1, 3]);
+  assert.deepEqual(Array.from(ctx.filterWebSocketFrames(frames, 'control'), frame => frame.seq), [2, 4]);
+
+  const panel = ctx.document.getElementById('ws-frames-panel');
+  ctx.patchState({ webSocketFrames: { sessionId: 's', frames, hasMore: false, selectedSeq: 1, loading: false, error: null } });
+  ctx.renderWebSocketFramesPanel();
+  const chips = panel.querySelectorAll('[data-action="filter-ws-frames"]');
+  assert.deepEqual(Array.from(chips, chip => chip.textContent), ['All', 'Data', 'Control']);
+  assert.equal(chips[0].getAttribute('aria-pressed'), 'true');
+
+  ctx.setWebSocketFrameFilter('control');
+  assert.deepEqual(Array.from(panel.querySelectorAll('tr.ws-frame-row'), row => row.dataset.seq), ['2', '4']);
+  assert.equal(panel.querySelectorAll('tr.ws-frame-row')[1].querySelectorAll('td')[2].textContent, 'Close 1000 done');
+  assert.match(panel.querySelector('.payload-body-title').textContent, /Frame #2/, 'selection falls back to the first visible frame');
+});
+
+test('compressed frames get a compressed tag in the table and preview', () => {
+  const ctx = loadWebHelpers();
+  const frame = wsFrame(5, 'TARGET_TO_CLIENT', 1, '{"a":1}', { compressed: true, length: 6, payloadBytes: 7 });
+  const table = ctx.buildWebSocketFramesTable([frame], 5);
+  assert.equal(table.querySelector('.ws-frame-tag').textContent, 'compressed');
+  const preview = ctx.buildWebSocketFramePreview(frame);
+  assert.equal(preview.querySelector('.ws-frame-tag').textContent, 'compressed');
+  assert.ok(!preview.querySelector('.payload-body-title').textContent.includes('stored'));
+});
+
+test('final fragment preview shows the reassembled message', () => {
+  const ctx = loadWebHelpers();
+  const frame = wsFrame(7, 'TARGET_TO_CLIENT', 0, '"}', {
+    message: { opcode: 1, payloadBytes: 15, storedBytes: 15, payloadBase64: Buffer.from('{"greeting":"hi"}').toString('base64') }
+  });
+  const preview = ctx.buildWebSocketFramePreview(frame);
+  assert.match(preview.querySelector('.payload-body-title').textContent, /Text message reassembled from fragments/);
+  assert.equal(preview.querySelector('.body-viewer').dataset.mode, 'json');
+  assert.match(preview.querySelector('.body-viewer-code').textContent, /"greeting": "hi"/);
 });

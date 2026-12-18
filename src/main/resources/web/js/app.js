@@ -652,6 +652,9 @@ function bindUiEvents() {
       case 'select-ws-frame':
         selectWebSocketFrame(actionEl.dataset.seq);
         break;
+      case 'filter-ws-frames':
+        setWebSocketFrameFilter(actionEl.dataset.filter);
+        break;
       case 'load-more-ws-frames':
         await loadWebSocketFrames(getState('webSocketFrames').sessionId);
         break;
