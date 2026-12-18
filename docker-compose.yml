@@ -3,6 +3,10 @@ services:
     build: .
     ports:
       - "8080:8080"
+    environment:
+      # API token for the control plane. When empty, a random token is generated
+      # at startup and printed once in the logs ("generated API token").
+      TCPMON_UI_TOKEN: ${TCPMON_UI_TOKEN:-}
     volumes:
       - sessions_data:/app/sessions
     restart: unless-stopped

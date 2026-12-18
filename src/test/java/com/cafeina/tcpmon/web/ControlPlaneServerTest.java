@@ -600,6 +600,82 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void comparesTokensOnlyWhenEqual() {
+        assertTrue(ControlPlaneServer.tokensMatch("secret-token", "secret-token"));
+        assertFalse(ControlPlaneServer.tokensMatch("secret-token", "secret-tokeX"));
+        assertFalse(ControlPlaneServer.tokensMatch("secret-token", "secret"));
+        assertFalse(ControlPlaneServer.tokensMatch("secret-token", null));
+    }
+
+    @Test
+    void rejectsApiRequestWithWrongTokenOfSameLength(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> response = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/config"))
+                            .header("Authorization", "Bearer secret-tokeX")
+                            .GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, response.statusCode());
+        });
+    }
+
+    @Test
+    void acceptsCookieTokenAfterAuthSession(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> login = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/auth/session"))
+                            .header("Content-Type", "application/json")
+                            .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"token\":\"secret-token\"}"))
+                            .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, login.statusCode());
+            String cookie = login.headers().firstValue("Set-Cookie").orElseThrow().split(";", 2)[0];
+
+            java.net.http.HttpResponse<String> withCookie = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/config"))
+                            .header("Cookie", cookie)
+                            .GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, withCookie.statusCode());
+
+            java.net.http.HttpResponse<String> wrongLogin = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/auth/session"))
+                            .header("Content-Type", "application/json")
+                            .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"token\":\"secret-tokeX\"}"))
+                            .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, wrongLogin.statusCode());
+        });
+    }
+
+    private interface AuthenticatedScenario {
+        void run(java.net.http.HttpClient client, String base) throws Exception;
+    }
+
+    private static void withAuthenticatedControlPlane(Path tempDir, AuthenticatedScenario scenario) throws Exception {
+        int port;
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
+            port = probe.getLocalPort();
+        }
+        ProxyConfig config = overviewConfig(tempDir, port, "secret-token");
+        RouteConfig route = overviewRoute("route-a", 9000, "example.com");
+        try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
+            ControlPlaneServer server = new ControlPlaneServer(
+                    config,
+                    new RouteRegistry(List.of(route), store),
+                    (TcpMonProxy) null,
+                    store,
+                    new ReplayService(config, new RouteRegistry(List.of(route), null)));
+            server.start();
+            try {
+                scenario.run(java.net.http.HttpClient.newHttpClient(), "http://127.0.0.1:" + port);
+            } finally {
+                server.close();
+            }
+        }
+    }
+
+    @Test
     void togglesRouteInterceptWithoutRebind(@TempDir Path tempDir) throws Exception {
         // The proxy is null: any attempt to unbind or rebind the listener would fail the request.
         withControlPlane(tempDir, (api, registry, store) -> {

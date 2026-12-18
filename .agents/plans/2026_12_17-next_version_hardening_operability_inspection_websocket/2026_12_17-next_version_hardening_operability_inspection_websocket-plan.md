@@ -55,12 +55,12 @@ Close the open admin API exposed by the Docker image. When the control plane bin
 
 **To-do**
 
-- [ ] Add the environment variable fallback and token generation (`SecureRandom`, 32 bytes, base64url) in `TcpMonTlsCommand.toConfig`.
-- [ ] Switch `requireAuth` to constant-time comparison.
-- [ ] Log the generated token once at startup.
-- [ ] Update the README security section and the `docker-compose.yml` comment explaining `TCPMON_UI_TOKEN`.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Add the environment variable fallback and token generation (`SecureRandom`, 32 bytes, base64url) in `TcpMonTlsCommand.toConfig`.
+- [x] Switch `requireAuth` to constant-time comparison.
+- [x] Log the generated token once at startup.
+- [x] Update the README security section and the `docker-compose.yml` comment explaining `TCPMON_UI_TOKEN`.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: Origin check for mutating requests and CSP

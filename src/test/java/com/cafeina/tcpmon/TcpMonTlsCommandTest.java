@@ -34,6 +34,71 @@ class TcpMonTlsCommandTest {
     }
 
     @Test
+    void readsUiTokenFromEnvironmentWhenFlagIsAbsent() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> TcpMonTlsCommand.UI_TOKEN_ENV.equals(name) ? "env-token" : null);
+        new CommandLine(command).parseArgs();
+
+        ProxyConfig config = command.toConfig();
+        assertEquals("env-token", config.ui().apiToken());
+        assertFalse(config.ui().apiTokenGenerated());
+    }
+
+    @Test
+    void cliFlagTokenOverridesEnvironmentToken() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> TcpMonTlsCommand.UI_TOKEN_ENV.equals(name) ? "env-token" : null);
+        new CommandLine(command).parseArgs("--ui-token", "cli-token");
+
+        assertEquals("cli-token", command.toConfig().ui().apiToken());
+    }
+
+    @Test
+    void generatesTokenWhenUiHostIsNotLoopbackAndNoTokenIsSet() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> null);
+        command.tokenGenerator(() -> "generated-token");
+        new CommandLine(command).parseArgs("--ui-host", "0.0.0.0");
+
+        ProxyConfig config = command.toConfig();
+        assertEquals("generated-token", config.ui().apiToken());
+        assertTrue(config.ui().apiTokenGenerated());
+    }
+
+    @Test
+    void doesNotGenerateTokenForLoopbackHost() {
+        for (String host : new String[] {"127.0.0.1", "localhost", "::1", "[::1]"}) {
+            TcpMonTlsCommand command = new TcpMonTlsCommand();
+            command.environment(name -> null);
+            command.tokenGenerator(() -> "generated-token");
+            new CommandLine(command).parseArgs("--ui-host", host);
+
+            ProxyConfig config = command.toConfig();
+            assertNull(config.ui().apiToken(), host);
+            assertFalse(config.ui().apiTokenGenerated(), host);
+        }
+    }
+
+    @Test
+    void doesNotGenerateTokenWhenUiIsDisabled() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> null);
+        new CommandLine(command).parseArgs("--ui-host", "0.0.0.0", "--ui-enabled=false");
+
+        assertNull(command.toConfig().ui().apiToken());
+    }
+
+    @Test
+    void generatedApiTokenIsRandomAndUrlSafe() {
+        String first = TcpMonTlsCommand.generateApiToken();
+        String second = TcpMonTlsCommand.generateApiToken();
+
+        assertEquals(43, first.length());
+        assertTrue(first.matches("[A-Za-z0-9_-]+"));
+        assertFalse(first.equals(second));
+    }
+
+    @Test
     void cliFlagsOverrideDefaults() {
         TcpMonTlsCommand command = new TcpMonTlsCommand();
         new CommandLine(command).parseArgs(

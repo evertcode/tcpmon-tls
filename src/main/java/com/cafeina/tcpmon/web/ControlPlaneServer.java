@@ -572,7 +572,7 @@ public final class ControlPlaneServer implements AutoCloseable {
                     sendJson(exchange, 400, Map.of("error", "API token auth is not enabled"));
                     return;
                 }
-                if (!configuredToken.equals(submittedToken)) {
+                if (!tokensMatch(configuredToken, submittedToken)) {
                     sendJson(exchange, 401, Map.of("error", "Unauthorized"));
                     return;
                 }
@@ -1165,16 +1165,27 @@ public final class ControlPlaneServer implements AutoCloseable {
             return true;
         }
         String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
-        if (authHeader != null && authHeader.equals("Bearer " + token)) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")
+                && tokensMatch(token, authHeader.substring("Bearer ".length()))) {
             return true;
         }
         String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
         String cookieToken = readCookie(cookieHeader, AUTH_COOKIE_NAME);
-        if (token.equals(cookieToken)) {
+        if (tokensMatch(token, cookieToken)) {
             return true;
         }
         sendJson(exchange, 401, Map.of("error", "Unauthorized"));
         return false;
+    }
+
+    /** Compares tokens in constant time so response timing does not leak how many leading bytes match. */
+    static boolean tokensMatch(String expected, String provided) {
+        if (expected == null || provided == null) {
+            return false;
+        }
+        return java.security.MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.getBytes(StandardCharsets.UTF_8));
     }
 
     static String readCookie(String header, String name) {

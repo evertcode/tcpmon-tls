@@ -76,6 +76,14 @@ http://localhost:8080/
 
 Session data is persisted in a named Docker volume (`sessions_data`). Routes survive container restarts.
 
+The container binds the control plane to `0.0.0.0`, so the API always requires a token. Set your own with `TCPMON_UI_TOKEN`:
+
+```bash
+TCPMON_UI_TOKEN=your-secret-token docker compose up --build
+```
+
+If `TCPMON_UI_TOKEN` is not set, a random token is generated at startup and printed once in the container logs (`docker compose logs tcpmon | grep "generated API token"`).
+
 To pass additional CLI flags:
 
 ```bash
@@ -298,7 +306,7 @@ java -jar target/tcpmon-tls-0.6.16.jar \
 | `--ui-host` | Bind address for the web UI |
 | `--ui-port` | Port for the web UI |
 | `--ui-enabled` | Enable or disable the web UI |
-| `--ui-token` | Bearer token required on all `/api/*` requests; omit to disable auth |
+| `--ui-token` | Bearer token required on all `/api/*` requests. Falls back to `TCPMON_UI_TOKEN`. When omitted, auth is disabled on loopback hosts and a token is generated on any other host |
 | `--ui-tls-keystore` | Keystore path to enable HTTPS for the control plane |
 | `--ui-tls-keystore-password` | Password for the UI TLS keystore |
 | `--ui-tls-keystore-type` | Keystore type (`PKCS12` by default) |
@@ -409,7 +417,9 @@ The topbar exposes a `Config` button that shows the active proxy configuration: 
 
 ### Authentication
 
-When `--ui-token` is set, every `/api/*` request must include:
+The token is resolved in this order: `--ui-token`, the `TCPMON_UI_TOKEN` environment variable, then `ui.apiToken` in the config file. Prefer the environment variable over the flag so the token does not show up in `ps` output.
+
+When a token is set, every `/api/*` request must include:
 
 ```
 Authorization: Bearer your-secret-token
@@ -421,7 +431,12 @@ The SSE endpoint (`/api/events`) also accepts the token as a query parameter for
 GET /api/events?token=your-secret-token
 ```
 
-When the flag is omitted, the API is open (default for local use).
+When no token is configured:
+
+- on a loopback host (`127.0.0.1`, `localhost`, `::1`), the API is open (default for local use);
+- on any other host (for example `0.0.0.0`), a random token is generated at startup and logged once as `Control plane exposed on <host>:<port>; generated API token: <token>`. The token changes on every restart, so set your own for stable access.
+
+Tokens are compared in constant time.
 
 ### HTTPS for the control plane
 

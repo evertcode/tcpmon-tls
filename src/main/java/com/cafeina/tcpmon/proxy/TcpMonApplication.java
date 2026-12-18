@@ -60,6 +60,10 @@ public final class TcpMonApplication implements AutoCloseable {
                     config.ui().tlsMaterial() == null ? "http" : "https",
                     config.ui().host(),
                     config.ui().port());
+            if (config.ui().apiTokenGenerated()) {
+                log.warn("Control plane exposed on {}:{}; generated API token: {}",
+                        config.ui().host(), config.ui().port(), config.ui().apiToken());
+            }
         }
     }
 
