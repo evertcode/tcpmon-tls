@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T03:05:00Z"
+last_implementation_at: "2026-12-18T04:00:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -245,7 +245,7 @@ Keep forwarding traffic, but stop persisting it once a session exceeds a byte bu
 - [x] Add the migration, the API field and the UI badge.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 7: Proxy timeouts and connection limit
 
@@ -253,20 +253,35 @@ Protect the proxy against stuck and runaway connections.
 
 **Public contracts**
 
-- CLI / config: `--proxy-idle-timeout` (default `5m`), `--proxy-connect-timeout` (default `10s`), `--proxy-max-connections` (default unlimited). New `ProxyLimitsConfig` record in `ProxyConfig`.
-- Lifecycle events `idle-timeout` and `connection-rejected` (`{ "reason": "max-connections", "limit": n }`).
-- UI copy in the session status: `Closed: idle timeout`, `Rejected: connection limit reached`.
-- Tests `TcpMonProxyIntegrationTest`:
+- CLI / config:
+  - `--proxy-idle-timeout` (default `5m`; `0` disables it)
+  - `--proxy-connect-timeout` (default `10s`)
+  - `--proxy-max-connections` (default unlimited)
+  - Config file section `proxy: { idleTimeout, connectTimeout, maxConnections }` (`ConfigFile.ProxySection`).
+- New record `ProxyLimitsConfig(Duration idleTimeout, Duration connectTimeout, Integer maxConnections)` with `defaults()`. New `ProxyConfig.limits` field; existing constructors default to `ProxyLimitsConfig.defaults()`.
+- `TcpMonProxy` adds an `IdleStateHandler` (all-idle) to each accepted channel, enforces `maxConnections` with a global counter, and exposes `activeConnections()` and `rejectedConnections()`. `FrontendHandler` sets `CONNECT_TIMEOUT_MILLIS` on the upstream bootstrap.
+- Idle close records the lifecycle event `IDLE_TIMEOUT` (`{ "idleTimeoutMs": n }`) and closes the session with status `IDLE_TIMEOUT`. Sessions with a pending intercepted payload are exempt, so a held request is not closed while the user decides.
+- Connections rejected by `maxConnections` do not create sessions (this replaces the originally planned `connection-rejected` lifecycle event). A session per rejection would let a connection flood fill the store. They are logged and counted instead.
+- `GET /api/runtime` adds `proxyLimits: { idleTimeout, connectTimeout, maxConnections, activeConnections, rejectedConnections }`.
+- UI copy: timeline entry `Closed: idle timeout` with detail `No traffic for {duration}`, and no-response text `No response · closed by idle timeout`.
+- Tests `TcpMonProxyIntegrationTest` (run by failsafe with `mvn -q verify`):
   - `closes idle connection after idle timeout`
+  - `keeps idle connection open while payload is intercepted`
   - `fails session when upstream connect times out`
-  - `rejects connections beyond max connections`
+  - `rejects connections beyond max connections` (also checks that no session is created and that capacity frees up after close)
+- Tests `TcpMonTlsCommandTest`:
+  - `proxy limits default to five minute idle and ten second connect`
+  - `parses proxy limit flags`
+  - `zero idle timeout disables it`
+- Tests `web-helpers.test.mjs`:
+  - `idle timeout closes are explained in the no-response text and timeline`
 
 **To-do**
 
-- [ ] Add `IdleStateHandler` and `CONNECT_TIMEOUT_MILLIS` in `TcpMonProxy`, plus an active-connection counter in `FrontendHandler`.
-- [ ] Record the lifecycle events and render their statuses in the UI.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Add `IdleStateHandler` and the active-connection counter in `TcpMonProxy`, and `CONNECT_TIMEOUT_MILLIS` in `FrontendHandler`.
+- [x] Record the `IDLE_TIMEOUT` lifecycle event and render it in the UI. Rejected connections are logged and counted, not stored.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`), plus `mvn -q verify` for the proxy integration tests. Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 8: Prometheus metrics endpoint
@@ -467,6 +482,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 7 (proxy timeouts and connection limit) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 8 (Prometheus metrics endpoint) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away and oversized captures trimmed by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed and sleepy connections sent to bed by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 🐢 💨

@@ -11,10 +11,25 @@ public record ProxyConfig(
         List<String> enabledCiphers,
         LoggingConfig logging,
         RetentionConfig retention,
-        CaptureConfig capture) {
+        CaptureConfig capture,
+        ProxyLimitsConfig limits) {
     public ProxyConfig {
         retention = retention == null ? RetentionConfig.disabled() : retention;
         capture = capture == null ? CaptureConfig.unlimited() : capture;
+        limits = limits == null ? ProxyLimitsConfig.defaults() : limits;
+    }
+
+    public ProxyConfig(
+            UiConfig ui,
+            Path sessionsDir,
+            InterceptMode interceptMode,
+            List<String> enabledProtocols,
+            List<String> enabledCiphers,
+            LoggingConfig logging,
+            RetentionConfig retention,
+            CaptureConfig capture) {
+        this(ui, sessionsDir, interceptMode, enabledProtocols, enabledCiphers, logging, retention, capture,
+                ProxyLimitsConfig.defaults());
     }
 
     public ProxyConfig(

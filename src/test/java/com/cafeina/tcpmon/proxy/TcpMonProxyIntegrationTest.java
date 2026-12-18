@@ -177,6 +177,170 @@ class TcpMonProxyIntegrationTest {
         }
     }
 
+    @Test
+    void closesIdleConnectionAfterIdleTimeout() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("idle"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("idle",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(java.time.Duration.ofMillis(300), null, null));
+            try (TcpMonProxy proxy = new TcpMonProxy(config,
+                    new RouteRegistry(List.of(plainRoute("idle", proxyPort, "127.0.0.1", echoServer.port())), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, "ping");
+                    assertEquals("ping", readText(socket, 4));
+                    assertEquals(-1, socket.getInputStream().read(), "proxy should close the idle connection");
+                }
+                String sessionId = awaitSessionStatus(store, "IDLE_TIMEOUT");
+                assertTrue(eventTypes(store, sessionId).contains("IDLE_TIMEOUT"));
+            }
+        }
+    }
+
+    @Test
+    void keepsIdleConnectionOpenWhilePayloadIsIntercepted() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("idle-held"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("idle-held",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(java.time.Duration.ofMillis(200), null, null));
+            RouteConfig route = new RouteConfig("idle-held",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", echoServer.port(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                    0, 0, null, null, List.of(), true);
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(1_000);
+                    String request = "GET /held HTTP/1.1\r\nHost: backend\r\n\r\n";
+                    send(socket, request);
+                    PendingPayload pending = awaitPending(store);
+                    assertThrows(java.net.SocketTimeoutException.class, () -> socket.getInputStream().read(),
+                            "held connection must stay open past the idle timeout");
+
+                    assertTrue(store.releasePending(pending.pendingId(), null));
+                    socket.setSoTimeout(3_000);
+                    assertEquals(request, readText(socket, request.length()));
+                }
+            }
+        }
+    }
+
+    @Test
+    void failsSessionWhenUpstreamConnectTimesOut() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir.resolve("connect-timeout"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("connect-timeout",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(null, java.time.Duration.ofMillis(300), null));
+            // 192.0.2.1 is TEST-NET-1: it is never routed, so the connect attempt hangs until the timeout.
+            try (TcpMonProxy proxy = new TcpMonProxy(config,
+                    new RouteRegistry(List.of(plainRoute("connect-timeout", proxyPort, "192.0.2.1", 80)), store), store)) {
+                proxy.start();
+                long started = System.nanoTime();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    String sessionId = null;
+                    long deadline = System.currentTimeMillis() + 5_000;
+                    while (System.currentTimeMillis() < deadline) {
+                        var sessions = store.listSessions();
+                        if (!sessions.isEmpty()) {
+                            sessionId = (String) sessions.getFirst().get("sessionId");
+                            if (eventTypes(store, sessionId).contains("TARGET_CONNECT_FAILED")) {
+                                break;
+                            }
+                        }
+                        Thread.sleep(25);
+                    }
+                    long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+                    assertTrue(sessionId != null && eventTypes(store, sessionId).contains("TARGET_CONNECT_FAILED"),
+                            "connect failure should be recorded");
+                    assertTrue(elapsedMs < 2_000, "connect should fail within the configured timeout, took " + elapsedMs + " ms");
+                }
+            }
+        }
+    }
+
+    @Test
+    void rejectsConnectionsBeyondMaxConnections() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("max-conn"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("max-conn",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(null, null, 1));
+            try (TcpMonProxy proxy = new TcpMonProxy(config,
+                    new RouteRegistry(List.of(plainRoute("max-conn", proxyPort, "127.0.0.1", echoServer.port())), store), store)) {
+                proxy.start();
+                try (Socket first = new Socket("127.0.0.1", proxyPort)) {
+                    first.setSoTimeout(3_000);
+                    send(first, "one");
+                    assertEquals("one", readText(first, 3));
+
+                    try (Socket second = new Socket("127.0.0.1", proxyPort)) {
+                        second.setSoTimeout(3_000);
+                        assertEquals(-1, second.getInputStream().read(), "second connection should be closed");
+                    }
+                    assertEquals(1L, proxy.rejectedConnections());
+                    assertEquals(1, store.listSessions().size(), "rejected connections do not create sessions");
+                }
+
+                long deadline = System.currentTimeMillis() + 3_000;
+                while (proxy.activeConnections() > 0 && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25);
+                }
+                try (Socket third = new Socket("127.0.0.1", proxyPort)) {
+                    third.setSoTimeout(3_000);
+                    send(third, "three");
+                    assertEquals("three", readText(third, 5));
+                }
+            }
+        }
+    }
+
+    private ProxyConfig limitsConfig(String dir, com.cafeina.tcpmon.ProxyLimitsConfig limits) {
+        return new ProxyConfig(
+                new UiConfig("127.0.0.1", 0, false, null, null),
+                tempDir.resolve(dir),
+                InterceptMode.NONE,
+                List.of("TLSv1.3", "TLSv1.2"),
+                List.of(),
+                com.cafeina.tcpmon.LoggingConfig.defaults(),
+                null,
+                null,
+                limits);
+    }
+
+    private static RouteConfig plainRoute(String id, int listenerPort, String targetHost, int targetPort) {
+        return new RouteConfig(id,
+                new ListenerConfig("127.0.0.1", listenerPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                new TargetConfig(targetHost, targetPort, TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                0, 0, null, null, List.of(), false);
+    }
+
+    private static String awaitSessionStatus(SessionStore store, String status) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3_000;
+        while (System.currentTimeMillis() < deadline) {
+            for (var session : store.listSessions()) {
+                if (status.equals(session.get("status"))) {
+                    return (String) session.get("sessionId");
+                }
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("no session reached status " + status + ": " + store.listSessions());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> eventTypes(SessionStore store, String sessionId) {
+        var details = store.sessionDetails(sessionId);
+        if (details == null) {
+            return List.of();
+        }
+        return ((List<com.cafeina.tcpmon.session.SessionEvent>) details.get("events")).stream()
+                .map(com.cafeina.tcpmon.session.SessionEvent::type)
+                .toList();
+    }
+
     private interface InterceptScenario {
         void run(SessionStore store, int proxyPort) throws Exception;
     }

@@ -71,6 +71,17 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
             + "(bytes or KB, MB, GB, e.g. 10MB). Traffic beyond the limit is still forwarded. Unlimited by default.")
     private String captureMaxBytes;
 
+    @Option(names = "--proxy-idle-timeout", description = "Close proxied connections idle for this long (45s, 30m, "
+            + "1h). Default 5m; 0 disables it. Sessions holding an intercepted payload are never closed for idleness.")
+    private String proxyIdleTimeout;
+
+    @Option(names = "--proxy-connect-timeout", description = "Timeout to open the upstream connection. Default 10s.")
+    private String proxyConnectTimeout;
+
+    @Option(names = "--proxy-max-connections", description = "Maximum concurrent client connections across all "
+            + "listeners. Unlimited by default.")
+    private Integer proxyMaxConnections;
+
     @Option(names = "--intercept-mode")
     private InterceptMode interceptMode;
 
@@ -177,7 +188,19 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
                 effectiveCiphers,
                 effectiveLogging,
                 resolveRetention(fileConfig),
-                resolveCapture(fileConfig));
+                resolveCapture(fileConfig),
+                resolveProxyLimits(fileConfig));
+    }
+
+    private ProxyLimitsConfig resolveProxyLimits(ConfigFile fileConfig) {
+        ConfigFile.ProxySection fileProxy = fileConfig == null ? null : fileConfig.proxy();
+        String idle = select(proxyIdleTimeout, fileProxy == null ? null : fileProxy.idleTimeout(), null);
+        String connect = select(proxyConnectTimeout, fileProxy == null ? null : fileProxy.connectTimeout(), null);
+        Integer maxConnections = select(proxyMaxConnections, fileProxy == null ? null : fileProxy.maxConnections(), null);
+        java.time.Duration idleTimeout = idle == null ? ProxyLimitsConfig.DEFAULT_IDLE_TIMEOUT
+                : "0".equals(idle.trim()) ? null
+                : RetentionConfig.parseDuration(idle);
+        return new ProxyLimitsConfig(idleTimeout, RetentionConfig.parseDuration(connect), maxConnections);
     }
 
     private CaptureConfig resolveCapture(ConfigFile fileConfig) {

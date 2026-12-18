@@ -282,6 +282,11 @@ java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
   },
   "capture": {
     "maxBytesPerSession": "10MB"
+  },
+  "proxy": {
+    "idleTimeout": "5m",
+    "connectTimeout": "10s",
+    "maxConnections": 200
   }
 }
 ```
@@ -312,6 +317,10 @@ retention:
   maxSessions: 10000
 capture:
   maxBytesPerSession: 10MB
+proxy:
+  idleTimeout: 5m
+  connectTimeout: 10s
+  maxConnections: 200
 ```
 
 ### CLI flags
@@ -343,6 +352,9 @@ java -jar target/tcpmon-tls-0.6.16.jar \
 | `--ui-tls-keystore-type` | Keystore type (`PKCS12` by default) |
 | `--sessions-dir` | Directory for the SQLite session database |
 | `--intercept-mode` | `NONE`, `REQUEST`, `RESPONSE`, or `BOTH` |
+| `--proxy-idle-timeout` | Close proxied connections with no traffic for this long (default `5m`; `0` disables). Connections holding an intercepted payload are never closed for idleness |
+| `--proxy-connect-timeout` | Timeout to open the upstream connection (default `10s`) |
+| `--proxy-max-connections` | Maximum concurrent client connections across all listeners (unlimited by default) |
 | `--capture-max-bytes` | Store at most this many payload bytes per session (`1048576`, `512KB`, `10MB`, `1GB`); traffic beyond it is still forwarded. Unlimited by default |
 | `--retention-max-age` | Remove closed sessions older than this (`45s`, `30m`, `12h`, `7d` or ISO-8601 `PT12H`); disabled by default |
 | `--retention-max-sessions` | Keep at most this many sessions, removing the oldest closed ones first; disabled by default |
@@ -550,6 +562,12 @@ java -jar target/tcpmon-tls-0.6.16.jar --retention-max-age 7d --retention-max-se
 
 SQLite reuses the freed pages for new traffic but does not shrink the file. Run `sqlite3 sessions/sessions.db 'VACUUM'` while tcpmon-tls is stopped to reclaim disk space.
 
+### Connection limits
+
+- **Idle timeout** (`--proxy-idle-timeout`, default `5m`): a connection with no reads or writes for this long is closed. The session ends with status `IDLE_TIMEOUT` and shows `Closed: idle timeout` in its timeline. Connections holding an intercepted payload stay open while you decide. Raise it or pass `0` for long-polling, SSE or WebSocket clients that stay quiet for longer.
+- **Connect timeout** (`--proxy-connect-timeout`, default `10s`): an upstream that does not accept the connection in time fails the session with `TARGET_CONNECT_FAILED`.
+- **Max connections** (`--proxy-max-connections`): extra connections are closed right away. They are logged and counted in `GET /api/runtime` (`proxyLimits.rejectedConnections`) but do not create sessions, so a connection flood cannot fill the session store.
+
 ### Capture limit
 
 Long-lived connections (downloads, streaming, large uploads) can store a lot of data. `--capture-max-bytes 10MB` caps the payload bytes stored per session, counting both directions:
@@ -611,7 +629,7 @@ mvn -q test
 npm run test:web
 ```
 
-`npm run test:all` runs both suites. `mvn -q test` covers the Java backend and control plane. `npm run test:web` runs the lightweight frontend helper suite with Node's built-in test runner, without extra dependencies.
+`npm run test:all` runs both suites. `mvn -q test` covers the Java backend and control plane. Proxy integration tests (`*IntegrationTest`) are excluded from `mvn test` and run with `mvn -q verify`. `npm run test:web` runs the lightweight frontend helper suite with Node's built-in test runner, without extra dependencies.
 
 ## License
 

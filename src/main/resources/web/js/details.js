@@ -358,6 +358,9 @@ function describeNoResponse(data) {
   if (events.some(e => e && e.type === 'TARGET_CONNECT_FAILED')) {
     return 'No response \u00b7 target connection failed';
   }
+  if (events.some(e => e && e.type === 'IDLE_TIMEOUT')) {
+    return 'No response \u00b7 closed by idle timeout';
+  }
   const status = String(data?.status || '').toUpperCase();
   const closedEvent = events.find(e => e && (e.type === 'CLIENT_CLOSED' || e.type === 'TARGET_CLOSED'));
   const isClosed = Boolean(data?.endedAt)
@@ -1492,6 +1495,13 @@ function timelineConfig(event) {
     }
     case 'CLIENT_CLOSED':
       return { icon: '\u25cb', dotClass: 'dot-muted', label: 'Session closed', detail: '' };
+    case 'IDLE_TIMEOUT':
+      return {
+        icon: '\u25cb',
+        dotClass: 'dot-warn',
+        label: 'Closed: idle timeout',
+        detail: details.idleTimeoutMs ? 'No traffic for ' + formatDurationText(Number(details.idleTimeoutMs)) : ''
+      };
     case 'PENDING_RELEASED':
       return { icon: '\u2713', dotClass: 'dot-ok', label: 'Payload released', detail: '' };
     case 'PENDING_DROPPED':

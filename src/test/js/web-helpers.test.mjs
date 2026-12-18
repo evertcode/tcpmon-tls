@@ -1820,6 +1820,17 @@ test('status cell shows capture truncated badge with configured limit', () => {
   assert.equal(ctx.buildStatusCell({ responseStatusCode: '200' }).querySelector('.status-truncated'), null);
 });
 
+test('idle timeout closes are explained in the no-response text and timeline', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'IDLE_TIMEOUT', details: { idleTimeoutMs: 300000 } }] }),
+    'No response \u00b7 closed by idle timeout'
+  );
+  const config = ctx.timelineConfig({ type: 'IDLE_TIMEOUT', details: { idleTimeoutMs: 300000 } });
+  assert.equal(config.label, 'Closed: idle timeout');
+  assert.equal(config.detail, 'No traffic for 300.0 s');
+});
+
 test('duration cell marks held requests', () => {
   const ctx = loadWebHelpers();
   const heldCell = ctx.buildDurationCell(120, 15600);

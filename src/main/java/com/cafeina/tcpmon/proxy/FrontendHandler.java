@@ -18,6 +18,7 @@ import io.netty.channel.ChannelOption;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandshakeCompletionEvent;
+import io.netty.handler.timeout.IdleStateEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -39,6 +40,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
     private final SslContext outboundSslContext;
     private volatile Channel outboundChannel;
     private volatile String sessionId;
+    private volatile String closeStatus = "CLIENT_CLOSED";
 
     FrontendHandler(ProxyConfig config, RouteConfig route, RouteRegistry registry, SessionStore sessionStore, SslContext outboundSslContext) {
         this.config = config;
@@ -77,6 +79,8 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                 .group(inboundChannel.eventLoop())
                 .channel(NioSocketChannel.class)
                 .option(ChannelOption.AUTO_READ, true)
+                .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) Math.min(Integer.MAX_VALUE,
+                        config.limits().connectTimeout().toMillis()))
                 .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext));
 
         bootstrap.connect(route.target().host(), route.target().port()).addListener((ChannelFutureListener) future -> {
@@ -271,7 +275,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
             closeOnFlush(outboundChannel);
         }
         if (sessionId != null) {
-            sessionStore.closeSessionAsync(sessionId, "CLIENT_CLOSED");
+            sessionStore.closeSessionAsync(sessionId, closeStatus);
             log.debug("Client disconnected routeId={} sessionId={}", route.id(), sessionId);
         }
     }
@@ -287,6 +291,10 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void userEventTriggered(ChannelHandlerContext context, Object event) throws Exception {
+        if (event instanceof IdleStateEvent && sessionId != null) {
+            handleIdle(context);
+            return;
+        }
         if (event instanceof SslHandshakeCompletionEvent handshakeEvent && sessionId != null) {
             if (handshakeEvent.isSuccess()) {
                 sessionStore.recordTlsAsync(sessionId, true, sslDetails(context.channel(), handshakeEvent));
@@ -298,6 +306,18 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
             }
         }
         super.userEventTriggered(context, event);
+    }
+
+    /** Closes idle connections unless a payload is held by an interceptor waiting for the user. */
+    private void handleIdle(ChannelHandlerContext context) {
+        if (!sessionStore.pendingPayloads(sessionId).isEmpty()) {
+            return;
+        }
+        long idleMs = config.limits().idleTimeout().toMillis();
+        closeStatus = "IDLE_TIMEOUT";
+        sessionStore.recordLifecycleAsync(sessionId, "IDLE_TIMEOUT", Map.of("idleTimeoutMs", idleMs));
+        log.debug("Closing idle connection routeId={} sessionId={} idleTimeoutMs={}", route.id(), sessionId, idleMs);
+        context.close();
     }
 
     private static Map<String, Object> sslDetails(Channel channel, SslHandshakeCompletionEvent event) {

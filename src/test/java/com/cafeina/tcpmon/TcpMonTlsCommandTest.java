@@ -196,6 +196,37 @@ class TcpMonTlsCommandTest {
     }
 
     @Test
+    void proxyLimitsDefaultToFiveMinuteIdleAndTenSecondConnect() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        ProxyLimitsConfig limits = command.toConfig().limits();
+        assertEquals(java.time.Duration.ofMinutes(5), limits.idleTimeout());
+        assertEquals(java.time.Duration.ofSeconds(10), limits.connectTimeout());
+        assertNull(limits.maxConnections());
+    }
+
+    @Test
+    void parsesProxyLimitFlags() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs(
+                "--proxy-idle-timeout", "30s", "--proxy-connect-timeout", "2s", "--proxy-max-connections", "50");
+
+        ProxyLimitsConfig limits = command.toConfig().limits();
+        assertEquals(java.time.Duration.ofSeconds(30), limits.idleTimeout());
+        assertEquals(java.time.Duration.ofSeconds(2), limits.connectTimeout());
+        assertEquals(50, limits.maxConnections());
+    }
+
+    @Test
+    void zeroIdleTimeoutDisablesIt() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--proxy-idle-timeout", "0");
+
+        assertNull(command.toConfig().limits().idleTimeout());
+    }
+
+    @Test
     void cliFlagsOverrideDefaults() {
         TcpMonTlsCommand command = new TcpMonTlsCommand();
         new CommandLine(command).parseArgs(
