@@ -24,8 +24,13 @@ function renderRequestActions(data, exchangeIndex) {
     buildPayloadActionButton('secondary action-alt', 'replay-payload', {
       ...replayDataset, destination: 'target'
     }, 'Send to target', 'send'),
+    buildPayloadActionButton('secondary action-alt', 'copy-curl-from-session', {}, 'Copy as cURL', 'copy'),
     buildPayloadActionsMenu()
   );
+  // Narrow inspectors show these as icons, so the tooltip carries the label.
+  actions.querySelectorAll('.action-alt').forEach(button => {
+    button.title = button.textContent;
+  });
   return actions;
 }
 
@@ -35,12 +40,12 @@ function buildPayloadActionsMenu() {
 
   const summary = document.createElement('summary');
   summary.className = 'utility payload-actions-menu-trigger';
+  summary.title = 'More actions';
   setButtonContent(summary, 'More', 'more');
 
   const items = document.createElement('div');
   items.className = 'payload-actions-menu-items';
   items.append(
-    buildPayloadActionButton('payload-menu-item', 'copy-curl-from-session', {}, 'Copy as cURL', 'copy'),
     buildPayloadActionButton('payload-menu-item', 'download-exchange', { format: 'json' }, 'Download JSON', 'download'),
     buildPayloadActionButton('payload-menu-item', 'download-exchange', { format: 'xml' }, 'Download XML', 'download'),
     buildPayloadActionButton('payload-menu-item', 'edit-and-resend', {}, 'Edit & send', 'edit')

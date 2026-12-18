@@ -144,68 +144,130 @@ function buildPayloadsLayoutBar(activeLayout = 'split') {
   return bar;
 }
 
+const INSPECTOR_TAB_STORAGE_KEY = 'tcpmon-inspector-tab';
+const INSPECTOR_TABS = [
+  ['headers', 'Headers'],
+  ['body', 'Body'],
+  ['timing', 'Timing'],
+  ['tls', 'TLS'],
+  ['frames', 'Frames']
+];
+
+function initializeInspectorTab() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY);
+  } catch (_) {
+    stored = null;
+  }
+  setState('inspectorTab', INSPECTOR_TABS.some(([value]) => value === stored) ? stored : 'headers');
+}
+
+/** Frames only exists for sessions upgraded to WebSocket. */
+function inspectorTabsFor(data) {
+  return INSPECTOR_TABS.filter(([value]) => value !== 'frames' || Boolean(data && data.websocket));
+}
+
+/** The stored tab wins unless this session lacks it (Frames on a plain HTTP session). */
+function resolveInspectorTab(data) {
+  const stored = getState('inspectorTab');
+  return inspectorTabsFor(data).some(([value]) => value === stored) ? stored : 'headers';
+}
+
+/** Arrow keys move along the tablist and wrap; Home and End jump to the ends. */
+function nextInspectorTab(tabValues, current, key) {
+  const index = Math.max(0, tabValues.indexOf(current));
+  if (key === 'ArrowRight') return tabValues[(index + 1) % tabValues.length];
+  if (key === 'ArrowLeft') return tabValues[(index - 1 + tabValues.length) % tabValues.length];
+  if (key === 'Home') return tabValues[0];
+  if (key === 'End') return tabValues[tabValues.length - 1];
+  return null;
+}
+
+function buildInspectorTabs(data, activeTab = resolveInspectorTab(data)) {
+  const tabs = document.createElement('div');
+  tabs.className = 'inspector-tabs';
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Exchange details');
+  const available = inspectorTabsFor(data);
+  for (const [value, label] of available) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = `inspector-tab-${value}`;
+    tab.className = `inspector-tab${value === activeTab ? ' active' : ''}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(value === activeTab));
+    tab.setAttribute('aria-controls', 'inspector-tabpanel');
+    tab.tabIndex = value === activeTab ? 0 : -1;
+    tab.dataset.action = 'select-inspector-tab';
+    tab.dataset.inspectorTab = value;
+    tab.textContent = label;
+    tabs.appendChild(tab);
+  }
+  tabs.addEventListener('keydown', event => {
+    const next = nextInspectorTab(available.map(([value]) => value), resolveInspectorTab(data), event.key);
+    if (!next) return;
+    event.preventDefault();
+    selectInspectorTab(next, { focus: true });
+  });
+  return tabs;
+}
+
+function selectInspectorTab(tab, options = {}) {
+  const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : 'headers';
+  setState('inspectorTab', next);
+  try {
+    localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);
+  } catch (_) {
+    // Ignore storage errors and keep the in-memory tab.
+  }
+  const data = getState('lastLoadedSession');
+  if (!data) return;
+  const exchanges = data.exchanges || [];
+  renderPayloads(exchanges[getState('activeExchangeIndex')] || {}, data);
+  if (options.focus) {
+    document.getElementById('payloads')
+      ?.querySelector(`[data-inspector-tab="${resolveInspectorTab(data)}"]`)
+      ?.focus();
+  }
+}
+
 function renderPayloads(activeExchange, data) {
   const request = activeExchange.request || data.latestRequest;
   const response = activeExchange.response || data.latestResponse;
   const payloads = document.getElementById('payloads');
   const layout = getState('payloadLayout') === 'stacked' ? 'stacked' : 'split';
-  const children = [];
-  if (data.websocket) {
-    const tab = getState('detailTab') === 'frames' ? 'frames' : 'exchange';
-    children.push(buildDetailTabs(tab));
-    if (tab === 'frames') {
-      const panel = document.createElement('section');
-      panel.id = 'ws-frames-panel';
-      panel.className = 'ws-frames';
-      panel.setAttribute('role', 'tabpanel');
-      children.push(panel);
-      payloads.replaceChildren(...children);
-      showWebSocketFrames(data.sessionId);
-      return;
-    }
+  const tab = resolveInspectorTab(data);
+  const panel = document.createElement('section');
+  panel.id = 'inspector-tabpanel';
+  panel.className = `inspector-tabpanel inspector-tabpanel-${tab}`;
+  panel.setAttribute('role', 'tabpanel');
+  panel.setAttribute('aria-labelledby', `inspector-tab-${tab}`);
+  payloads.replaceChildren(buildInspectorTabs(data, tab), panel);
+
+  if (tab === 'frames') {
+    const frames = document.createElement('section');
+    frames.id = 'ws-frames-panel';
+    frames.className = 'ws-frames';
+    panel.appendChild(frames);
+    showWebSocketFrames(data.sessionId);
+    return;
   }
-  const tlsPanel = buildTlsPanel(data);
-  if (tlsPanel) {
-    children.push(tlsPanel);
+  if (tab === 'timing') {
+    panel.appendChild(buildTimingPanel(data));
+    return;
   }
-  children.push(buildPayloadsLayoutBar(layout));
+  if (tab === 'tls') {
+    panel.appendChild(buildTlsPanel(data) || buildPayloadEmptySection('This connection did not use TLS on either side.'));
+    return;
+  }
   const grid = document.createElement('section');
   grid.className = `payload-grid${layout === 'stacked' ? ' payload-grid-stacked' : ''}`;
   grid.append(
-    buildPayloadCard('Request', request, 'CLIENT_TO_TARGET', data),
-    buildPayloadCard('Response', response, 'TARGET_TO_CLIENT', data)
+    buildPayloadCard('Request', request, 'CLIENT_TO_TARGET', data, tab),
+    buildPayloadCard('Response', response, 'TARGET_TO_CLIENT', data, tab)
   );
-  children.push(grid);
-  payloads.replaceChildren(...children);
-}
-
-/** `Exchange` / `Frames` switch shown for sessions upgraded to WebSocket. */
-function buildDetailTabs(activeTab) {
-  const tabs = document.createElement('div');
-  tabs.className = 'segmented-control detail-tabs';
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Session detail');
-  for (const [value, label] of [['exchange', 'Exchange'], ['frames', 'Frames']]) {
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.className = 'segmented-option';
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(value === activeTab));
-    tab.tabIndex = value === activeTab ? 0 : -1;
-    tab.dataset.action = 'select-detail-tab';
-    tab.dataset.detailTab = value;
-    tab.textContent = label;
-    tabs.appendChild(tab);
-  }
-  return tabs;
-}
-
-function selectDetailTab(tab) {
-  setState('detailTab', tab === 'frames' ? 'frames' : 'exchange');
-  const data = getState('lastLoadedSession');
-  if (!data) return;
-  const exchanges = data.exchanges || [];
-  renderPayloads(exchanges[getState('activeExchangeIndex')] || {}, data);
+  panel.append(buildPayloadsLayoutBar(layout), grid);
 }
 
 const WEBSOCKET_FRAMES_PAGE_SIZE = 500;
@@ -258,7 +320,7 @@ function selectWebSocketFrame(seq) {
 /** Live update from the `ws-frame` event: appends new frames when the Frames tab of that session is open. */
 function handleWebSocketFrameEvent(sessionId) {
   const cache = getState('webSocketFrames');
-  if (getState('activeSession') !== sessionId || getState('detailTab') !== 'frames' || cache.sessionId !== sessionId) return;
+  if (getState('activeSession') !== sessionId || getState('inspectorTab') !== 'frames' || cache.sessionId !== sessionId) return;
   if (cache.loading || cache.hasMore || getState('webSocketFramesRefreshTimer')) return;
   setState('webSocketFramesRefreshTimer', setTimeout(() => {
     setState('webSocketFramesRefreshTimer', null);
@@ -458,35 +520,19 @@ function buildWebSocketFramePreview(frame) {
   return preview;
 }
 
+/** TLS tab content: negotiated protocol and cipher on each side of the proxy. */
 function buildTlsPanel(data) {
   const inbound = data.inboundTls || {};
   const outbound = data.outboundTls || {};
   if (!inbound.protocol && !inbound.cipherSuite && !outbound.protocol && !outbound.cipherSuite) return null;
 
-  const details = document.createElement('details');
-  details.className = 'route-card tls-panel';
-
-  const summary = document.createElement('summary');
-  summary.className = 'tls-panel-summary';
-
-  const title = document.createElement('strong');
-  title.className = 'tls-panel-title';
-  title.textContent = 'TLS';
-
-  const subtitle = document.createElement('span');
-  subtitle.className = 'muted tls-panel-subtitle';
-  subtitle.textContent = `${inbound.protocol || ''}${inbound.protocol && outbound.protocol ? ' / ' : ''}${inbound.protocol !== outbound.protocol ? outbound.protocol || '' : ''}`;
-  summary.append(title, subtitle);
-
   const section = document.createElement('div');
-  section.className = 'tls-section tls-section-padded';
+  section.className = 'route-card tls-panel tls-section tls-section-padded';
   section.append(
     buildTlsColumn('Inbound (client → proxy)', inbound),
     buildTlsColumn('Outbound (proxy → target)', outbound)
   );
-
-  details.append(summary, section);
-  return details;
+  return section;
 }
 
 let interceptHoldTimerId = null;
@@ -1513,7 +1559,11 @@ function buildPayloadToolbarButton(action, dataset, label, icon = 'copy') {
   return button;
 }
 
-function buildPayloadCard(title, payload, expectedDirection, data) {
+/**
+ * `part` picks what the card shows: 'headers' (start line and headers), 'body', or 'all'.
+ * The inspector tabs render one part at a time; 'all' keeps the full card for other callers.
+ */
+function buildPayloadCard(title, payload, expectedDirection, data, part = 'all') {
   const payloadHeadersExpanded = getState('payloadHeadersExpanded');
   const article = document.createElement('article');
   article.className = 'payload-card';
@@ -1547,6 +1597,15 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     article.classList.add('payload-card-raw');
     article.append(
       buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), false),
+      part === 'headers'
+        ? buildPayloadEmptySection('Raw TCP payload: there are no HTTP headers. The bytes are in the Body tab.')
+        : buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false)
+    );
+    return article;
+  }
+  if (part === 'body') {
+    article.append(
+      buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), true),
       buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false)
     );
     return article;
@@ -1555,10 +1614,10 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), true),
     buildStartLineSection(decoded.startLine || 'No HTTP start line', { showTtfbSpacer: isRequest && responseTtfb != null })
   );
-  article.append(
-    buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded),
-    buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0)
-  );
+  article.appendChild(buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded));
+  if (part !== 'headers') {
+    article.appendChild(buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0));
+  }
   return article;
 }
 
@@ -1657,43 +1716,47 @@ function livePendingEvents(data) {
   return candidates.filter(event => !resolved.has(event.pendingId));
 }
 
-function renderEventsAndEditor(data) {
-  const eventsExpanded = getState('eventsExpanded');
+/** Timing tab content: exchange count, net duration and the waterfall. */
+function buildTimingPanel(data) {
   const exchanges = data.exchanges || [];
   const events = data.events || [];
   const startMs = data.startedAt ? new Date(data.startedAt).getTime() : null;
   const endMs = data.endedAt ? new Date(data.endedAt).getTime() : null;
   const heldMs = heldMsFromEvents(events);
   const netDurMs = (startMs && endMs && endMs > startMs) ? Math.max(0, (endMs - startMs) - heldMs) : null;
-  const durLabel = netDurMs != null
-    ? ' \u00b7 ' + formatDurationText(netDurMs)
-    : '';
+  const durLabel = netDurMs != null ? ' \u00b7 ' + formatDurationText(netDurMs) : '';
+
+  const panel = document.createElement('div');
+  panel.className = 'route-card timing-panel';
+
+  const meta = document.createElement('p');
+  meta.className = 'muted timing-panel-meta';
+  meta.textContent = `${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`;
+
+  panel.append(meta, applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
+  return panel;
+}
+
+/**
+ * Keep-alive sessions carry several exchanges: the switcher (and Compare) sits above the tabs
+ * so it is reachable from every tab. Single-exchange sessions render nothing here.
+ */
+function renderEventsAndEditor(data) {
+  const exchanges = data.exchanges || [];
   const container = document.getElementById('events-and-editor');
-  const details = document.createElement('details');
-  details.className = 'events-card';
-  details.dataset.action = 'toggle-events-expanded';
-  details.open = eventsExpanded;
-
-  const summary = document.createElement('summary');
-  summary.className = 'events-summary';
-
-  const summaryTitle = document.createElement('span');
-  const titleStrong = document.createElement('strong');
-  titleStrong.textContent = 'Timing';
-  summaryTitle.appendChild(titleStrong);
-
-  const summaryMeta = document.createElement('span');
-  summaryMeta.className = 'muted';
-  summaryMeta.appendChild(document.createTextNode(`${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`));
-  summary.append(summaryTitle, summaryMeta);
-
-  const body = document.createElement('div');
-  body.className = 'events-body';
-  body.appendChild(buildExchangeButtons(exchanges));
-  body.appendChild(applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
-
-  details.append(summary, body);
-  container.replaceChildren(details);
+  const switcher = buildExchangeButtons(exchanges);
+  if (!switcher.children || !switcher.children.length) {
+    container.replaceChildren();
+    return;
+  }
+  const strip = document.createElement('div');
+  strip.className = 'exchange-switcher';
+  strip.setAttribute('aria-label', 'Exchanges on this connection');
+  const label = document.createElement('span');
+  label.className = 'muted exchange-switcher-label';
+  label.textContent = 'Exchange';
+  strip.append(label, switcher);
+  container.replaceChildren(strip);
 }
 
 /**
@@ -2059,10 +2122,6 @@ function setPayloadHeadersExpanded(title, open) {
     [title]: open
   };
   setState('payloadHeadersExpanded', payloadHeadersExpanded);
-}
-
-function setEventsExpanded(open) {
-  setState('eventsExpanded', open);
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {

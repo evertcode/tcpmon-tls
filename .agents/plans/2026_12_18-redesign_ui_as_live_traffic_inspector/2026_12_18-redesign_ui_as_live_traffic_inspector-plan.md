@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T19:40:00Z"
+last_implementation_at: "2026-12-18T20:45:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -133,18 +133,18 @@ The route stops owning the page: the default scope is all routes, the route beco
 
 Put what developers look for first: a sticky summary and tabs, with the main actions visible.
 
-- [ ] Add `buildInspectorSummary(exchange)`: sticky header with method, full URL, status, duration and size.
-- [ ] Add `buildInspectorTabs(exchange)`: Headers | Body | Timing | TLS (plus Frames for WebSocket sessions), with arrow-key tablist behaviour and the selected tab persisted in `tcpmon-inspector-tab`.
-- [ ] Move request/response headers into the Headers tab, the body viewer (Pretty/Raw/Hex) into the Body tab, the existing waterfall into Timing and `buildTlsPanel` into TLS.
-- [ ] Show Copy as cURL, Send via proxy and Replay as visible actions; keep Download JSON/XML and Edit & send in "More".
-- [ ] Tests:
-  - [ ] Update "renderRequestActions keeps primary actions visible and secondary actions in menu" (Copy as cURL now visible).
-  - [ ] Update "renderPayloads renders Side-by-side and Stacked layout switcher and applies stacked class" for the Headers/Body tabs.
-  - [ ] "inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions"
-  - [ ] "inspector tabs support arrow-key navigation and persist the selected tab"
-  - [ ] "inspector summary shows method, url, status, duration and size"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `buildInspectorSummary(selection)` (takes the selection view model the exchange header already uses, not the raw exchange): sticky header with method, full URL (`buildExchangeRequestUrl`: scheme from inbound TLS, host from the `Host` header, path fallback; the host truncates before the path), status, duration and response size.
+- [x] Add `buildInspectorTabs(data)`: Headers | Body | Timing | TLS (plus Frames for WebSocket sessions), with arrow-key tablist behaviour (Left/Right wrap, Home/End, focus follows selection) and the selected tab persisted in `tcpmon-inspector-tab` (default Headers; a stored Frames tab falls back to Headers on plain sessions). Replaces the old Exchange/Frames switch (`detailTab`, `select-detail-tab`).
+- [x] Move request/response headers into the Headers tab, the body viewer (Pretty/Raw/Hex) into the Body tab, the existing waterfall into Timing (`buildTimingPanel`) and `buildTlsPanel` into TLS (now a plain section, with an empty state when neither side used TLS). The exchange switcher and Compare for keep-alive sessions moved above the tabs so every tab reaches them; the collapsible Timing card (`eventsExpanded`) is gone.
+- [x] Show Copy as cURL, Send via proxy and Replay (Send to target) as visible actions; keep Download JSON/XML and Edit & send in "More". Below a 620px inspector the secondary actions, More and Note become icon-only with tooltips so the summary stays at two rows.
+- [x] Tests:
+  - [x] Update "renderRequestActions keeps primary actions visible and secondary actions in menu" (Copy as cURL now visible).
+  - [x] Update "renderPayloads renders Side-by-side and Stacked layout switcher and applies stacked class" for the Headers/Body tabs ("Headers and Body tabs render the Side-by-side and Stacked layout switcher and apply the stacked class"); "loadSessionDetails hydrates truncated request and response bodies before rendering" now opens the Body tab, and "websocket sessions show exchange and frames tabs" is replaced by the tabs test below.
+  - [x] "inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions"
+  - [x] "inspector tabs support arrow-key navigation and persist the selected tab"
+  - [x] "inspector summary shows method, url, status, duration and size"
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 5: Meaningful color, numbers and typography
 
@@ -270,6 +270,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 4 (tabbed inspector).
+Implement Phase 5 (meaningful color, numbers and typography).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ and folds every route into a single filter 🧭.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, and files each exchange into tidy tabs 🗂️.

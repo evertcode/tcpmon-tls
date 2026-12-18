@@ -618,11 +618,14 @@ test('renderRequestActions keeps primary actions visible and secondary actions i
   const visibleButtons = actions.children.filter(child => child.tagName === 'button');
   const menu = findFirst(actions, node => node.className === 'payload-actions-menu');
 
-  assert.equal(visibleButtons.length, 2);
+  assert.equal(visibleButtons.length, 3);
   assert.ok(menu);
   assert.equal(visibleButtons[0].textContent, 'Send via proxy');
   assert.equal(visibleButtons[1].textContent, 'Send to target');
-  assert.equal(findFirst(menu, node => node.textContent === 'Copy as cURL').dataset.action, 'copy-curl-from-session');
+  assert.equal(visibleButtons[2].textContent, 'Copy as cURL');
+  assert.equal(visibleButtons[2].dataset.action, 'copy-curl-from-session');
+  assert.equal(findFirst(menu, node => node.textContent === 'Copy as cURL'), null, 'Copy as cURL is no longer hidden in More');
+  assert.ok(findFirst(menu, node => node.textContent === 'Edit & send'));
   assert.equal(findFirst(menu, node => node.textContent === 'Download JSON').dataset.format, 'json');
   assert.equal(findFirst(menu, node => node.textContent === 'Download XML').dataset.format, 'xml');
 });
@@ -794,7 +797,7 @@ test('loadSessionDetails hydrates truncated request and response bodies before r
     }
     return {};
   };
-  ctx.patchState({ activeSession: null, activeExchangeIndex: 0 });
+  ctx.patchState({ activeSession: null, activeExchangeIndex: 0, inspectorTab: 'body' });
 
   await ctx.loadSessionDetails('session-1');
 
@@ -2969,7 +2972,7 @@ test('app.css defines 4-row .payload-card grid, >= 24px fold targets, 1-column .
   assert.equal(css.includes('.tl-item'), false);
 });
 
-test('renderPayloads renders Side-by-side and Stacked layout switcher and applies stacked class', () => {
+test('Headers and Body tabs render the Side-by-side and Stacked layout switcher and apply the stacked class', () => {
   const ctx = loadWebHelpers();
   const exchange = {
     request: { direction: 'CLIENT_TO_TARGET', size: 12, decoded: { isHttp: true, startLine: 'GET / HTTP/1.1', headers: [], bodyText: '' } },
@@ -2987,11 +2990,21 @@ test('renderPayloads renders Side-by-side and Stacked layout switcher and applie
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'false');
   assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), false);
 
+  assert.equal(payloads.querySelectorAll('.payload-details').length, 2, 'Headers tab shows both header sections');
+  assert.equal(payloads.querySelectorAll('.body-viewer').length, 0, 'Headers tab leaves bodies to the Body tab');
+
   ctx.setPayloadLayout('stacked');
   assert.equal(ctx.getState('payloadLayout'), 'stacked');
   assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), true);
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
+
+  ctx.setState('inspectorTab', 'body');
+  ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
+  assert.equal(payloads.querySelectorAll('.payload-layout-btn').length, 2);
+  assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), true);
+  assert.equal(payloads.querySelectorAll('.payload-details').length, 0, 'Body tab leaves headers to the Headers tab');
+  assert.match(payloads.textContent, /ok/);
 });
 
 test('buildPayloadCard renders compact empty-body state without line-number gutter when body is empty', () => {
@@ -3866,15 +3879,111 @@ test('frame preview opens binary frames in hex', async () => {
   assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  00 01 ff/);
 });
 
-test('websocket sessions show exchange and frames tabs', () => {
+test('inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions', () => {
   const ctx = loadWebHelpers();
-  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false });
-  assert.equal(ctx.document.getElementById('payloads').querySelector('[data-action="select-detail-tab"]'), null);
+  const payloads = ctx.document.getElementById('payloads');
+  const tabLabels = () => Array.from(payloads.querySelectorAll('[role="tab"]'), tab => tab.textContent);
 
-  ctx.renderPayloads({}, { sessionId: 's-1', websocket: true });
-  const tabs = ctx.document.getElementById('payloads').querySelectorAll('[data-action="select-detail-tab"]');
-  assert.deepEqual(Array.from(tabs, tab => tab.textContent), ['Exchange', 'Frames']);
-  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
+  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS']);
+  assert.equal(payloads.querySelector('[role="tablist"]').getAttribute('aria-label'), 'Exchange details');
+  assert.equal(payloads.querySelector('[role="tab"]').getAttribute('aria-selected'), 'true');
+  assert.equal(payloads.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), 'inspector-tab-headers');
+
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: true, events: [] });
+  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS', 'Frames']);
+
+  ctx.setState('inspectorTab', 'frames');
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
+  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Headers', 'a stored Frames tab falls back on plain sessions');
+
+  ctx.setState('inspectorTab', 'tls');
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [], inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256' } });
+  assert.match(payloads.querySelector('[role="tabpanel"]').textContent, /TLS_AES_128_GCM_SHA256/);
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [] });
+  assert.match(payloads.querySelector('[role="tabpanel"]').textContent, /did not use TLS/);
+
+  ctx.setState('inspectorTab', 'timing');
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] });
+  assert.ok(payloads.querySelector('.timing-panel'));
+  assert.match(payloads.querySelector('.timing-panel-meta').textContent, /1 exchange/);
+});
+
+test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  const session = { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] };
+  ctx.patchState({ lastLoadedSession: session, activeExchangeIndex: 0 });
+  ctx.initializeInspectorTab();
+  assert.equal(ctx.getState('inspectorTab'), 'headers', 'Headers is the default tab');
+
+  const payloads = ctx.document.getElementById('payloads');
+  ctx.renderPayloads({}, session);
+  const pressKey = key => {
+    let prevented = false;
+    payloads.querySelector('[role="tablist"]').listeners.keydown({ key, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+
+  assert.equal(pressKey('ArrowRight'), true);
+  assert.equal(ctx.getState('inspectorTab'), 'body');
+  const selected = payloads.querySelector('[aria-selected="true"]');
+  assert.equal(selected.textContent, 'Body');
+  assert.equal(selected.tabIndex, 0);
+  assert.equal(selected.focused, true, 'focus follows the selected tab');
+  assert.equal(store.get('tcpmon-inspector-tab'), 'body');
+
+  pressKey('End');
+  assert.equal(ctx.getState('inspectorTab'), 'tls');
+  pressKey('ArrowRight');
+  assert.equal(ctx.getState('inspectorTab'), 'headers', 'ArrowRight wraps to the first tab');
+  pressKey('ArrowLeft');
+  assert.equal(ctx.getState('inspectorTab'), 'tls', 'ArrowLeft wraps to the last tab');
+  pressKey('Home');
+  assert.equal(ctx.getState('inspectorTab'), 'headers');
+  assert.equal(pressKey('a'), false, 'other keys are left alone');
+
+  ctx.selectInspectorTab('timing');
+  ctx.setState('inspectorTab', 'headers');
+  ctx.initializeInspectorTab();
+  assert.equal(ctx.getState('inspectorTab'), 'timing', 'the stored tab is restored');
+});
+
+test('inspector summary shows method, url, status, duration and size', () => {
+  const ctx = loadWebHelpers();
+  const session = {
+    sessionId: 's-1',
+    inboundTls: { protocol: 'TLSv1.3' },
+    exchanges: [{
+      index: 0,
+      request: { decoded: { headers: [{ name: 'Host', value: 'api.example.test' }] } }
+    }]
+  };
+  const selection = ctx.buildActiveSelectionViewModel({
+    sessionId: 's-1',
+    exchangeIndex: 0,
+    requestMethod: 'POST',
+    requestPath: '/orders?id=7',
+    responseStatusCode: 201,
+    durationMs: 42,
+    responseSizeBytes: 2048
+  }, 's-1', session);
+
+  const summary = ctx.buildInspectorSummary(selection);
+  assert.equal(summary.querySelector('.method-badge').textContent, 'POST');
+  assert.equal(summary.querySelector('.exchange-header-path').textContent, 'https://api.example.test/orders?id=7');
+  assert.equal(summary.querySelector('.status-badge').textContent, '201');
+  assert.equal(summary.querySelector('.exchange-header-duration').textContent, '42 ms');
+  assert.equal(summary.querySelector('.exchange-header-size').textContent, '2.0 KB');
+
+  assert.equal(ctx.buildExchangeRequestUrl({ exchanges: [{ index: 0, request: { decoded: { headers: [] } } }] }, 0, '/plain'), '/plain',
+    'without a Host header the summary keeps the path');
+  assert.equal(ctx.buildExchangeRequestUrl({ exchanges: [{ index: 0, request: { decoded: { headers: [{ name: 'host', value: 'svc:8080' }] } } }] }, 0, '/x'),
+    'http://svc:8080/x', 'plain connections use http');
 });
 
 test('frames tab loads frames and appends new ones after the last seq', async () => {
@@ -3887,7 +3996,7 @@ test('frames tab loads frames and appends new ones after the last seq', async ()
       : { frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'hi'), wsFrame(2, 'TARGET_TO_CLIENT', 1, 'hello')], hasMore: false };
   };
   ctx.document.getElementById('ws-frames-panel');
-  ctx.patchState({ activeSession: 's-ws', detailTab: 'frames' });
+  ctx.patchState({ activeSession: 's-ws', inspectorTab: 'frames' });
 
   ctx.showWebSocketFrames('s-ws');
   await new Promise(resolve => setTimeout(resolve, 0));

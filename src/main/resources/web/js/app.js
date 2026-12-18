@@ -659,8 +659,8 @@ function bindUiEvents() {
       case 'close-inspector':
         closeInspectorDrawer();
         break;
-      case 'select-detail-tab':
-        selectDetailTab(actionEl.dataset.detailTab);
+      case 'select-inspector-tab':
+        selectInspectorTab(actionEl.dataset.inspectorTab);
         break;
       case 'select-ws-frame':
         selectWebSocketFrame(actionEl.dataset.seq);
@@ -971,8 +971,6 @@ function bindUiEvents() {
     }
     if (action === 'toggle-payload-headers') {
       setPayloadHeadersExpanded(detailsEl.dataset.title || '', detailsEl.open);
-    } else if (action === 'toggle-events-expanded') {
-      setEventsExpanded(detailsEl.open);
     }
   }, true);
 }
@@ -1318,6 +1316,7 @@ initializeRoutesPanel();
 renderCaptureControls();
 initializeRequestTimeRange();
 initializePayloadLayout();
+initializeInspectorTab();
 initializeBodyWrap();
 initializeStaticButtonIcons();
 applyPlatformShortcutLabels();

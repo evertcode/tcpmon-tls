@@ -416,6 +416,10 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
     endedAt: activeSession.endedAt || '',
     requestMethod: activeSession.requestMethod || '',
     requestPath: activeSession.requestPath || '',
+    requestUrl: (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId)
+      ? buildExchangeRequestUrl(lastLoadedSession, activeSession.exchangeIndex, activeSession.requestPath)
+      : '',
+    responseSizeBytes: activeSession.responseSizeBytes == null ? null : Number(activeSession.responseSizeBytes),
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
     startedAt: activeSession.startedAt || '',
     captureTruncated: Boolean(activeSession.captureTruncated
@@ -424,6 +428,23 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
       || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.websocket)),
     notes
   };
+}
+
+/**
+ * Full URL as the client asked for it: scheme from the inbound TLS state, host from the
+ * request's Host header. Falls back to the bare path when there is no Host header.
+ */
+function buildExchangeRequestUrl(session, exchangeIndex, requestPath) {
+  const path = requestPath || '';
+  const exchanges = Array.isArray(session && session.exchanges) ? session.exchanges : [];
+  const exchange = exchanges.find(item => Number(item.index) === Number(exchangeIndex || 0)) || exchanges[0] || {};
+  const request = exchange.request || (session && session.latestRequest) || {};
+  const headers = Array.isArray(request.decoded && request.decoded.headers) ? request.decoded.headers : [];
+  const hostHeader = headers.find(header => String(header.name || '').toLowerCase() === 'host');
+  const host = hostHeader ? String(hostHeader.value || '').trim() : '';
+  if (!host || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return path;
+  const secure = Boolean(session.inboundTls && (session.inboundTls.protocol || session.inboundTls.cipherSuite));
+  return `${secure ? 'https' : 'http'}://${host}${path.startsWith('/') ? path : '/' + path}`;
 }
 
 function resolveActiveSessionSummary(sessions, requestRows, selectedSessionId, selectedExchangeIndex, lastLoadedSession) {
@@ -1128,20 +1149,7 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
 
   const top = document.createElement('div');
   top.className = 'exchange-header-top';
-
-  const request = document.createElement('div');
-  request.className = 'exchange-header-request';
-  if (selection.requestMethod) {
-    const method = document.createElement('span');
-    method.className = `method-badge ${methodBadgeClass(selection.requestMethod)}`;
-    method.textContent = selection.requestMethod;
-    request.appendChild(method);
-  }
-  const path = document.createElement('span');
-  path.className = 'exchange-header-path mono';
-  path.textContent = selection.requestPath || '/';
-  path.title = selection.requestPath || '/';
-  request.appendChild(path);
+  const request = buildInspectorSummary(selection);
 
   const noteButton = document.createElement('button');
   noteButton.type = 'button';
@@ -1154,7 +1162,50 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   noteButton.title = selection.notes ? 'This request has a note' : 'Add a note to this request';
   setButtonContent(noteButton, 'Note', 'edit');
 
-  // Client and start time are already on the selected row, so the header keeps one line.
+  const controls = document.createElement('div');
+  controls.className = 'exchange-header-actions';
+  if (actionsEl) {
+    controls.appendChild(actionsEl);
+  }
+  controls.appendChild(noteButton);
+
+  top.append(request, controls);
+  panel.append(top);
+  return panel;
+}
+
+/**
+ * Sticky inspector summary: method, full URL, status, duration and response size on one line.
+ * Client and start time are already on the selected row, so they stay out of it.
+ */
+function buildInspectorSummary(selection) {
+  const request = document.createElement('div');
+  request.className = 'exchange-header-request inspector-summary';
+  if (selection.requestMethod) {
+    const method = document.createElement('span');
+    method.className = `method-badge ${methodBadgeClass(selection.requestMethod)}`;
+    method.textContent = selection.requestMethod;
+    request.appendChild(method);
+  }
+  const target = selection.requestUrl || selection.requestPath || '/';
+  const path = document.createElement('span');
+  path.className = 'exchange-header-path mono';
+  path.title = target;
+  // The origin truncates before the path, which is what tells requests apart.
+  const originMatch = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)(.*)$/i.exec(target);
+  if (originMatch) {
+    const origin = document.createElement('span');
+    origin.className = 'exchange-header-origin';
+    origin.textContent = originMatch[1];
+    const pathname = document.createElement('span');
+    pathname.className = 'exchange-header-pathname';
+    pathname.textContent = originMatch[2] || '/';
+    path.append(origin, pathname);
+  } else {
+    path.textContent = target;
+  }
+  request.appendChild(path);
+
   const status = document.createElement('span');
   status.className = 'exchange-header-status';
   if (selection.statusCode) {
@@ -1167,24 +1218,23 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
     status.textContent = selection.noResponseText
       || (typeof describeNoResponse === 'function' ? describeNoResponse(selection) : 'Waiting for response');
   }
-  const duration = document.createElement('span');
-  duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
-  duration.textContent = formatDurationText(selection.durationMs);
   request.append(status);
-  if (selection.durationMs != null) request.append(duration);
+  if (selection.durationMs != null) {
+    const duration = document.createElement('span');
+    duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
+    duration.textContent = formatDurationText(selection.durationMs);
+    request.append(duration);
+  }
+  if (selection.responseSizeBytes != null) {
+    const size = document.createElement('span');
+    size.className = 'exchange-header-size muted';
+    size.textContent = formatBytesText(selection.responseSizeBytes);
+    size.title = 'Response size';
+    request.append(size);
+  }
   if (selection.captureTruncated) request.append(buildCaptureTruncatedBadge());
   if (selection.websocket) request.append(buildWebSocketBadge());
-
-  const controls = document.createElement('div');
-  controls.className = 'exchange-header-actions';
-  if (actionsEl) {
-    controls.appendChild(actionsEl);
-  }
-  controls.appendChild(noteButton);
-
-  top.append(request, controls);
-  panel.append(top);
-  return panel;
+  return request;
 }
 
 function buildCaptureTruncatedBadge() {
