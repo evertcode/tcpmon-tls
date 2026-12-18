@@ -32,6 +32,94 @@ class SessionStoreTest {
     Path tempDir;
 
     @Test
+    void prunesClosedSessionsOlderThanMaxAge() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String closed = closedSession(store);
+            String open = store.openSession("default", "client", "listener", "target");
+
+            int removed = store.pruneSessions(java.time.Instant.now().plusSeconds(1), null);
+
+            assertEquals(1, removed);
+            assertNull(store.sessionDetails(closed));
+            assertNotNull(store.sessionDetails(open));
+            assertEquals(1, store.lastPrune().orElseThrow().count());
+        }
+    }
+
+    @Test
+    void keepsSessionsNewerThanMaxAge() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String closed = closedSession(store);
+
+            assertEquals(0, store.pruneSessions(java.time.Instant.now().minusSeconds(3600), null));
+            assertNotNull(store.sessionDetails(closed));
+        }
+    }
+
+    @Test
+    void prunesOldestSessionsBeyondMaxCount() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String oldest = closedSession(store);
+            Thread.sleep(5);
+            String middle = closedSession(store);
+            Thread.sleep(5);
+            String newest = closedSession(store);
+
+            int removed = store.pruneSessions(null, 1);
+
+            assertEquals(2, removed);
+            assertNull(store.sessionDetails(oldest));
+            assertNull(store.sessionDetails(middle));
+            assertNotNull(store.sessionDetails(newest));
+        }
+    }
+
+    @Test
+    void doesNotPruneSessionsWithPendingIntercepts() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String held = closedSession(store);
+            store.addPending(held, Direction.CLIENT_TO_TARGET, "GET / HTTP/1.1\r\n\r\n".getBytes(), bytes -> { });
+
+            assertEquals(0, store.pruneSessions(java.time.Instant.now().plusSeconds(1), 1));
+            assertNotNull(store.sessionDetails(held));
+        }
+    }
+
+    @Test
+    void pruneRemovesEventsAndExchangesInCascade() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = closedSession(store);
+            CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
+            store.addChangeListener(changes::add);
+
+            store.pruneSessions(java.time.Instant.now().plusSeconds(1), null);
+
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+                 Statement statement = connection.createStatement()) {
+                for (String table : List.of("session_events", "session_exchanges")) {
+                    try (ResultSet rows = statement.executeQuery(
+                            "select count(*) from " + table + " where session_id = '" + sessionId + "'")) {
+                        assertEquals(0, rows.getInt(1), table);
+                    }
+                }
+            }
+            SessionChangeEvent pruned = changes.stream()
+                    .filter(change -> "sessions-pruned".equals(change.type())).findFirst().orElseThrow();
+            assertEquals("1", pruned.reason());
+        }
+    }
+
+    private static String closedSession(SessionStore store) {
+        String sessionId = store.openSession("default", "client", "listener", "target");
+        store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.closeSession(sessionId, "CLOSED");
+        return sessionId;
+    }
+
+    @Test
     void releasesPendingPayloadWithEditedContent() throws Exception {
         try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             String sessionId = store.openSession("default", "client", "listener", "target");

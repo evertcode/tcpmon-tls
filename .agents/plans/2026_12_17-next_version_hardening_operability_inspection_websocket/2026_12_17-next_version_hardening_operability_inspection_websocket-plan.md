@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T01:15:00Z"
+last_implementation_at: "2026-12-18T02:10:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -165,7 +165,7 @@ Add an unauthenticated liveness endpoint and run the container as non-root with 
 - [ ] Build the image locally and confirm the container reports `healthy` and runs as UID 10001. Pending: the Docker daemon was not running during implementation, and the user chose to verify it later.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 5: Session retention policy
 
@@ -173,28 +173,40 @@ Bound `sessions.db` growth by age and session count.
 
 **Public contracts**
 
-- CLI / config: `--retention-max-age` (duration such as `7d` or `12h`; disabled by default), `--retention-max-sessions` (int; disabled by default). New `RetentionConfig(Duration maxAge, Integer maxSessions)` record in `ProxyConfig`.
-- `SessionStore.pruneSessions(Instant olderThan, Integer maxSessions): int`. Removes closed sessions with their events and exchanges and skips sessions that have pending intercepts.
-- `RetentionScheduler`: new class that runs the prune every minute.
-- SSE event `sessions-pruned` with `{ "count": n }`.
-- `GET /api/runtime` adds `retention: { maxAge, maxSessions, lastPrunedAt, lastPrunedCount }`.
-- UI copy in the Overview strip: `Retention: 7d · 10,000 sessions`, or `Retention: off`.
+- CLI / config: `--retention-max-age` (`45s`, `30m`, `12h`, `7d` or ISO-8601; disabled by default) and `--retention-max-sessions` (int; disabled by default). Config file section `retention: { maxAge, maxSessions }` (`ConfigFile.RetentionSection`).
+- New record `RetentionConfig(Duration maxAge, Integer maxSessions)` with `disabled()`, `enabled()`, `parseDuration(String)` and `formatDuration(Duration)`. New `ProxyConfig.retention` field; existing constructors default to `RetentionConfig.disabled()`.
+- `SessionStore.pruneSessions(Instant olderThan, Integer maxSessions): int` removes closed sessions (events and exchanges go through cascading foreign keys). It skips open sessions and sessions with pending intercepts.
+- `SessionStore.lastPrune(): Optional<PruneResult>`. New record `PruneResult(Instant prunedAt, int count)`.
+- New class `session/RetentionScheduler` (daemon thread `session-retention`, runs every minute, starts only when the policy is enabled). `TcpMonApplication` starts and closes it.
+- SSE event `sessions-pruned`, a `SessionChangeEvent` whose `reason` carries the removed count. The UI refreshes the session list and request table when it arrives.
+- `GET /api/runtime` and `GET /api/config` add `retention: { enabled, maxAge, maxSessions, lastPrunedAt, lastPrunedCount }`.
+- UI copy in the Overview strip: item `Retention` with the value `7d · 10,000 sessions` or `off`. It appears once the config is loaded.
 - Tests `SessionStoreTest`:
   - `prunes closed sessions older than max age`
+  - `keeps sessions newer than max age`
   - `prunes oldest sessions beyond max count`
   - `does not prune sessions with pending intercepts`
-  - `prune removes events and exchanges in cascade`
+  - `prune removes events and exchanges in cascade` (also checks the `sessions-pruned` event)
+- Tests `RetentionSchedulerTest` (new):
+  - `run once prunes sessions older than max age relative to clock`
+  - `disabled policy does not start thread`
 - Tests `TcpMonTlsCommandTest`:
+  - `retention is disabled by default`
+  - `parses retention flags`
   - `parses retention durations`
+  - `reads retention from config file`
+- Tests `web-helpers.test.mjs`:
+  - `overview strip shows the retention policy when config is loaded`
+  - `formats retention policy labels`
 
 **To-do**
 
-- [ ] Add the config, CLI flags and duration parsing.
-- [ ] Implement `pruneSessions` and `RetentionScheduler`, and wire them in `TcpMonApplication`.
-- [ ] Emit the SSE event. The UI refreshes the list and overview when it arrives.
-- [ ] Show the retention policy in the Overview strip.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Add the config, CLI flags and duration parsing.
+- [x] Implement `pruneSessions` and `RetentionScheduler`, and wire them in `TcpMonApplication`.
+- [x] Emit the SSE event. The UI refreshes the list and overview when it arrives.
+- [x] Show the retention policy in the Overview strip.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 6: Per-session capture cap
@@ -443,6 +455,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 5 (session retention policy) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 6 (per-session capture cap) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked and a heartbeat on the shell, thanks to [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat and old sessions swept away by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 🐢 💨

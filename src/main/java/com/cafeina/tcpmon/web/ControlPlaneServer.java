@@ -1053,6 +1053,7 @@ public final class ControlPlaneServer implements AutoCloseable {
             routes.add(buildRoutePayload(route));
         }
         result.put("routes", routes);
+        result.put("retention", buildRetentionPayload());
         return result;
     }
 
@@ -1068,6 +1069,19 @@ public final class ControlPlaneServer implements AutoCloseable {
         payload.put("liveUpdateClients", sseClients.size());
         payload.put("liveUpdateClientLimit", MAX_SSE_CLIENTS);
         payload.put("sessionsDir", proxyConfig.sessionsDir().toAbsolutePath().toString());
+        payload.put("retention", buildRetentionPayload());
+        return payload;
+    }
+
+    private Map<String, Object> buildRetentionPayload() {
+        com.cafeina.tcpmon.RetentionConfig retention = proxyConfig.retention();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("enabled", retention.enabled());
+        payload.put("maxAge", com.cafeina.tcpmon.RetentionConfig.formatDuration(retention.maxAge()));
+        payload.put("maxSessions", retention.maxSessions());
+        var lastPrune = sessionStore.lastPrune();
+        payload.put("lastPrunedAt", lastPrune.map(com.cafeina.tcpmon.session.PruneResult::prunedAt).orElse(null));
+        payload.put("lastPrunedCount", lastPrune.map(com.cafeina.tcpmon.session.PruneResult::count).orElse(null));
         return payload;
     }
 

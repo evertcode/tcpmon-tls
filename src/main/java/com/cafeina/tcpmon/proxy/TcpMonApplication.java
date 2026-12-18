@@ -3,6 +3,7 @@ package com.cafeina.tcpmon.proxy;
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
 import com.cafeina.tcpmon.replay.ReplayService;
+import com.cafeina.tcpmon.session.RetentionScheduler;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.util.JsonSupport;
 import com.cafeina.tcpmon.web.ControlPlaneServer;
@@ -18,6 +19,7 @@ public final class TcpMonApplication implements AutoCloseable {
     private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private TcpMonProxy proxy;
     private ControlPlaneServer controlPlaneServer;
+    private RetentionScheduler retentionScheduler;
 
     public TcpMonApplication(ProxyConfig config) {
         this.config = config;
@@ -42,6 +44,9 @@ public final class TcpMonApplication implements AutoCloseable {
                     new ReplayService(config, registry));
             this.controlPlaneServer.start();
         }
+
+        this.retentionScheduler = new RetentionScheduler(sessionStore, config.retention());
+        this.retentionScheduler.start();
 
         Runtime.getRuntime().addShutdownHook(new Thread(this::close));
         for (RouteConfig route : registry.routes()) {
@@ -74,6 +79,9 @@ public final class TcpMonApplication implements AutoCloseable {
     @Override
     public void close() {
         log.info("Stopping tcpmon-tls");
+        if (retentionScheduler != null) {
+            retentionScheduler.close();
+        }
         if (controlPlaneServer != null) {
             controlPlaneServer.close();
         }

@@ -275,6 +275,10 @@ java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
     "format": "text",
     "accessLog": false,
     "metricsLog": false
+  },
+  "retention": {
+    "maxAge": "7d",
+    "maxSessions": 10000
   }
 }
 ```
@@ -300,6 +304,9 @@ logging:
   format: text
   accessLog: false
   metricsLog: false
+retention:
+  maxAge: 7d
+  maxSessions: 10000
 ```
 
 ### CLI flags
@@ -331,6 +338,8 @@ java -jar target/tcpmon-tls-0.6.16.jar \
 | `--ui-tls-keystore-type` | Keystore type (`PKCS12` by default) |
 | `--sessions-dir` | Directory for the SQLite session database |
 | `--intercept-mode` | `NONE`, `REQUEST`, `RESPONSE`, or `BOTH` |
+| `--retention-max-age` | Remove closed sessions older than this (`45s`, `30m`, `12h`, `7d` or ISO-8601 `PT12H`); disabled by default |
+| `--retention-max-sessions` | Keep at most this many sessions, removing the oldest closed ones first; disabled by default |
 | `--log-level` | Logging level: `TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR` |
 | `--log-format` | Console log format: `text` or `json` |
 | `--access-log` | Enable control plane access logs |
@@ -518,6 +527,22 @@ sessions/
 - event details used by the local UI
 
 `pending payloads` remain in memory only and are not restored after restart.
+
+### Retention
+
+By default every session is kept and `sessions.db` grows without limit. Set a retention policy to bound it:
+
+```bash
+java -jar target/tcpmon-tls-0.6.16.jar --retention-max-age 7d --retention-max-sessions 10000
+```
+
+- A background job runs every minute and removes closed sessions, with their events and exchanges.
+- `--retention-max-age` removes sessions that started before `now - maxAge`.
+- `--retention-max-sessions` removes the oldest closed sessions until the total is within the limit.
+- Open sessions and sessions with a pending intercept are never removed, so the total can briefly exceed the limit.
+- The policy and the last run appear in `GET /api/runtime` (`retention`) and in the Overview strip (`Retention`).
+
+SQLite reuses the freed pages for new traffic but does not shrink the file. Run `sqlite3 sessions/sessions.db 'VACUUM'` while tcpmon-tls is stopped to reclaim disk space.
 
 ## Interception
 

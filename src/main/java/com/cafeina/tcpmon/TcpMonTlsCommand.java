@@ -59,6 +59,14 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
     @Option(names = "--ui-tls-keystore-type", description = "Keystore type for the UI TLS keystore (default: PKCS12).")
     private String uiTlsKeystoreType;
 
+    @Option(names = "--retention-max-age", description = "Remove closed sessions older than this (45s, 30m, 12h, 7d "
+            + "or ISO-8601). Disabled by default.")
+    private String retentionMaxAge;
+
+    @Option(names = "--retention-max-sessions", description = "Keep at most this many sessions; the oldest closed ones "
+            + "are removed first. Disabled by default.")
+    private Integer retentionMaxSessions;
+
     @Option(names = "--intercept-mode")
     private InterceptMode interceptMode;
 
@@ -163,7 +171,16 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
                 effectiveInterceptMode,
                 effectiveProtocols,
                 effectiveCiphers,
-                effectiveLogging);
+                effectiveLogging,
+                resolveRetention(fileConfig));
+    }
+
+    private RetentionConfig resolveRetention(ConfigFile fileConfig) {
+        ConfigFile.RetentionSection fileRetention = fileConfig == null ? null : fileConfig.retention();
+        String maxAge = select(retentionMaxAge, fileRetention == null ? null : fileRetention.maxAge(), null);
+        Integer maxSessions = select(retentionMaxSessions,
+                fileRetention == null ? null : fileRetention.maxSessions(), null);
+        return new RetentionConfig(RetentionConfig.parseDuration(maxAge), maxSessions);
     }
 
     private List<String> resolveRedactHeaders(ConfigFile fileConfig) {

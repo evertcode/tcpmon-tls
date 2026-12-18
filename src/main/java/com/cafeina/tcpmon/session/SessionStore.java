@@ -60,6 +60,7 @@ public final class SessionStore implements AutoCloseable {
     private final ObjectMapper objectMapper;
     private final PasswordEncryptor passwordEncryptor;
     private final Connection connection;
+    private volatile PruneResult lastPrune;
     private final ExecutorService writeExecutor = Executors.newSingleThreadExecutor(new SessionWriterThreadFactory());
     private final Map<String, PendingPayload> pendingPayloads = new ConcurrentHashMap<>();
     private final Map<String, String> sessionRouteIds = new ConcurrentHashMap<>();
@@ -2273,6 +2274,99 @@ public final class SessionStore implements AutoCloseable {
             statement.executeUpdate();
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to update active target for route " + routeId, exception);
+        }
+    }
+
+    /**
+     * Removes closed sessions (with their events and exchanges, via cascading foreign keys).
+     * Open sessions and sessions with pending intercepts are never removed.
+     *
+     * @param olderThan   remove closed sessions that started before this instant; {@code null} disables the check.
+     * @param maxSessions keep at most this many sessions by removing the oldest closed ones; {@code null} disables it.
+     * @return number of removed sessions.
+     */
+    public synchronized int pruneSessions(Instant olderThan, Integer maxSessions) {
+        if (olderThan == null && maxSessions == null) {
+            return 0;
+        }
+        java.util.Set<String> pendingSessionIds = pendingPayloads.values().stream()
+                .map(PendingPayload::sessionId)
+                .collect(java.util.stream.Collectors.toSet());
+        record Candidate(String sessionId, Instant startedAt) {
+        }
+        List<Candidate> deletable = new ArrayList<>();
+        int total = 0;
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("select session_id, started_at, status from sessions")) {
+            while (resultSet.next()) {
+                total++;
+                String sessionId = resultSet.getString("session_id");
+                Instant startedAt = parseInstantOrNull(resultSet.getString("started_at"));
+                if (!"OPEN".equalsIgnoreCase(resultSet.getString("status"))
+                        && !pendingSessionIds.contains(sessionId)
+                        && startedAt != null) {
+                    deletable.add(new Candidate(sessionId, startedAt));
+                }
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to list sessions for retention", exception);
+        }
+        deletable.sort(java.util.Comparator.comparing(Candidate::startedAt));
+
+        java.util.Set<String> toDelete = new java.util.LinkedHashSet<>();
+        if (olderThan != null) {
+            for (Candidate candidate : deletable) {
+                if (candidate.startedAt().isBefore(olderThan)) {
+                    toDelete.add(candidate.sessionId());
+                }
+            }
+        }
+        if (maxSessions != null) {
+            int remaining = total - toDelete.size();
+            for (Candidate candidate : deletable) {
+                if (remaining <= maxSessions) {
+                    break;
+                }
+                if (toDelete.add(candidate.sessionId())) {
+                    remaining--;
+                }
+            }
+        }
+
+        if (!toDelete.isEmpty()) {
+            deleteSessions(toDelete);
+        }
+        lastPrune = new PruneResult(Instant.now(), toDelete.size());
+        if (!toDelete.isEmpty()) {
+            publishChange(new SessionChangeEvent(
+                    "sessions-pruned", null, null, lastPrune.prunedAt(), String.valueOf(toDelete.size())));
+        }
+        return toDelete.size();
+    }
+
+    /** Result of the latest {@link #pruneSessions(Instant, Integer)} call, if any. */
+    public java.util.Optional<PruneResult> lastPrune() {
+        return java.util.Optional.ofNullable(lastPrune);
+    }
+
+    private void deleteSessions(java.util.Collection<String> sessionIds) {
+        try {
+            connection.setAutoCommit(false);
+            try (PreparedStatement statement = connection.prepareStatement("delete from sessions where session_id = ?")) {
+                for (String sessionId : sessionIds) {
+                    statement.setString(1, sessionId);
+                    statement.addBatch();
+                }
+                statement.executeBatch();
+                connection.commit();
+            } catch (SQLException exception) {
+                connection.rollback();
+                throw exception;
+            } finally {
+                connection.setAutoCommit(true);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to delete " + sessionIds.size() + " sessions", exception);
         }
     }
 

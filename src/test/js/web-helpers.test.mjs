@@ -2064,6 +2064,28 @@ test('overview renders a compact telemetry strip instead of hero cards', () => {
   assert.match(strip.textContent, /1\.5 s/);
 });
 
+test('overview strip shows the retention policy when config is loaded', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('proxyConfig', { routes: [], retention: { enabled: true, maxAge: '7d', maxSessions: 10000 } });
+  ctx.setState('overviewData', {
+    windowMinutes: 60,
+    totals: { requests: 1, errors: 0, errorRate: 0, p50Ms: 5, p95Ms: 9 },
+    routes: [],
+    slowestPaths: []
+  });
+  ctx.renderOverview();
+  const strip = ctx.document.getElementById('overview').querySelector('.overview-telemetry-strip');
+  assert.equal(strip.querySelectorAll('.overview-telemetry-item').length, 5);
+  assert.match(strip.textContent, /Retention7d · 10,000 sessions/);
+});
+
+test('formats retention policy labels', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.formatRetentionPolicy({ enabled: false }), 'off');
+  assert.equal(ctx.formatRetentionPolicy({ enabled: true, maxAge: '12h', maxSessions: null }), '12h');
+  assert.equal(ctx.formatRetentionPolicy({ enabled: true, maxAge: null, maxSessions: 500 }), '500 sessions');
+});
+
 test('slowest paths rows open the route filtered to that path', () => {
   const ctx = loadWebHelpers();
   const card = ctx.buildSlowestPathsTable({

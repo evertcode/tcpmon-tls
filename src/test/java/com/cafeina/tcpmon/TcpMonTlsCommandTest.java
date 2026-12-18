@@ -123,6 +123,53 @@ class TcpMonTlsCommandTest {
     }
 
     @Test
+    void retentionIsDisabledByDefault() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        assertFalse(command.toConfig().retention().enabled());
+    }
+
+    @Test
+    void parsesRetentionFlags() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--retention-max-age", "7d", "--retention-max-sessions", "10000");
+
+        RetentionConfig retention = command.toConfig().retention();
+        assertEquals(java.time.Duration.ofDays(7), retention.maxAge());
+        assertEquals(10000, retention.maxSessions());
+    }
+
+    @Test
+    void parsesRetentionDurations() {
+        assertEquals(java.time.Duration.ofSeconds(45), RetentionConfig.parseDuration("45s"));
+        assertEquals(java.time.Duration.ofMinutes(30), RetentionConfig.parseDuration("30m"));
+        assertEquals(java.time.Duration.ofHours(12), RetentionConfig.parseDuration("12H"));
+        assertEquals(java.time.Duration.ofHours(12), RetentionConfig.parseDuration("PT12H"));
+        assertNull(RetentionConfig.parseDuration(" "));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> RetentionConfig.parseDuration("one week"));
+        assertEquals("7d", RetentionConfig.formatDuration(java.time.Duration.ofDays(7)));
+        assertEquals("90m", RetentionConfig.formatDuration(java.time.Duration.ofMinutes(90)));
+    }
+
+    @Test
+    void readsRetentionFromConfigFile() throws Exception {
+        Path config = tempDir.resolve("tcpmon.yml");
+        Files.writeString(config, """
+                retention:
+                  maxAge: 12h
+                  maxSessions: 500
+                """);
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--config", config.toString());
+
+        RetentionConfig retention = command.toConfig().retention();
+        assertEquals(java.time.Duration.ofHours(12), retention.maxAge());
+        assertEquals(500, retention.maxSessions());
+    }
+
+    @Test
     void cliFlagsOverrideDefaults() {
         TcpMonTlsCommand command = new TcpMonTlsCommand();
         new CommandLine(command).parseArgs(

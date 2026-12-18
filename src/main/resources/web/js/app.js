@@ -971,6 +971,7 @@ async function connectEventStream() {
   nextEventSource.addEventListener('session-closed', handleSessionChange);
   nextEventSource.addEventListener('pending-released', handleSessionChange);
   nextEventSource.addEventListener('pending-dropped', handleSessionChange);
+  nextEventSource.addEventListener('sessions-pruned', handleSessionChange);
 }
 
 async function handleSessionChange(event) {
@@ -982,6 +983,12 @@ async function handleSessionChange(event) {
   }
   if (getState('activeView') === 'overview') {
     scheduleOverviewRefresh();
+    return;
+  }
+  if (payload.type === 'sessions-pruned') {
+    // Retention removed old sessions: refresh lists. The active session is never pruned while open.
+    scheduleListRefresh();
+    scheduleRequestTableRefresh();
     return;
   }
   const activeSession = getState('activeSession');

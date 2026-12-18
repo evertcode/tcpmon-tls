@@ -8,7 +8,22 @@ public record ConfigFile(
         String interceptMode,
         List<String> tlsProtocols,
         List<String> tlsCiphers,
-        LoggingSection logging) {
+        LoggingSection logging,
+        RetentionSection retention) {
+    public ConfigFile(
+            UiSection ui,
+            String sessionsDir,
+            String interceptMode,
+            List<String> tlsProtocols,
+            List<String> tlsCiphers,
+            LoggingSection logging) {
+        this(ui, sessionsDir, interceptMode, tlsProtocols, tlsCiphers, logging, null);
+    }
+
+    /** {@code maxAge} accepts {@code 7d}, {@code 12h}, {@code 30m}, {@code 45s} or ISO-8601. */
+    public record RetentionSection(String maxAge, Integer maxSessions) {
+    }
+
     public record UiSection(
             String host,
             Integer port,
