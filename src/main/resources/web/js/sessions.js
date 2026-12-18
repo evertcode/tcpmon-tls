@@ -861,6 +861,7 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     request.sessionId === activeSession && Number(request.exchangeIndex || 0) === activeExchangeIndex
   );
   const tabbableIndex = activeRowIndex >= 0 ? activeRowIndex : 0;
+  const latencyStats = computeLatencyPageStats(sortedRequests);
 
   for (let i = 0; i < sortedRequests.length; i += 1) {
     const request = sortedRequests[i];
@@ -888,10 +889,10 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.appendChild(buildMethodCell(request.requestMethod || ''));
     row.appendChild(buildPathCell(request));
     row.appendChild(buildStatusCell(request));
-    row.appendChild(buildDurationCell(request.durationMs, request.heldMs));
+    row.appendChild(buildDurationCell(request.durationMs, request.heldMs, latencyTone(request, latencyStats)));
     row.appendChild(buildBytesCell(request.responseSizeBytes));
     row.appendChild(buildTextCell(request.clientAddress || '', 'mono'));
-    row.appendChild(buildTextCell(formatTime(request.startedAt)));
+    row.appendChild(buildStartedCell(request.startedAt));
     // Column markers let the stylesheet drop low-value columns when the list pane is narrow.
     columns.forEach(([key], index) => {
       if (row.children[index]) row.children[index].dataset.column = key;
@@ -1021,7 +1022,18 @@ function buildStatusCell(request) {
   return cell;
 }
 
-function buildDurationCell(ms, heldMs = null) {
+/** Absolute time reads as a timeline; the relative age stays one hover away. */
+function buildStartedCell(startedAt) {
+  const cell = document.createElement('td');
+  cell.className = 'started-cell';
+  cell.textContent = formatClockTime(startedAt);
+  const relative = formatTime(startedAt);
+  if (relative) cell.title = relative;
+  return cell;
+}
+
+/** `tone` comes from latencyTone (page outliers); without it the fixed thresholds apply. */
+function buildDurationCell(ms, heldMs = null, tone = undefined) {
   const cell = document.createElement('td');
   const value = Number(ms);
   const span = document.createElement('span');
@@ -1029,7 +1041,7 @@ function buildDurationCell(ms, heldMs = null) {
     span.className = 'muted';
     span.textContent = '—';
   } else {
-    span.className = latencyClass(value);
+    span.className = tone === undefined ? latencyClass(value) : (LATENCY_TONE_CLASS[tone] || 'muted');
     span.textContent = formatDurationText(value);
   }
   cell.appendChild(span);

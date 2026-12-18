@@ -4343,3 +4343,83 @@ test('routes panel collapsed state persists', () => {
   const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
   assert.match(css, /@media \(min-width: 1181px\) \{\s*\.layout\.routes-collapsed \{\s*grid-template-columns: 52px minmax\(0, 1fr\);/);
 });
+
+test('latencyTone marks only page outliers as warn and keeps the rest neutral', () => {
+  const ctx = loadWebHelpers();
+  const rows = [120, 180, 240, 300, 650, 700, 720, 760, 800, 1500].map(durationMs => ({ durationMs }));
+  const stats = ctx.computeLatencyPageStats(rows);
+  assert.equal(stats.p90, 800);
+  assert.equal(ctx.latencyTone({ durationMs: 1500 }, stats), 'warn', 'above p90 and above 500 ms');
+  assert.equal(ctx.latencyTone({ durationMs: 760 }, stats), 'neutral', 'slow but not an outlier on this page');
+  assert.equal(ctx.latencyTone({ durationMs: 120 }, stats), 'neutral');
+  assert.equal(ctx.latencyTone({ durationMs: 2400 }, stats), 'danger', 'above LATENCY_DANGER_MS is always red');
+  assert.equal(ctx.latencyTone({ durationMs: null }, stats), null);
+
+  const fast = ctx.computeLatencyPageStats([10, 20, 30, 40, 50, 60, 70, 80, 90, 400].map(durationMs => ({ durationMs })));
+  assert.equal(ctx.latencyTone({ durationMs: 400 }, fast), 'neutral', 'outliers under 500 ms stay neutral');
+  assert.deepEqual({ ...ctx.computeLatencyPageStats([{ durationMs: null }]) }, { p90: null });
+
+  const table = ctx.buildRequestTableElement(rows.map((row, index) => ({
+    sessionId: `s-${index}`, exchangeIndex: 0, requestMethod: 'GET', requestPath: '/', durationMs: row.durationMs
+  })), null, 0);
+  const durationClasses = table.querySelectorAll('td[data-column="duration"] span').map(span => span.className);
+  assert.equal(durationClasses.filter(name => name === 'latency-warn').length, 1);
+  assert.equal(durationClasses.filter(name => name === 'latency-danger').length, 0);
+});
+
+test('formatClockTime renders absolute time with milliseconds and the cell keeps the relative tooltip', () => {
+  const ctx = loadWebHelpers();
+  const now = new Date(2026, 11, 18, 10, 0, 0, 0);
+  const sameDay = new Date(2026, 11, 18, 9, 5, 7, 42);
+  assert.equal(ctx.formatClockTime(sameDay.toISOString(), now), '09:05:07.042');
+  assert.match(ctx.formatClockTime(new Date(2026, 3, 25, 12, 48, 3, 5).toISOString(), now), / 12:48:03\.005$/, 'earlier days keep a date prefix');
+  assert.equal(ctx.formatClockTime('', now), '');
+
+  const startedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const cell = ctx.buildStartedCell(startedAt);
+  assert.match(cell.textContent, /^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  assert.equal(cell.title, '5m ago');
+
+  const table = ctx.buildRequestTableElement([
+    { sessionId: 's-1', exchangeIndex: 0, requestMethod: 'GET', requestPath: '/', startedAt }
+  ], null, 0);
+  assert.equal(table.querySelector('td[data-column="started"]').title, '5m ago');
+});
+
+test('numeric request columns use tabular numbers and right alignment', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /\.request-table \[data-column="duration"\],\s*\.request-table \[data-column="size"\] \{\s*text-align: right;\s*font-variant-numeric: tabular-nums;/);
+  assert.match(css, /\.request-table \.started-cell \{\s*font-variant-numeric: tabular-nums;/);
+});
+
+test('app.css type scale keeps at least a 1.25 ratio between heading steps', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const token = name => Number(new RegExp(`--text-${name}: (\\d+)px;`).exec(css)[1]);
+  assert.ok(token('lg') / token('base') >= 1.25, 'section heading vs body');
+  assert.ok(token('xl') / token('lg') >= 1.25, 'page heading vs section heading');
+  assert.match(css, /\.sidebar h2,\s*\.content h2 \{\s*margin: 0;\s*font-size: var\(--text-lg\);/);
+  assert.match(css, /\.overview-toolbar h2 \{\s*margin: 0;\s*font-size: var\(--text-xl\);/);
+
+  // Uppercase micro labels reach WCAG AA (4.5:1) on every surface in both themes.
+  const luminance = hex => {
+    const channels = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const [light, dark] = [/:root \{([\s\S]*?)\n\}/, /:root\[data-theme="dark"\] \{([\s\S]*?)\n\}/].map(pattern => pattern.exec(css)[1]);
+  for (const block of [light, dark]) {
+    const value = name => new RegExp(`--${name}: (#[0-9a-f]{6});`, 'i').exec(block)[1];
+    for (const surface of ['canvas', 'surface', 'surface-2', 'surface-3']) {
+      assert.ok(contrast(value('text-label'), value(surface)) >= 4.5, `--text-label on --${surface}`);
+    }
+  }
+  const labelRules = css.match(/[^{}]+\{[^{}]*text-transform: uppercase;[^{}]*\}/g) || [];
+  assert.ok(labelRules.length > 0);
+  for (const rule of labelRules) {
+    assert.doesNotMatch(rule, /color: var\(--text-muted\)/, `uppercase label keeps the muted tone: ${rule.split('{')[0].trim()}`);
+  }
+});

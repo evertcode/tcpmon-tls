@@ -312,6 +312,49 @@ function latencyClass(durationMs) {
   return LATENCY_TONE_CLASS[latencyToneForMs(durationMs)] || 'muted';
 }
 
+function finiteDurationMs(value) {
+  if (value == null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** p90 of the durations on the visible page, so "slow" means slow compared with its neighbours. */
+function computeLatencyPageStats(rows) {
+  const values = (Array.isArray(rows) ? rows : [])
+    .map(row => finiteDurationMs(row && row.durationMs))
+    .filter(value => value != null)
+    .sort((a, b) => a - b);
+  if (!values.length) return { p90: null };
+  return { p90: values[Math.max(0, Math.ceil(values.length * 0.9) - 1)] };
+}
+
+/**
+ * List latency tone: red once a request is slow in absolute terms, amber only for the outliers
+ * of the visible page (above its p90 and above LATENCY_WARN_MS), neutral otherwise.
+ */
+function latencyTone(row, pageStats) {
+  const value = finiteDurationMs(row && row.durationMs);
+  if (value == null) return null;
+  if (value >= LATENCY_DANGER_MS) return 'danger';
+  const p90 = pageStats && pageStats.p90 != null ? Number(pageStats.p90) : null;
+  if (p90 != null && value > p90 && value > LATENCY_WARN_MS) return 'warn';
+  return 'neutral';
+}
+
+/** Absolute capture time with milliseconds; earlier days get a short date prefix. */
+function formatClockTime(value, now = new Date()) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = (number, width = 2) => String(number).padStart(width, '0');
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) return clock;
+  return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${clock}`;
+}
+
 function humanizeDirection(direction) {
   const labels = { CLIENT_TO_TARGET: 'Client \u2192 Target', TARGET_TO_CLIENT: 'Target \u2192 Client' };
   return labels[direction] || String(direction || '');

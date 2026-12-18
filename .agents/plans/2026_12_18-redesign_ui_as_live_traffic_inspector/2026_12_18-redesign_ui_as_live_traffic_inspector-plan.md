@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T20:45:00Z"
+last_implementation_at: "2026-12-18T21:05:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -150,17 +150,17 @@ Put what developers look for first: a sticky summary and tabs, with the main act
 
 Spend color only where it carries meaning and make the list readable as a timeline.
 
-- [ ] Replace the fixed `latencyClass` thresholds in the list with `latencyTone(row, pageStats)`: amber only for outliers of the visible rows (above the page p90 and above 500 ms), red above `LATENCY_DANGER_MS`.
-- [ ] Right-align numeric columns (duration, size) with `font-variant-numeric: tabular-nums`.
-- [ ] Change the started column to absolute `HH:MM:SS.mmm` (`formatClockTime`), with the relative time in the `title` tooltip.
-- [ ] Fix the type scale so adjacent heading steps keep at least a 1.25 ratio; raise contrast of uppercase field labels to WCAG AA in both themes.
-- [ ] Tests:
-  - [ ] "latencyTone marks only page outliers as warn and keeps the rest neutral"
-  - [ ] "formatClockTime renders absolute time with milliseconds and the cell keeps the relative tooltip"
-  - [ ] "numeric request columns use tabular numbers and right alignment"
-  - [ ] "app.css type scale keeps at least a 1.25 ratio between heading steps"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Replace the fixed `latencyClass` thresholds in the list with `latencyTone(row, pageStats)` (`computeLatencyPageStats` gives the page p90): amber only for outliers of the visible rows (above the page p90 and above 500 ms), red above `LATENCY_DANGER_MS`. The route stats, inspector summary and TTFB keep the fixed thresholds.
+- [x] Right-align numeric columns (duration, size) with `font-variant-numeric: tabular-nums`.
+- [x] Change the started column to absolute `HH:MM:SS.mmm` (`formatClockTime`, `buildStartedCell`), with the relative time in the `title` tooltip. Deviation: rows from an earlier day get a short date prefix (`Apr 25 12:48:03.005`), so the column widens to 140px and Response to 88px, Duration to 80px.
+- [x] Fix the type scale so adjacent heading steps keep at least a 1.25 ratio (`--text-lg` 16 → 18px for section headings, `--text-xl` 23px for the Overview page heading; the topbar title uses `--text-lg`); raise contrast of uppercase field labels to WCAG AA in both themes with a new `--text-label` token (6.7:1 or more on every surface). The Impeccable detector still reports `flat-type-hierarchy` because it cannot resolve the `/assets/` stylesheet path and measures browser defaults; the new test checks the real tokens.
+- [x] Tests:
+  - [x] "latencyTone marks only page outliers as warn and keeps the rest neutral"
+  - [x] "formatClockTime renders absolute time with milliseconds and the cell keeps the relative tooltip"
+  - [x] "numeric request columns use tabular numbers and right alignment"
+  - [x] "app.css type scale keeps at least a 1.25 ratio between heading steps" (also checks `--text-label` contrast and that no uppercase label uses `--text-muted`)
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 6: Clear captured requests
 
@@ -270,6 +270,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 5 (meaningful color, numbers and typography).
+Implement Phase 6 (clear captured requests).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, and files each exchange into tidy tabs 🗂️.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags.
