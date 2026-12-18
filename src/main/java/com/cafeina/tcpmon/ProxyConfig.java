@@ -10,9 +10,23 @@ public record ProxyConfig(
         List<String> enabledProtocols,
         List<String> enabledCiphers,
         LoggingConfig logging,
-        RetentionConfig retention) {
+        RetentionConfig retention,
+        CaptureConfig capture) {
     public ProxyConfig {
         retention = retention == null ? RetentionConfig.disabled() : retention;
+        capture = capture == null ? CaptureConfig.unlimited() : capture;
+    }
+
+    public ProxyConfig(
+            UiConfig ui,
+            Path sessionsDir,
+            InterceptMode interceptMode,
+            List<String> enabledProtocols,
+            List<String> enabledCiphers,
+            LoggingConfig logging,
+            RetentionConfig retention) {
+        this(ui, sessionsDir, interceptMode, enabledProtocols, enabledCiphers, logging, retention,
+                CaptureConfig.unlimited());
     }
 
     public ProxyConfig(
@@ -22,7 +36,8 @@ public record ProxyConfig(
             List<String> enabledProtocols,
             List<String> enabledCiphers,
             LoggingConfig logging) {
-        this(ui, sessionsDir, interceptMode, enabledProtocols, enabledCiphers, logging, RetentionConfig.disabled());
+        this(ui, sessionsDir, interceptMode, enabledProtocols, enabledCiphers, logging, RetentionConfig.disabled(),
+                CaptureConfig.unlimited());
     }
 
     public ProxyConfig(

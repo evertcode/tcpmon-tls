@@ -1054,7 +1054,16 @@ public final class ControlPlaneServer implements AutoCloseable {
         }
         result.put("routes", routes);
         result.put("retention", buildRetentionPayload());
+        result.put("capture", buildCapturePayload());
         return result;
+    }
+
+    private Map<String, Object> buildCapturePayload() {
+        Long maxBytes = proxyConfig.capture().maxBytesPerSession();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("maxBytesPerSession", maxBytes);
+        payload.put("maxBytesPerSessionLabel", com.cafeina.tcpmon.CaptureConfig.formatSize(maxBytes));
+        return payload;
     }
 
     private Map<String, Object> buildRuntimePayload() {
@@ -1070,6 +1079,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         payload.put("liveUpdateClientLimit", MAX_SSE_CLIENTS);
         payload.put("sessionsDir", proxyConfig.sessionsDir().toAbsolutePath().toString());
         payload.put("retention", buildRetentionPayload());
+        payload.put("capture", buildCapturePayload());
         return payload;
     }
 

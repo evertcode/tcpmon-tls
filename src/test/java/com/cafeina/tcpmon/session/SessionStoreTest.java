@@ -109,6 +109,73 @@ class SessionStoreTest {
         }
     }
 
+    @Test
+    void migratesSchemaToVersion16() throws Exception {
+        try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            // opening the store runs the migrations
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            try (ResultSet version = statement.executeQuery("pragma user_version")) {
+                assertEquals(16, version.getInt(1));
+            }
+            boolean hasColumn = false;
+            try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
+                while (columns.next()) {
+                    hasColumn |= "capture_truncated".equals(columns.getString("name"));
+                }
+            }
+            assertTrue(hasColumn, "sessions.capture_truncated column");
+        }
+    }
+
+    @Test
+    void marksSessionCaptureAsTruncated() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(10L);
+            String sessionId = store.openSession("default", "client", "listener", "target");
+
+            assertNotNull(store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, "123456".getBytes(), null, Map.of()));
+            SessionEvent partial = store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT, "abcdefgh".getBytes(), null, Map.of());
+            assertNull(store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, "dropped".getBytes(), null, Map.of()));
+
+            assertEquals(4, partial.size());
+            assertEquals(8, partial.details().get("truncatedFromBytes"));
+            Map<String, Object> details = store.sessionDetails(sessionId);
+            assertEquals(true, details.get("captureTruncated"));
+            @SuppressWarnings("unchecked")
+            List<SessionEvent> events = (List<SessionEvent>) details.get("events");
+            List<SessionEvent> truncationEvents = events.stream()
+                    .filter(event -> "CAPTURE_TRUNCATED".equals(event.type())).toList();
+            assertEquals(1, truncationEvents.size());
+            assertEquals(10L, ((Number) truncationEvents.getFirst().details().get("limitBytes")).longValue());
+        }
+    }
+
+    @Test
+    void storesInterceptedPayloadsInFullBeyondCaptureLimit() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(4L);
+            String sessionId = store.openSession("default", "client", "listener", "target");
+
+            SessionEvent held = store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, "GET / HTTP/1.1".getBytes(), "p-1", Map.of());
+
+            assertEquals(14, held.size());
+            assertEquals(false, store.sessionDetails(sessionId).get("captureTruncated"));
+        }
+    }
+
+    @Test
+    void storesEverythingWhenCaptureIsUnlimited() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            byte[] payload = new byte[64 * 1024];
+
+            assertEquals(payload.length, store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, payload, null, Map.of()).size());
+            assertEquals(false, store.sessionDetails(sessionId).get("captureTruncated"));
+        }
+    }
+
     private static String closedSession(SessionStore store) {
         String sessionId = store.openSession("default", "client", "listener", "target");
         store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
@@ -202,7 +269,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(15, version.getInt(1));
+                assertEquals(16, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -556,7 +623,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(15, version.getInt(1));
+                assertEquals(16, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -776,7 +843,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(15, version.getInt(1));
+                assertEquals(16, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

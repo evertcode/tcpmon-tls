@@ -170,6 +170,32 @@ class TcpMonTlsCommandTest {
     }
 
     @Test
+    void parsesCaptureMaxBytes() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--capture-max-bytes", "10MB");
+
+        assertEquals(10L * 1024 * 1024, command.toConfig().capture().maxBytesPerSession());
+    }
+
+    @Test
+    void captureIsUnlimitedByDefault() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        assertNull(command.toConfig().capture().maxBytesPerSession());
+    }
+
+    @Test
+    void parsesAndFormatsCaptureSizes() {
+        assertEquals(512L, CaptureConfig.parseSize("512"));
+        assertEquals(512L * 1024, CaptureConfig.parseSize("512kb"));
+        assertEquals(1024L * 1024 * 1024, CaptureConfig.parseSize("1 GB"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> CaptureConfig.parseSize("ten megs"));
+        assertEquals("10 MB", CaptureConfig.formatSize(10L * 1024 * 1024));
+        assertEquals("300 B", CaptureConfig.formatSize(300L));
+    }
+
+    @Test
     void cliFlagsOverrideDefaults() {
         TcpMonTlsCommand command = new TcpMonTlsCommand();
         new CommandLine(command).parseArgs(

@@ -67,6 +67,10 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
             + "are removed first. Disabled by default.")
     private Integer retentionMaxSessions;
 
+    @Option(names = "--capture-max-bytes", description = "Store at most this many payload bytes per session "
+            + "(bytes or KB, MB, GB, e.g. 10MB). Traffic beyond the limit is still forwarded. Unlimited by default.")
+    private String captureMaxBytes;
+
     @Option(names = "--intercept-mode")
     private InterceptMode interceptMode;
 
@@ -172,7 +176,14 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
                 effectiveProtocols,
                 effectiveCiphers,
                 effectiveLogging,
-                resolveRetention(fileConfig));
+                resolveRetention(fileConfig),
+                resolveCapture(fileConfig));
+    }
+
+    private CaptureConfig resolveCapture(ConfigFile fileConfig) {
+        ConfigFile.CaptureSection fileCapture = fileConfig == null ? null : fileConfig.capture();
+        String maxBytes = select(captureMaxBytes, fileCapture == null ? null : fileCapture.maxBytesPerSession(), null);
+        return new CaptureConfig(CaptureConfig.parseSize(maxBytes));
     }
 
     private RetentionConfig resolveRetention(ConfigFile fileConfig) {

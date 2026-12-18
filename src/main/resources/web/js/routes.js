@@ -420,6 +420,8 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
     requestPath: activeSession.requestPath || '',
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
     startedAt: activeSession.startedAt || '',
+    captureTruncated: Boolean(activeSession.captureTruncated
+      || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.captureTruncated)),
     notes
   };
 }
@@ -1154,6 +1156,7 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   duration.textContent = formatDurationText(selection.durationMs);
   request.append(status);
   if (selection.durationMs != null) request.append(duration);
+  if (selection.captureTruncated) request.append(buildCaptureTruncatedBadge());
 
   const controls = document.createElement('div');
   controls.className = 'exchange-header-actions';
@@ -1165,6 +1168,18 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   top.append(request, controls);
   panel.append(top);
   return panel;
+}
+
+function buildCaptureTruncatedBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'status-badge status-truncated';
+  badge.textContent = 'Capture truncated';
+  const config = typeof getState === 'function' ? getState('proxyConfig') : null;
+  const limit = config && config.capture && config.capture.maxBytesPerSessionLabel;
+  badge.title = limit
+    ? `Traffic beyond ${limit} was forwarded but not stored.`
+    : 'Traffic beyond the capture limit was forwarded but not stored.';
+  return badge;
 }
 
 function buildSessionNotesSection(notes) {

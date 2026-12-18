@@ -791,6 +791,9 @@ function buildStatusCell(request) {
     mockedBadge.title = "This response was served by the route's mock, not the target";
     cell.appendChild(mockedBadge);
   }
+  if (request.captureTruncated && typeof buildCaptureTruncatedBadge === 'function') {
+    cell.appendChild(buildCaptureTruncatedBadge());
+  }
   return cell;
 }
 

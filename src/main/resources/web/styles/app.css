@@ -553,6 +553,7 @@ button.action-edit {
 .status-pending { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .status-no-response { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
 .status-mocked { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); margin-left: 4px; }
+.status-truncated { background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); margin-left: 4px; cursor: help; }
 .latency-neutral { color: var(--text); }
 .latency-warn { color: var(--warn); font-weight: 600; }
 .latency-danger { color: var(--danger); font-weight: 600; }

@@ -1809,6 +1809,17 @@ test('renders redacted header placeholder without a copy button', () => {
   assert.ok(rows[1].querySelector('.header-copy-btn'), 'non-redacted header keeps copy button');
 });
 
+test('status cell shows capture truncated badge with configured limit', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('proxyConfig', { routes: [], capture: { maxBytesPerSession: 10485760, maxBytesPerSessionLabel: '10 MB' } });
+  const cell = ctx.buildStatusCell({ responseStatusCode: '200', captureTruncated: true });
+  const badge = cell.querySelector('.status-truncated');
+  assert.ok(badge, 'expected capture truncated badge');
+  assert.equal(badge.textContent, 'Capture truncated');
+  assert.equal(badge.title, 'Traffic beyond 10 MB was forwarded but not stored.');
+  assert.equal(ctx.buildStatusCell({ responseStatusCode: '200' }).querySelector('.status-truncated'), null);
+});
+
 test('duration cell marks held requests', () => {
   const ctx = loadWebHelpers();
   const heldCell = ctx.buildDurationCell(120, 15600);

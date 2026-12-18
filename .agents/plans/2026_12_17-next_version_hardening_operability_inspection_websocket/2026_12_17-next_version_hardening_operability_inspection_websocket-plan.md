@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T02:10:00Z"
+last_implementation_at: "2026-12-18T03:05:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -207,7 +207,7 @@ Bound `sessions.db` growth by age and session count.
 - [x] Show the retention policy in the Overview strip.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 6: Per-session capture cap
 
@@ -215,24 +215,36 @@ Keep forwarding traffic, but stop persisting it once a session exceeds a byte bu
 
 **Public contracts**
 
-- CLI / config: `--capture-max-bytes` (per session; for example `10MB`; disabled by default).
+- CLI / config: `--capture-max-bytes` (per session, both directions; bytes or `KB`, `MB`, `GB`, such as `10MB`; unlimited by default). Config file section `capture: { maxBytesPerSession }` (`ConfigFile.CaptureSection`).
+- New record `CaptureConfig(Long maxBytesPerSession)` with `unlimited()`, `parseSize(String)` and `formatSize(Long)`. New `ProxyConfig.capture` field; existing constructors default to `CaptureConfig.unlimited()`.
 - Database schema v16: `sessions.capture_truncated INTEGER NOT NULL DEFAULT 0` (`migrateToVersion16`).
-- `SessionStore.markCaptureTruncated(String sessionId)`. Lifecycle event `capture-truncated` with `{ "capturedBytes": n, "limitBytes": m }`.
-- API: session and request rows expose `captureTruncated: boolean`.
-- UI copy: badge `Capture truncated`, with tooltip `Traffic beyond {limit} was forwarded but not stored.`
+- The limit is enforced centrally in `SessionStore` instead of in the proxy handlers, so it covers both directions, mocks and replays in one place.
+  - `SessionStore.configureCaptureLimit(Long maxBytesPerSession)`, called by `TcpMonApplication`.
+  - `SessionStore.recordPayload(...)` stores the crossing payload up to the limit (event detail `truncatedFromBytes`), skips later payloads (returns `null`), and always stores intercepted payloads in full.
+  - `SessionStore.markCaptureTruncated(String sessionId)` records the lifecycle event `CAPTURE_TRUNCATED` once (`{ "capturedBytes": n, "limitBytes": m }`). The event type is uppercase to match the existing lifecycle types.
+- API: session list, session details and request rows expose `captureTruncated: boolean`. `GET /api/config` and `GET /api/runtime` add `capture: { maxBytesPerSession, maxBytesPerSessionLabel }`.
+- UI copy: badge `Capture truncated` in the request table status cell and in the exchange header, with tooltip `Traffic beyond {limit} was forwarded but not stored.`
 - Tests `SessionStoreTest`:
-  - `migrates schema to version 16`
+  - `migrates schema to version 16`, plus the existing legacy migration tests now expect user_version 16
   - `marks session capture as truncated`
+  - `stores intercepted payloads in full beyond capture limit`
+  - `stores everything when capture is unlimited`
 - Tests `TcpMonProxyIntegrationTest`:
   - `forwards full payload but stores only up to capture limit`
+- Tests `TcpMonTlsCommandTest`:
+  - `parses capture max bytes`
+  - `capture is unlimited by default`
+  - `parses and formats capture sizes`
+- Tests `web-helpers.test.mjs`:
+  - `status cell shows capture truncated badge with configured limit`
 
 **To-do**
 
-- [ ] Add the flag and size parsing.
-- [ ] Track captured bytes per session in `FrontendHandler` and `BackendHandler` and skip `recordPayloadAsync` beyond the cap.
-- [ ] Add the migration, the API field and the UI badge.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Add the flag and size parsing.
+- [x] Track captured bytes per session and stop storing beyond the cap. Done in `SessionStore.recordPayload` instead of the handlers.
+- [x] Add the migration, the API field and the UI badge.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 7: Proxy timeouts and connection limit
@@ -455,6 +467,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 6 (per-session capture cap) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 7 (proxy timeouts and connection limit) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat and old sessions swept away by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away and oversized captures trimmed by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 🐢 💨

@@ -131,6 +131,52 @@ class TcpMonProxyIntegrationTest {
         });
     }
 
+    @Test
+    void forwardsFullPayloadButStoresOnlyUpToCaptureLimit() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("capture-cap"), JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(16L);
+            int proxyPort = freePort();
+            RouteConfig route = new RouteConfig("capped",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", echoServer.port(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                    0, 0, null, null, List.of(), false);
+            ProxyConfig config = new ProxyConfig(
+                    new UiConfig("127.0.0.1", 0, false, null, null),
+                    tempDir.resolve("capture-cap"),
+                    InterceptMode.NONE,
+                    List.of("TLSv1.3", "TLSv1.2"),
+                    List.of());
+            String payload = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!?";
+
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, payload);
+                    assertEquals(payload, readText(socket, payload.length()));
+                }
+
+                long deadline = System.currentTimeMillis() + 3_000;
+                String sessionId = null;
+                boolean truncated = false;
+                while (System.currentTimeMillis() < deadline && !truncated) {
+                    var sessions = store.listSessions();
+                    if (!sessions.isEmpty()) {
+                        sessionId = (String) sessions.getFirst().get("sessionId");
+                        truncated = Boolean.TRUE.equals(sessions.getFirst().get("captureTruncated"));
+                    }
+                    if (!truncated) {
+                        Thread.sleep(50);
+                    }
+                }
+                assertTrue(truncated, "session should be flagged as capture truncated");
+                int storedBytes = store.payloadChunks(sessionId).stream().mapToInt(SessionStore.PayloadChunk::size).sum();
+                assertEquals(16, storedBytes);
+            }
+        }
+    }
+
     private interface InterceptScenario {
         void run(SessionStore store, int proxyPort) throws Exception;
     }

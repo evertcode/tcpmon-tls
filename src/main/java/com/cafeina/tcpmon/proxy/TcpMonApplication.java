@@ -29,6 +29,7 @@ public final class TcpMonApplication implements AutoCloseable {
         log.info("Starting tcpmon-tls sessionsDir={} interceptMode={} uiEnabled={}",
                 config.sessionsDir().toAbsolutePath(), config.interceptMode(), config.ui().enabled());
         SessionStore sessionStore = new SessionStore(config.sessionsDir(), JsonSupport.objectMapper());
+        sessionStore.configureCaptureLimit(config.capture().maxBytesPerSession());
 
         List<RouteConfig> initialRoutes = sessionStore.loadRoutes();
         RouteRegistry registry = new RouteRegistry(initialRoutes, sessionStore);

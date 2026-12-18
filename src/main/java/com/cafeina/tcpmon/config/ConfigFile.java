@@ -9,7 +9,23 @@ public record ConfigFile(
         List<String> tlsProtocols,
         List<String> tlsCiphers,
         LoggingSection logging,
-        RetentionSection retention) {
+        RetentionSection retention,
+        CaptureSection capture) {
+    public ConfigFile(
+            UiSection ui,
+            String sessionsDir,
+            String interceptMode,
+            List<String> tlsProtocols,
+            List<String> tlsCiphers,
+            LoggingSection logging,
+            RetentionSection retention) {
+        this(ui, sessionsDir, interceptMode, tlsProtocols, tlsCiphers, logging, retention, null);
+    }
+
+    /** {@code maxBytesPerSession} accepts bytes or {@code KB}, {@code MB}, {@code GB} (e.g. {@code 10MB}). */
+    public record CaptureSection(String maxBytesPerSession) {
+    }
+
     public ConfigFile(
             UiSection ui,
             String sessionsDir,
@@ -17,7 +33,7 @@ public record ConfigFile(
             List<String> tlsProtocols,
             List<String> tlsCiphers,
             LoggingSection logging) {
-        this(ui, sessionsDir, interceptMode, tlsProtocols, tlsCiphers, logging, null);
+        this(ui, sessionsDir, interceptMode, tlsProtocols, tlsCiphers, logging, null, null);
     }
 
     /** {@code maxAge} accepts {@code 7d}, {@code 12h}, {@code 30m}, {@code 45s} or ISO-8601. */

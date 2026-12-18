@@ -51,7 +51,7 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 15;
+    private static final int SCHEMA_VERSION = 16;
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT");
 
@@ -61,6 +61,9 @@ public final class SessionStore implements AutoCloseable {
     private final PasswordEncryptor passwordEncryptor;
     private final Connection connection;
     private volatile PruneResult lastPrune;
+    private volatile Long captureLimitBytes;
+    private final Map<String, Long> capturedBytes = new ConcurrentHashMap<>();
+    private final java.util.Set<String> captureTruncatedSessions = ConcurrentHashMap.newKeySet();
     private final ExecutorService writeExecutor = Executors.newSingleThreadExecutor(new SessionWriterThreadFactory());
     private final Map<String, PendingPayload> pendingPayloads = new ConcurrentHashMap<>();
     private final Map<String, String> sessionRouteIds = new ConcurrentHashMap<>();
@@ -154,6 +157,8 @@ public final class SessionStore implements AutoCloseable {
             closeOpenExchangeSummaries(sessionId);
             publishChange(new SessionChangeEvent("session-closed", sessionId, routeIdForSession(sessionId), Instant.now(), status));
             sessionRouteIds.remove(sessionId);
+            capturedBytes.remove(sessionId);
+            captureTruncatedSessions.remove(sessionId);
         } catch (SQLException exception) {
             throw new IllegalStateException("Unable to close session " + sessionId, exception);
         }
@@ -201,10 +206,35 @@ public final class SessionStore implements AutoCloseable {
         submitWrite(() -> recordTls(sessionId, inbound, details));
     }
 
+    /**
+     * Limits stored payload bytes per session. Bytes beyond the limit are still forwarded by the proxy; they are
+     * just not persisted. {@code null} disables the limit.
+     */
+    public void configureCaptureLimit(Long maxBytesPerSession) {
+        this.captureLimitBytes = maxBytesPerSession;
+    }
+
+    /**
+     * Stores a payload event. Returns {@code null} when the session already reached the capture limit and the
+     * payload was not stored. Intercepted payloads ({@code pendingId != null}) are always stored in full because
+     * the UI needs them to forward or edit the held message.
+     */
     public synchronized SessionEvent recordPayload(String sessionId, Direction direction, byte[] payload, String pendingId, Map<String, Object> extraDetails) {
         requireSessionExists(sessionId);
+        byte[] original = payload;
+        payload = applyCaptureLimit(sessionId, payload, pendingId);
+        boolean truncatedNow = payload.length < original.length && !captureTruncatedSessions.contains(sessionId);
+        if (payload.length == 0 && original.length > 0) {
+            if (truncatedNow) {
+                markCaptureTruncated(sessionId);
+            }
+            return null;
+        }
         String eventId = nextEventId();
         Map<String, Object> details = new LinkedHashMap<>(extraDetails);
+        if (payload.length < original.length) {
+            details.put("truncatedFromBytes", original.length);
+        }
         details.put("base64", Base64.getEncoder().encodeToString(payload));
         SessionEvent event = new SessionEvent(
                 eventId,
@@ -220,7 +250,44 @@ public final class SessionStore implements AutoCloseable {
         insertEvent(sessionId, event, payload);
         rebuildExchangeSummaries(sessionId);
         publishChange(new SessionChangeEvent("session-updated", sessionId, routeIdForSession(sessionId), event.timestamp(), "PAYLOAD"));
+        if (truncatedNow) {
+            markCaptureTruncated(sessionId);
+        }
         return event;
+    }
+
+    private byte[] applyCaptureLimit(String sessionId, byte[] payload, String pendingId) {
+        Long limit = captureLimitBytes;
+        if (limit == null) {
+            return payload;
+        }
+        long alreadyCaptured = capturedBytes.getOrDefault(sessionId, 0L);
+        if (pendingId != null) {
+            capturedBytes.put(sessionId, alreadyCaptured + payload.length);
+            return payload;
+        }
+        long remaining = Math.max(0L, limit - alreadyCaptured);
+        int storedLength = (int) Math.min(payload.length, remaining);
+        capturedBytes.put(sessionId, alreadyCaptured + storedLength);
+        return storedLength == payload.length ? payload : java.util.Arrays.copyOf(payload, storedLength);
+    }
+
+    /** Flags the session as truncated and records a {@code CAPTURE_TRUNCATED} lifecycle event once. */
+    public synchronized void markCaptureTruncated(String sessionId) {
+        if (!captureTruncatedSessions.add(sessionId)) {
+            return;
+        }
+        try (PreparedStatement statement = connection.prepareStatement(
+                "update sessions set capture_truncated = 1 where session_id = ?")) {
+            statement.setString(1, sessionId);
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to mark capture truncated for session " + sessionId, exception);
+        }
+        Map<String, Object> details = new LinkedHashMap<>();
+        details.put("capturedBytes", capturedBytes.getOrDefault(sessionId, 0L));
+        details.put("limitBytes", captureLimitBytes);
+        recordLifecycle(sessionId, "CAPTURE_TRUNCATED", details);
     }
 
     public void recordPayloadAsync(String sessionId, Direction direction, byte[] payload, String pendingId, Map<String, Object> extraDetails) {
@@ -305,6 +372,7 @@ public final class SessionStore implements AutoCloseable {
                     s.client_address,
                     s.listener_address,
                     s.target_address,
+                    s.capture_truncated,
                     (select count(*) from session_events e where e.session_id = s.session_id) as event_count,
                     (select x.request_method from session_exchanges x
                      where x.session_id = s.session_id order by x.exchange_index desc limit 1) as latest_request_method,
@@ -342,6 +410,7 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("listenerAddress", resultSet.getString("listener_address"));
                 payload.put("targetAddress", resultSet.getString("target_address"));
                 payload.put("eventCount", resultSet.getInt("event_count"));
+                payload.put("captureTruncated", resultSet.getInt("capture_truncated") == 1);
                 payload.put("pendingCount", pendingCount(sessionId));
                 payload.put("requestMethod", emptyIfNull(resultSet.getString("latest_request_method")));
                 payload.put("requestPath", emptyIfNull(resultSet.getString("latest_request_path")));
@@ -429,7 +498,8 @@ public final class SessionStore implements AutoCloseable {
                     s.status as session_status,
                     s.client_address,
                     s.listener_address,
-                    s.target_address
+                    s.target_address,
+                    s.capture_truncated
                 from session_exchanges e
                 join sessions s on s.session_id = e.session_id
                 where 1=1
@@ -647,7 +717,8 @@ public final class SessionStore implements AutoCloseable {
                     target_address,
                     inbound_tls_json,
                     outbound_tls_json,
-                    notes
+                    notes,
+                    capture_truncated
                 from sessions
                 where session_id = ?
                 """)) {
@@ -668,6 +739,7 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("inboundTls", readMap(resultSet.getString("inbound_tls_json")));
                 payload.put("outboundTls", readMap(resultSet.getString("outbound_tls_json")));
                 payload.put("notes", resultSet.getString("notes"));
+                payload.put("captureTruncated", resultSet.getInt("capture_truncated") == 1);
                 payload.put("events", loadEvents(sessionId));
                 payload.put("pendingPayloads", pendingPayloads(sessionId));
                 return payload;
@@ -904,6 +976,10 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion15();
             currentVersion = 15;
         }
+        if (currentVersion < 16) {
+            migrateToVersion16();
+            currentVersion = 16;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1124,6 +1200,17 @@ public final class SessionStore implements AutoCloseable {
             rebuildExchangeSummaries(sessionId);
         }
         writeSchemaVersion(14);
+    }
+
+    private void migrateToVersion16() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("alter table sessions add column capture_truncated integer not null default 0");
+        } catch (SQLException exception) {
+            if (!String.valueOf(exception.getMessage()).contains("duplicate column")) {
+                throw exception;
+            }
+        }
+        writeSchemaVersion(16);
     }
 
     private void migrateToVersion15() throws SQLException {
@@ -1770,6 +1857,7 @@ public final class SessionStore implements AutoCloseable {
         row.put("status", sessionStatus);
         row.put("clientAddress", rs.getString("client_address"));
         row.put("listenerAddress", rs.getString("listener_address"));
+        row.put("captureTruncated", rs.getInt("capture_truncated") == 1);
         row.put("targetAddress", rs.getString("target_address"));
         row.put("exchangeIndex", rs.getInt("exchange_index"));
         row.put("requestMethod", emptyIfNull(rs.getString("request_method")));

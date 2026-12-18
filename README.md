@@ -279,6 +279,9 @@ java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
   "retention": {
     "maxAge": "7d",
     "maxSessions": 10000
+  },
+  "capture": {
+    "maxBytesPerSession": "10MB"
   }
 }
 ```
@@ -307,6 +310,8 @@ logging:
 retention:
   maxAge: 7d
   maxSessions: 10000
+capture:
+  maxBytesPerSession: 10MB
 ```
 
 ### CLI flags
@@ -338,6 +343,7 @@ java -jar target/tcpmon-tls-0.6.16.jar \
 | `--ui-tls-keystore-type` | Keystore type (`PKCS12` by default) |
 | `--sessions-dir` | Directory for the SQLite session database |
 | `--intercept-mode` | `NONE`, `REQUEST`, `RESPONSE`, or `BOTH` |
+| `--capture-max-bytes` | Store at most this many payload bytes per session (`1048576`, `512KB`, `10MB`, `1GB`); traffic beyond it is still forwarded. Unlimited by default |
 | `--retention-max-age` | Remove closed sessions older than this (`45s`, `30m`, `12h`, `7d` or ISO-8601 `PT12H`); disabled by default |
 | `--retention-max-sessions` | Keep at most this many sessions, removing the oldest closed ones first; disabled by default |
 | `--log-level` | Logging level: `TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR` |
@@ -543,6 +549,15 @@ java -jar target/tcpmon-tls-0.6.16.jar --retention-max-age 7d --retention-max-se
 - The policy and the last run appear in `GET /api/runtime` (`retention`) and in the Overview strip (`Retention`).
 
 SQLite reuses the freed pages for new traffic but does not shrink the file. Run `sqlite3 sessions/sessions.db 'VACUUM'` while tcpmon-tls is stopped to reclaim disk space.
+
+### Capture limit
+
+Long-lived connections (downloads, streaming, large uploads) can store a lot of data. `--capture-max-bytes 10MB` caps the payload bytes stored per session, counting both directions:
+
+- the proxy keeps forwarding all traffic; only storage stops;
+- the payload that crosses the limit is stored up to the limit, and later payloads are skipped;
+- the session gets a `CAPTURE_TRUNCATED` event and a `Capture truncated` badge in the request table and the exchange header;
+- intercepted (held) payloads are always stored in full, because the UI needs them to forward or edit the message.
 
 ## Interception
 
