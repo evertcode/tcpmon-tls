@@ -648,6 +648,70 @@ class ControlPlaneServerTest {
         });
     }
 
+    @Test
+    void detectsCrossOriginMutations() {
+        assertTrue(ControlPlaneServer.isCrossOriginMutation("POST", "https://evil.example", "127.0.0.1:8080", false));
+        assertTrue(ControlPlaneServer.isCrossOriginMutation("DELETE", "null", "127.0.0.1:8080", false));
+        assertTrue(ControlPlaneServer.isCrossOriginMutation("PUT", "http://127.0.0.1:8080", "127.0.0.1:8080", true));
+        assertFalse(ControlPlaneServer.isCrossOriginMutation("PATCH", "http://127.0.0.1:8080", "127.0.0.1:8080", false));
+        assertFalse(ControlPlaneServer.isCrossOriginMutation("POST", null, "127.0.0.1:8080", false));
+        assertFalse(ControlPlaneServer.isCrossOriginMutation("GET", "https://evil.example", "127.0.0.1:8080", false));
+    }
+
+    @Test
+    void rejectsMutatingRequestWithForeignOrigin(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> response = client.send(
+                    loginRequest(base, "https://evil.example"), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(403, response.statusCode());
+            assertTrue(response.body().contains("Cross-origin request rejected"));
+            assertTrue(response.headers().firstValue("Set-Cookie").isEmpty());
+        });
+    }
+
+    @Test
+    void acceptsMutatingRequestWithSameOrigin(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> response = client.send(
+                    loginRequest(base, base), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+        });
+    }
+
+    @Test
+    void acceptsMutatingRequestWithoutOriginHeader(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> response = client.send(
+                    loginRequest(base, null), java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+        });
+    }
+
+    @Test
+    void servesIndexWithContentSecurityPolicyHeader(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> response = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, response.statusCode());
+            String policy = response.headers().firstValue("Content-Security-Policy").orElseThrow();
+            assertEquals(ControlPlaneServer.CONTENT_SECURITY_POLICY, policy);
+            assertFalse(policy.contains("unsafe-inline"));
+            assertTrue(policy.contains("frame-ancestors 'none'"));
+        });
+    }
+
+    private static java.net.http.HttpRequest loginRequest(String base, String origin) {
+        java.net.http.HttpRequest.Builder builder = java.net.http.HttpRequest
+                .newBuilder(java.net.URI.create(base + "/api/auth/session"))
+                .header("Content-Type", "application/json")
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"token\":\"secret-token\"}"));
+        if (origin != null) {
+            builder.header("Origin", origin);
+        }
+        return builder.build();
+    }
+
     private interface AuthenticatedScenario {
         void run(java.net.http.HttpClient client, String base) throws Exception;
     }

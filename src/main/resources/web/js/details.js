@@ -1223,7 +1223,7 @@ function renderWaterfall(data) {
   function pct(t) { return ((t - t0) / total * 100).toFixed(2); }
   function wpct(ta, tb) { return Math.max(0.3, (tb - ta) / total * 100).toFixed(2); }
   function wfBar(left, w, cls) {
-    return '<div class="wf-bar ' + cls + '" style="left:' + left + '%;width:' + w + '%;"></div>';
+    return '<div class="wf-bar ' + cls + '" data-left="' + left + '" data-width="' + w + '"></div>';
   }
   function wfRow(label, barHtml, dur, extra) {
     return '<div class="wf-row' + (extra || '') + '">'
@@ -1313,7 +1313,7 @@ function renderEventsAndEditor(data) {
   const body = document.createElement('div');
   body.className = 'events-body';
   body.appendChild(buildExchangeButtons(exchanges));
-  body.appendChild(htmlToFragment(renderWaterfall(data)));
+  body.appendChild(applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
 
   details.append(summary, body);
   container.replaceChildren(details);
@@ -1439,6 +1439,16 @@ function buildEditPendingButton(event) {
   button.dataset.decodedPayload = JSON.stringify(event.decoded || null);
   button.dataset.base64Value = event.details?.base64 || '';
   return button;
+}
+
+// Bar geometry travels as data attributes because the Content-Security-Policy blocks inline
+// style attributes; setting the properties through the CSSOM is allowed.
+function applyWaterfallGeometry(fragment) {
+  fragment.querySelectorAll('.wf-bar[data-left]').forEach((bar) => {
+    bar.style.left = bar.dataset.left + '%';
+    bar.style.width = bar.dataset.width + '%';
+  });
+  return fragment;
 }
 
 function htmlToFragment(html) {

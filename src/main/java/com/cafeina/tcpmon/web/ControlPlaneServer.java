@@ -61,6 +61,10 @@ import java.util.regex.Pattern;
 
 public final class ControlPlaneServer implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ControlPlaneServer.class);
+    static final String CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; "
+            + "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+            + "form-action 'self'; frame-ancestors 'none'";
+    private static final java.util.Set<String> MUTATING_METHODS = java.util.Set.of("POST", "PUT", "PATCH", "DELETE");
     private static final Logger accessLog = LoggerFactory.getLogger("com.cafeina.tcpmon.access");
     private static final Logger metricsLog = LoggerFactory.getLogger("com.cafeina.tcpmon.metrics");
     private static final Pattern SAFE_HOSTNAME = Pattern.compile("^[a-zA-Z0-9.\\-_:\\[\\]%*]+$");
@@ -121,17 +125,18 @@ public final class ControlPlaneServer implements AutoCloseable {
         }
         server.createContext("/assets/", this::handleAsset);
         server.createContext("/", this::handleRoot);
-        server.createContext("/api/events", this::handleEvents);
-        server.createContext("/api/sessions", this::handleSessions);
-        server.createContext("/api/requests", this::handleRequests);
-        server.createContext("/api/request-facets", this::handleRequestFacets);
-        server.createContext("/api/overview", this::handleOverview);
-        server.createContext("/api/pending/", this::handlePending);
-        server.createContext("/api/replay", this::handleReplay);
-        server.createContext("/api/config", this::handleConfig);
-        server.createContext("/api/runtime", this::handleRuntime);
-        server.createContext("/api/routes", this::handleRoutes);
-        server.createContext("/api/auth/session", this::handleAuthSession);
+        com.sun.net.httpserver.Filter originCheck = originCheckFilter();
+        server.createContext("/api/events", this::handleEvents).getFilters().add(originCheck);
+        server.createContext("/api/sessions", this::handleSessions).getFilters().add(originCheck);
+        server.createContext("/api/requests", this::handleRequests).getFilters().add(originCheck);
+        server.createContext("/api/request-facets", this::handleRequestFacets).getFilters().add(originCheck);
+        server.createContext("/api/overview", this::handleOverview).getFilters().add(originCheck);
+        server.createContext("/api/pending/", this::handlePending).getFilters().add(originCheck);
+        server.createContext("/api/replay", this::handleReplay).getFilters().add(originCheck);
+        server.createContext("/api/config", this::handleConfig).getFilters().add(originCheck);
+        server.createContext("/api/runtime", this::handleRuntime).getFilters().add(originCheck);
+        server.createContext("/api/routes", this::handleRoutes).getFilters().add(originCheck);
+        server.createContext("/api/auth/session", this::handleAuthSession).getFilters().add(originCheck);
         server.setExecutor(httpExecutor);
         sessionStore.addChangeListener(changeListener);
         server.start();
@@ -1178,6 +1183,49 @@ public final class ControlPlaneServer implements AutoCloseable {
         return false;
     }
 
+    private com.sun.net.httpserver.Filter originCheckFilter() {
+        boolean tls = config.tlsMaterial() != null;
+        return new com.sun.net.httpserver.Filter() {
+            @Override
+            public void doFilter(HttpExchange exchange, Chain chain) throws IOException {
+                if (isCrossOriginMutation(
+                        exchange.getRequestMethod(),
+                        exchange.getRequestHeaders().getFirst("Origin"),
+                        exchange.getRequestHeaders().getFirst("Host"),
+                        tls)) {
+                    log.warn("Rejected cross-origin {} {} origin={}", exchange.getRequestMethod(),
+                            exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("Origin"));
+                    sendJson(exchange, 403, Map.of("error", "Cross-origin request rejected"));
+                    return;
+                }
+                chain.doFilter(exchange);
+            }
+
+            @Override
+            public String description() {
+                return "Rejects mutating requests whose Origin differs from the control plane origin";
+            }
+        };
+    }
+
+    /**
+     * Returns true for state-changing requests sent by a browser page served from another origin.
+     * Requests without an Origin header (curl, scripts) are allowed: they are not CSRF vectors.
+     */
+    static boolean isCrossOriginMutation(String method, String origin, String host, boolean tls) {
+        if (method == null || !MUTATING_METHODS.contains(method.toUpperCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+        if (origin == null || origin.isBlank()) {
+            return false;
+        }
+        if (host == null || host.isBlank()) {
+            return true;
+        }
+        String expected = (tls ? "https://" : "http://") + host.trim();
+        return !expected.equalsIgnoreCase(origin.trim());
+    }
+
     /** Compares tokens in constant time so response timing does not leak how many leading bytes match. */
     static boolean tokensMatch(String expected, String provided) {
         if (expected == null || provided == null) {
@@ -1252,8 +1300,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
         exchange.getResponseHeaders().set("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
-        exchange.getResponseHeaders().set("Content-Security-Policy",
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+        exchange.getResponseHeaders().set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
         if (useGzip) {
             exchange.getResponseHeaders().set("Content-Encoding", "gzip");
             exchange.getResponseHeaders().set("Vary", "Accept-Encoding");

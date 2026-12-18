@@ -9,6 +9,16 @@ created_by:
     name: "Claude Opus"
     version: "5.5"
     reasoning_effort: "low"
+
+implemented_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.5"
+    reasoning_effort: "low"
+
+last_implementation_at: "2026-12-17T23:59:00Z"
+has_completed_all_phases: "false"
 ---
 
 # Next version (0.7.0): hardening, operability, inspection and WebSocket
@@ -61,7 +71,7 @@ Close the open admin API exposed by the Docker image. When the control plane bin
 - [x] Update the README security section and the `docker-compose.yml` comment explaining `TCPMON_UI_TOKEN`.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: Origin check for mutating requests and CSP
 
@@ -70,7 +80,7 @@ Block cross-site requests against mutating endpoints and add a Content Security 
 **Public contracts**
 
 - `ControlPlaneServer`: `POST`, `PUT`, `PATCH` and `DELETE` on `/api/*` return `403 {"error":"Cross-origin request rejected"}` when the `Origin` header is present and differs from the control plane origin.
-- Response header on `GET /`: `Content-Security-Policy: default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'`. Move the inline theme bootstrap script in `index.html` to an asset or add its hash to the policy.
+- Response header on `GET /`: `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` (`ControlPlaneServer.CONTENT_SECURITY_POLICY`). `'unsafe-inline'` is no longer allowed. The inline theme bootstrap moves to `js/theme-bootstrap.js`. Inline `style="display:none"` attributes become `data-hidden-on-load`, which `js/initial-visibility.js` converts to CSSOM styles. Waterfall bars carry geometry in `data-left` and `data-width`, which `applyWaterfallGeometry` applies.
 - Tests `ControlPlaneServerTest`:
   - `rejects mutating request with foreign origin`
   - `accepts mutating request with same origin`
@@ -79,11 +89,11 @@ Block cross-site requests against mutating endpoints and add a Content Security 
 
 **To-do**
 
-- [ ] Implement the origin check helper and apply it to mutating handlers.
-- [ ] Add the CSP header and make the inline bootstrap script compliant.
-- [ ] Manually check in the browser that the UI loads with no CSP violations.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Implement the origin check helper and apply it to mutating handlers.
+- [x] Add the CSP header and make the inline bootstrap script compliant.
+- [x] Manually check in the browser that the UI loads with no CSP violations.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: Sensitive header redaction
@@ -410,6 +420,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Implement Phase 1 (mandatory API token on non-loopback hosts) with `/implement-plan-phase`.
+Implement Phase 3 (sensitive header redaction) with `/implement-plan-phase`.
 
-Hardened, observable and WebSocket-ready, brought to you by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Cross-site intruders bounced at the door by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🐢 💨

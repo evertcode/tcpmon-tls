@@ -651,6 +651,10 @@ button.action-edit {
   border-radius: var(--radius-xs);
   overflow: hidden;
 }
+[data-hidden-on-load] {
+  display: none !important;
+}
+
 .wf-bar {
   position: absolute;
   top: 0;

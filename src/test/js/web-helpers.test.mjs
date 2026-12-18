@@ -1750,6 +1750,49 @@ test('waterfall shows a held segment', () => {
   assert.match(html, /wf-row-total[\s\S]*>120 ms<\/span>/);
 });
 
+test('waterfall bars carry geometry as data attributes instead of inline styles', () => {
+  const ctx = loadWebHelpers();
+  const html = ctx.renderWaterfall({
+    startedAt: '2026-12-17T01:00:00.000Z',
+    endedAt: '2026-12-17T01:00:00.100Z',
+    events: [
+      { type: 'CLIENT_CONNECTED', timestamp: '2026-12-17T01:00:00.000Z' },
+      { type: 'TARGET_CONNECTED', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T01:00:00.100Z' }
+    ]
+  });
+  assert.doesNotMatch(html, /style=/);
+  assert.match(html, /class="wf-bar wf-bar-total" data-left="0" data-width="100"/);
+});
+
+test('applyWaterfallGeometry moves bar geometry into CSSOM styles', () => {
+  const ctx = loadWebHelpers();
+  const bar = { dataset: { left: '12.50', width: '40.00' }, style: {} };
+  const fragment = { querySelectorAll: selector => (selector === '.wf-bar[data-left]' ? [bar] : []) };
+  assert.equal(ctx.applyWaterfallGeometry(fragment), fragment);
+  assert.equal(bar.style.left, '12.50%');
+  assert.equal(bar.style.width, '40.00%');
+});
+
+test('applyInitialVisibility hides marked elements through the CSSOM', () => {
+  const context = createBrowserLikeContext();
+  const removed = [];
+  const element = { style: {}, removeAttribute: name => removed.push(name) };
+  context.document.querySelectorAll = selector => (selector === '[data-hidden-on-load]' ? [element] : []);
+  loadScript(context, 'initial-visibility.js');
+  assert.equal(element.style.display, 'none');
+  assert.deepEqual(removed, ['data-hidden-on-load']);
+});
+
+test('index.html has no inline scripts or style attributes so the CSP can forbid them', () => {
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/);
+  assert.doesNotMatch(html, /\sstyle="/);
+  assert.match(html, /<script src="\/assets\/js\/theme-bootstrap\.js"><\/script>/);
+  assert.match(html, /<script defer src="\/assets\/js\/initial-visibility\.js"><\/script>\s*<script defer src="\/assets\/js\/state\.js">/);
+});
+
 test('duration cell marks held requests', () => {
   const ctx = loadWebHelpers();
   const heldCell = ctx.buildDurationCell(120, 15600);
