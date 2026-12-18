@@ -757,8 +757,8 @@ function bindUiEvents() {
       case 'export-filtered-har':
         await exportFilteredHar();
         break;
-      case 'exit-search-all-routes':
-        await toggleSearchAllRoutes(false);
+      case 'toggle-routes-panel':
+        toggleRoutesPanel();
         break;
       case 'open-add-route':
         openAddRouteModal();
@@ -935,8 +935,8 @@ function bindUiEvents() {
       switchRouteActiveTarget(event.target.dataset.routeId, event.target.value);
       return;
     }
-    if (event.target.id === 'request-search-all-routes') {
-      toggleSearchAllRoutes(event.target.checked);
+    if (event.target.id === 'request-route-scope') {
+      setRequestScope(event.target.value);
       return;
     }
     if (event.target.id === 'request-density') {
@@ -1087,7 +1087,8 @@ async function handleSessionChange(event) {
   const activeSession = getState('activeSession');
   const activeRoute = getState('activeRoute');
   const affectsActiveSession = Boolean(activeSession && payload.sessionId === activeSession);
-  const affectsActiveRoute = Boolean(activeRoute && payload.routeId === activeRoute);
+  // With All routes in scope, every route's traffic belongs to the visible list.
+  const affectsActiveRoute = Boolean(getState('searchAllRoutes') || (activeRoute && payload.routeId === activeRoute));
   if (payload.type === 'session-created' || payload.type === 'session-closed') {
     scheduleListRefresh();
     if (affectsActiveSession) {
@@ -1227,9 +1228,10 @@ function scheduleRequestTableRefresh() {
     });
     try {
       const activeRoute = getState('activeRoute');
+      const searchAllRoutes = getState('searchAllRoutes');
       // A paused list keeps its rows; resuming reloads them.
-      if (activeRoute && !isLiveCapturePaused()) {
-        await loadRequestsForRoute(activeRoute);
+      if ((activeRoute || searchAllRoutes) && !isLiveCapturePaused()) {
+        await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
         renderRequestTable();
         await applyFollowNewest();
       }
@@ -1258,7 +1260,7 @@ function updateTopbarSubtitle() {
   if (getState('searchAllRoutes')) {
     const facets = getState('requestFacets') || {};
     const total = Number(facets.totalRequests || getState('requestRows').length || 0);
-    el.textContent = 'Searching all routes — ' + total + ' request' + (total !== 1 ? 's' : '');
+    el.textContent = 'All routes — ' + total + ' request' + (total !== 1 ? 's' : '');
     return;
   }
   const activeRoute = getState('activeRoute');
@@ -1312,6 +1314,7 @@ initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
 initializeFollowNewest();
+initializeRoutesPanel();
 renderCaptureControls();
 initializeRequestTimeRange();
 initializePayloadLayout();

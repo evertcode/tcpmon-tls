@@ -36,18 +36,24 @@
       <nav class="sidebar" aria-label="Routes">
         <div class="sidebar-section">
           <div class="sidebar-header">
-            <h2>Routes</h2>
+            <div class="sidebar-title-row">
+              <h2 id="routes-panel-title">Routes</h2>
+              <button type="button" id="routes-panel-toggle" class="utility icon-only routes-panel-toggle" data-action="toggle-routes-panel" aria-controls="routes" aria-expanded="true" aria-label="Hide routes" title="Hide routes" data-icon="sidebar"></button>
+            </div>
             <div class="sidebar-header-actions">
-              <button id="new-request-btn" class="utility add-route-btn" title="New request" data-icon="send" data-icon-label="Request"></button>
-              <button id="import-har-btn" class="utility add-route-btn" title="Import HAR" data-icon="upload" data-icon-label="Import"></button>
-              <button id="add-route-btn" class="utility add-route-btn" title="Add route" data-icon="plus" data-icon-label="Add route"></button>
+              <button id="add-route-btn" class="primary add-route-btn" title="Add route" data-icon="plus" data-icon-label="Add route"></button>
+              <details class="payload-actions-menu sidebar-more-menu">
+                <summary class="utility payload-actions-menu-trigger sidebar-more-trigger" data-icon="more" data-icon-label="More"></summary>
+                <div class="payload-actions-menu-items sidebar-more-items">
+                  <button type="button" id="new-request-btn" class="payload-menu-item" data-icon="send" data-icon-label="New request"></button>
+                  <button type="button" id="import-har-btn" class="payload-menu-item" data-icon="upload" data-icon-label="Import HAR file"></button>
+                  <button type="button" id="export-sessions-btn" class="payload-menu-item" title="Export sessions (route in scope, or all routes)" data-icon="download" data-icon-label="Export sessions archive"></button>
+                  <button type="button" id="import-sessions-btn" class="payload-menu-item" title="Import sessions from a tcpmon export" data-icon="upload" data-icon-label="Import sessions archive"></button>
+                </div>
+              </details>
             </div>
             <input type="file" id="har-import-file-input" aria-label="Import HAR file" accept=".har,application/json" data-hidden-on-load>
             <input type="file" id="session-import-file-input" aria-label="Import sessions file" accept=".json,application/json" data-hidden-on-load>
-            <div class="sidebar-header-actions">
-              <button id="export-sessions-btn" class="utility add-route-btn" title="Export sessions (selected route, or all routes)" data-icon="download" data-icon-label="Export sessions"></button>
-              <button id="import-sessions-btn" class="utility add-route-btn" title="Import sessions from a tcpmon export" data-icon="upload" data-icon-label="Import sessions"></button>
-            </div>
           </div>
         </div>
         <div class="sidebar-section route-search-section">

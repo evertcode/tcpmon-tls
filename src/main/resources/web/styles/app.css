@@ -790,7 +790,125 @@ button.action-edit {
 .sidebar-header-actions {
   display: flex;
   flex: 1 0 100%;
+  align-items: center;
   gap: 6px;
+}
+
+/* Routes panel: one primary action, everything else in More, and a collapse toggle. */
+.sidebar-title-row {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.sidebar-header-actions .add-route-btn {
+  flex: 1 1 auto;
+  max-width: 220px;
+}
+.sidebar-more-menu .sidebar-more-items {
+  top: calc(100% + 6px);
+  bottom: auto;
+  right: 0;
+  min-width: 220px;
+}
+/* Collapsing only applies side by side; below 1180px the panel already stacks above the list. */
+@media (min-width: 1181px) {
+  .layout.routes-collapsed {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .layout.routes-collapsed .sidebar > :not(:first-child),
+  .layout.routes-collapsed .sidebar-header > :not(.sidebar-title-row),
+  .layout.routes-collapsed #routes-panel-title {
+    display: none;
+  }
+  .layout.routes-collapsed .sidebar-title-row {
+    justify-content: center;
+  }
+  .app:has(#app-layout.routes-collapsed:not([hidden])) #status-banner {
+    left: 64px;
+  }
+}
+.route-row .row-bottom {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.route-target-line {
+  display: block;
+  max-width: 100%;
+  color: var(--text-muted);
+  font-family: var(--sans);
+  font-size: var(--text-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.route-row-menu-trigger::after {
+  display: none;
+}
+.route-row-menu .route-row-menu-items {
+  top: calc(100% + 4px);
+  bottom: auto;
+  right: 0;
+  min-width: 180px;
+}
+.request-scope-row {
+  display: flex;
+  margin-bottom: var(--space-2);
+}
+
+/* Route scope bar: the route in scope on one line, above the list. */
+.route-scope-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding-bottom: var(--space-2);
+}
+.route-scope-bar .route-header-top {
+  display: contents;
+}
+.route-scope-bar .route-header-identity {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.route-scope-bar .route-header-name {
+  font-size: var(--text-base);
+}
+.route-scope-bar .route-stats {
+  order: 1;
+  margin-top: 0;
+}
+.route-scope-bar .route-header-actions {
+  order: 2;
+  margin-left: auto;
+}
+/* Wide screens keep the bar to one row: the target flow truncates first. */
+@media (min-width: 1280px) {
+  .route-scope-bar {
+    flex-wrap: nowrap;
+  }
+  .route-scope-bar .route-header-identity {
+    flex: 1 1 0;
+    min-width: 160px;
+    overflow: hidden;
+  }
+  .route-scope-bar .route-header-flow {
+    flex-wrap: nowrap;
+  }
+  .route-scope-bar .route-header-flow .route-endpoint {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .route-scope-bar .route-stats,
+  .route-scope-bar .route-header-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
 }
 .tls-panel {
   margin-bottom: var(--space-3);
@@ -846,28 +964,6 @@ button.action-edit {
   border: 0;
   border-radius: 0;
   border-bottom: 1px solid var(--border);
-}
-.cross-route-header-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.cross-route-header-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.cross-route-header-meta {
-  font-size: var(--text-sm);
-}
-.cross-route-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
 }
 .route-header-top {
   display: flex;
@@ -1055,14 +1151,6 @@ button.route-pending-badge:hover:not(:disabled) {
   align-items: center;
   gap: var(--space-2);
   margin-bottom: 10px;
-}
-.request-all-routes-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  margin-bottom: 8px;
 }
 .request-toolbar input[type="search"] {
   flex: 1 1 240px;
@@ -4000,8 +4088,10 @@ kbd {
     display: none;
   }
 
-  .route-switcher-section {
-    display: block;
+  /* The toolbar route scope select replaces the old route switcher on narrow screens. */
+  .route-switcher-section,
+  .routes-panel-toggle {
+    display: none;
   }
 
   .sidebar {
@@ -4183,13 +4273,13 @@ kbd {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.workspace-list .request-table th[data-column="route"] { width: 132px; }
-.workspace-list .request-table th[data-column="method"] { width: 80px; }
-.workspace-list .request-table th[data-column="response"] { width: 92px; }
-.workspace-list .request-table th[data-column="duration"] { width: 88px; }
-.workspace-list .request-table th[data-column="size"] { width: 80px; }
-.workspace-list .request-table th[data-column="client"] { width: 150px; }
-.workspace-list .request-table th[data-column="started"] { width: 132px; }
+.workspace-list .request-table th[data-column="route"] { width: 116px; }
+.workspace-list .request-table th[data-column="method"] { width: 72px; }
+.workspace-list .request-table th[data-column="response"] { width: 84px; }
+.workspace-list .request-table th[data-column="duration"] { width: 84px; }
+.workspace-list .request-table th[data-column="size"] { width: 72px; }
+.workspace-list .request-table th[data-column="client"] { width: 140px; }
+.workspace-list .request-table th[data-column="started"] { width: 124px; }
 .workspace-list .request-table [data-column="path"] {
   max-width: none;
 }
@@ -4263,7 +4353,7 @@ kbd {
     display: none;
   }
 }
-@container request-list (max-width: 560px) {
+@container request-list (max-width: 680px) {
   .request-table [data-column="size"] {
     display: none;
   }

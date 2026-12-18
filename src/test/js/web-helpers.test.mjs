@@ -1537,9 +1537,9 @@ test('clampSplitRatio keeps ratio between 0.3 and 0.7', () => {
   assert.equal(ctx.clampSplitRatio(0.95), 0.7);
   assert.equal(ctx.clampSplitRatio('0.6'), 0.6);
   assert.equal(ctx.clampSplitRatio(0.35000000000000003), 0.35);
-  assert.equal(ctx.clampSplitRatio(null), 0.5);
-  assert.equal(ctx.clampSplitRatio(''), 0.5);
-  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.5);
+  assert.equal(ctx.clampSplitRatio(null), 0.6);
+  assert.equal(ctx.clampSplitRatio(''), 0.6);
+  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.6);
 });
 
 test('formatReplayOutcome includes destination, status and duration', () => {
@@ -1642,7 +1642,7 @@ test('inspector uses a horizontal split with the list on the left and remembers 
   const splitVars = {};
   workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
 
-  assert.equal(ctx.getStoredSplitRatio(), 0.5, 'half and half until the splitter is dragged');
+  assert.equal(ctx.getStoredSplitRatio(), 0.6, 'the list starts wider than the inspector until the splitter is dragged');
   assert.equal(ctx.applySplitRatio(0.4), 0.4);
   assert.equal(splitVars['--split-list'], '0.4fr');
   assert.equal(splitVars['--split-detail'], '0.6000fr');
@@ -2187,10 +2187,24 @@ test('loadSessionDetails clears loading overlay and shows retry state on error',
   assert.ok(errorState.querySelector('button'), 'expected Retry button');
 });
 
-test('route header exposes edit, duplicate and delete actions for narrow viewports', () => {
+test('route scope bar exposes edit, duplicate and delete actions for narrow viewports', () => {
   const ctx = loadWebHelpers();
   ctx.patchState({ proxyConfig: { routes: [{ id: 'orders-api' }] } });
-  const actions = ctx.buildRouteHeaderActions('orders-api', 0, true);
+  const bar = ctx.buildRouteScopeBar({
+    routeId: 'orders-api',
+    listenerAddress: '127.0.0.1:9000',
+    targetAddress: 'orders.internal:443',
+    total: 3,
+    liveCount: 0,
+    pendingCount: 0,
+    avgDurationMs: 120,
+    pendingStatClass: ''
+  });
+  assert.equal(bar.className, 'route-card route-header-card route-scope-bar');
+  assert.equal(bar.getAttribute('aria-label'), 'Route orders-api');
+  assert.ok(bar.querySelector('[data-action="toggle-route-intercept"]'), 'intercept stays one click away');
+  assert.ok(bar.querySelector('.route-stats'));
+  const actions = bar.querySelector('.route-header-actions');
   const editBtn = actions.querySelector('[data-action="edit-route"]');
   const dupBtn = actions.querySelector('[data-action="duplicate-route"]');
   const delBtn = actions.querySelector('[data-action="delete-route"]');
@@ -2674,7 +2688,7 @@ test('app.css uses flex-column shell layout instead of hardcoded 100vh - 65px vi
   assert.match(css, /\.app:has\(#app-layout:not\(\[hidden\]\)\)\s+#status-banner\s*\{[^}]*left:\s*calc\(var\(--sidebar-width\)\s*\+\s*12px\)/);
 });
 
-test('renderRouteHeader renders compact cross-route bar instead of large empty state when searchAllRoutes is active', () => {
+test('renderRouteHeader hides the route bar when All routes is in scope and keeps the exchange header', () => {
   const ctx = loadWebHelpers();
   ctx.updateTopbarSubtitle = () => {};
   ctx.patchState({
@@ -2704,14 +2718,7 @@ test('renderRouteHeader renders compact cross-route bar instead of large empty s
   ctx.renderRouteHeader();
 
   const header = ctx.document.getElementById('route-header');
-  const bar = header.querySelector('.cross-route-header-bar');
-  assert.ok(bar, 'should render compact .cross-route-header-bar');
-  assert.equal(header.querySelector('.empty-state'), null, 'should not render a large .empty-state in #route-header');
-  assert.match(bar.textContent, /Searching all routes/);
-  assert.match(bar.textContent, /Showing 1 of 12 matching requests/);
-  const backBtn = bar.querySelector('[data-action="exit-search-all-routes"]');
-  assert.ok(backBtn);
-  assert.equal(backBtn.textContent, 'Back to route');
+  assert.equal(header.children.length, 0, 'All routes needs no route bar: the toolbar scope select says what is shown');
 
   const exchangeHeader = ctx.document.getElementById('exchange-header');
   assert.ok(exchangeHeader.querySelector('.exchange-header'), 'should keep #exchange-header synced when a cross-route session is selected');
@@ -2765,15 +2772,16 @@ test('idle route and zero-route states avoid triple redundant empty-state boxes 
   assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
 });
 
-test('buildRequestToolbar renders labeled filters for Method, Status and Time plus a Table options menu', () => {
+test('buildRequestToolbar renders labeled filters for Route, Method, Status and Time plus a Table options menu', () => {
   const ctx = loadWebHelpers();
   const toolbar = ctx.buildRequestToolbar('', false);
   const filters = toolbar.children.filter(child => child.tagName === 'label' && child.className === 'toolbar-field');
   const labels = filters.map(field => field.querySelector('.toolbar-field-label').textContent);
-  assert.deepEqual(labels, ['Method', 'Status', 'Time']);
-  assert.equal(filters[0].getAttribute('for'), 'request-method-filter');
-  assert.equal(filters[1].getAttribute('for'), 'request-status-code-filter');
-  assert.equal(filters[2].getAttribute('for'), 'request-time-range');
+  assert.deepEqual(labels, ['Route', 'Method', 'Status', 'Time']);
+  assert.equal(filters[0].getAttribute('for'), 'request-route-scope');
+  assert.equal(filters[1].getAttribute('for'), 'request-method-filter');
+  assert.equal(filters[2].getAttribute('for'), 'request-status-code-filter');
+  assert.equal(filters[3].getAttribute('for'), 'request-time-range');
   const menu = toolbar.children[toolbar.children.length - 1];
   assert.equal(menu.className, 'payload-actions-menu table-options-menu');
   assert.match(menu.querySelector('summary').textContent, /Table options/);
@@ -2821,6 +2829,7 @@ test('request table re-renders and intercept toggle preserve keyboard focus inst
   const ctx = loadWebHelpers();
   ctx.updateTopbarSubtitle = () => {};
   ctx.patchState({
+    searchAllRoutes: false,
     activeRoute: 'api',
     proxyConfig: {
       routes: [{
@@ -3966,6 +3975,7 @@ test('pausing live capture buffers SSE refreshes and counts new requests', async
   const ctx = loadWebHelpers();
   ctx.renderApp = async () => {};
   ctx.window.uiState.activeRoute = 'orders';
+  ctx.window.uiState.searchAllRoutes = false;
 
   assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'orders' }), false, 'a live list counts nothing');
 
@@ -3975,6 +3985,10 @@ test('pausing live capture buffers SSE refreshes and counts new requests', async
   assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'billing' }), false, 'other routes are out of scope');
   assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-updated', routeId: 'orders' }), false, 'only new connections are counted');
   assert.equal(ctx.window.uiState.bufferedNewRequestCount, 1);
+  ctx.window.uiState.searchAllRoutes = true;
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'billing' }), true, 'All routes counts every route');
+  assert.equal(ctx.window.uiState.bufferedNewRequestCount, 2);
+  ctx.window.uiState.searchAllRoutes = false;
 
   // A paused refresh keeps the rows on screen and still refreshes route stats.
   const urls = [];
@@ -4105,4 +4119,118 @@ test('p shortcut toggles live capture and is listed in the shortcuts modal', () 
   const commands = ctx.buildPaletteCommands({ liveCapturePaused: true });
   assert.equal(commands.find(command => command.id === 'toggle-live-capture')?.label, 'Resume capture');
   assert.equal(ctx.buildPaletteCommands({}).find(command => command.id === 'toggle-live-capture')?.label, 'Pause capture');
+});
+
+test('request scope defaults to all routes and the toolbar scope select filters by route', async () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.window.uiState.searchAllRoutes, true);
+  ctx.patchState({
+    proxyConfig: { routes: [{ id: 'orders' }, { id: 'billing' }] },
+    allSessions: [],
+    routeOrder: []
+  });
+
+  const options = ctx.buildRouteScopeOptions([{ routeId: 'orders' }, { routeId: 'billing' }]);
+  assert.deepEqual(Array.from(options, option => option.label), ['All routes', 'orders', 'billing']);
+  assert.equal(options.find(option => option.selected).value, '');
+
+  const loaded = [];
+  ctx.loadRequestsForRoute = async routeId => { loaded.push(routeId); ctx.window.uiState.requestRows = []; };
+  ctx.renderApp = async () => {};
+  ctx.renderRouteSelectionState = async () => {};
+
+  await ctx.setRequestScope('billing');
+  assert.equal(ctx.window.uiState.searchAllRoutes, false);
+  assert.equal(ctx.window.uiState.activeRoute, 'billing');
+  assert.equal(ctx.buildRouteScopeOptions([{ routeId: 'orders' }, { routeId: 'billing' }]).find(option => option.selected).value, 'billing');
+
+  await ctx.setRequestScope('');
+  assert.equal(ctx.window.uiState.searchAllRoutes, true);
+  assert.deepEqual(loaded, ['billing', null], 'All routes loads requests without a route filter');
+
+  // With All routes in scope, opening a row from another route keeps the list wide.
+  ctx.selectSession = async () => {};
+  ctx.selectRoute = async () => { throw new Error('must not narrow the scope'); };
+  await ctx.selectSessionRow('s-9', 0, 'orders');
+  assert.equal(ctx.window.uiState.searchAllRoutes, true);
+  assert.equal(ctx.window.uiState.activeRoute, 'orders', 'the row route becomes the context for route actions');
+});
+
+test('routes panel exposes Add route as the only primary action and the rest in More', () => {
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  const header = html.slice(html.indexOf('<div class="sidebar-header">'), html.indexOf('route-search-section'));
+  const primaries = header.match(/class="primary[^"]*"/g) || [];
+  assert.equal(primaries.length, 1);
+  assert.match(header, /id="add-route-btn" class="primary add-route-btn"/);
+  const more = header.slice(header.indexOf('sidebar-more-menu'));
+  for (const [id, label] of [
+    ['new-request-btn', 'New request'],
+    ['import-har-btn', 'Import HAR file'],
+    ['export-sessions-btn', 'Export sessions archive'],
+    ['import-sessions-btn', 'Import sessions archive']
+  ]) {
+    assert.match(more, new RegExp(`id="${id}" class="payload-menu-item"[^>]*data-icon-label="${label}"`));
+  }
+});
+
+test('route rows show the full target address and move row actions to an overflow menu', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({
+    proxyConfig: {
+      routes: [{
+        id: 'fakestore-api',
+        listener: { host: '127.0.0.1', port: 9000 },
+        target: { host: 'fakestoreapi.com', port: 443 }
+      }]
+    }
+  });
+  const row = ctx.buildRouteListItem({
+    routeId: 'fakestore-api',
+    sessions: [],
+    status: 'closed',
+    requestCount: 4,
+    listenerAddress: '127.0.0.1:9000'
+  }, 'fakestore-api');
+
+  assert.equal(row.querySelector('.route-target-line').textContent, '→ fakestoreapi.com:443');
+  assert.equal(row.querySelector('.route-flow').textContent, '127.0.0.1:9000');
+  assert.equal(row.querySelector('.route-actions'), null, 'no inline icon cluster');
+
+  const menu = row.querySelector('details.route-row-menu');
+  assert.ok(menu);
+  assert.equal(menu.querySelector('summary').getAttribute('aria-label'), 'Actions for route "fakestore-api"');
+  const items = menu.querySelectorAll('.payload-menu-item');
+  assert.deepEqual(Array.from(items, item => item.dataset.action), ['edit-route', 'duplicate-route', 'delete-route']);
+  assert.ok(items.every(item => item.dataset.routeId === 'fakestore-api'));
+  assert.match(items[2].textContent, /Delete route/);
+});
+
+test('routes panel collapsed state persists', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  const layout = ctx.document.getElementById('app-layout');
+  const toggle = ctx.document.getElementById('routes-panel-toggle');
+
+  ctx.initializeRoutesPanel();
+  assert.equal(ctx.window.uiState.routesPanelCollapsed, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+
+  assert.equal(ctx.toggleRoutesPanel(), true);
+  assert.ok(layout.classList.contains('routes-collapsed'));
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle.getAttribute('aria-label'), 'Show routes');
+  assert.equal(store.get('tcpmon-routes-panel-collapsed'), 'true');
+
+  const reloaded = loadWebHelpers();
+  reloaded.localStorage = ctx.localStorage;
+  reloaded.initializeRoutesPanel();
+  assert.equal(reloaded.window.uiState.routesPanelCollapsed, true);
+  assert.ok(reloaded.document.getElementById('app-layout').classList.contains('routes-collapsed'));
+
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /@media \(min-width: 1181px\) \{\s*\.layout\.routes-collapsed \{\s*grid-template-columns: 52px minmax\(0, 1fr\);/);
 });

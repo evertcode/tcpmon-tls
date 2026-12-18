@@ -240,8 +240,10 @@ function renderRouteList() {
   container.replaceChildren(...items);
 }
 
+/** Picking a route narrows the request list to it; "All routes" in the toolbar widens it again. */
 async function selectRoute(routeId) {
   patchState({
+    searchAllRoutes: false,
     activeRoute: routeId,
     activeSession: null,
     activeExchangeIndex: 0,
@@ -271,16 +273,9 @@ function renderRouteHeader() {
   const header = document.getElementById('route-header');
   const exchangeHeader = document.getElementById('exchange-header');
   if (getState('searchAllRoutes')) {
+    // All routes is the default scope: the toolbar scope select and the table footer already say so.
     const requestRows = requestRowsForActiveRoute();
-    const facets = getState('requestFacets') || {};
-    const total = facets.totalRequests != null ? Number(facets.totalRequests) : requestRows.length;
-    const filterSummary = typeof activeFilterSummary === 'function' ? activeFilterSummary() : '';
-    header.replaceChildren(buildCrossRouteHeaderBar({
-      shown: requestRows.length,
-      total,
-      filterSummary,
-      canReturn: Boolean(getState('activeRoute'))
-    }));
+    header.replaceChildren();
     const selectedSessionId = getState('activeSession');
     const loadedSession = getState('lastLoadedSession');
     const activeSession = resolveActiveSessionSummary(
@@ -342,7 +337,7 @@ function renderRouteHeader() {
     getState('activeExchangeIndex'),
     getState('lastLoadedSession')
   );
-  header.replaceChildren(buildRouteHeaderCard(routeHeaderData));
+  header.replaceChildren(buildRouteScopeBar(routeHeaderData));
   const selection = routeHeaderData.activeSelection;
   const notesOpen = Boolean(getState('notesOpen')) && !selection.empty;
   const loadedSession = getState('lastLoadedSession');
@@ -629,19 +624,26 @@ function buildRouteListItem(route, selectedRouteId) {
   const bottom = document.createElement('div');
   bottom.className = 'row-bottom';
 
-  const flowLine = document.createElement('span');
-  flowLine.className = 'route-line route-flow';
   const routeConfig = routeConfigById(route.routeId);
   const listenerAddress = route.listenerAddress || routeEndpointLabel(route.routeId, 'listener');
   const activeTargetAddr = routeConfig && routeConfig.target
     ? `${routeConfig.target.host}:${routeConfig.target.port}`
     : route.targetAddress;
+  // Listener and target sit on their own lines so the full target host is readable, not cut at "f…".
+  const flowLine = document.createElement('span');
+  flowLine.className = 'route-line route-flow';
+  flowLine.textContent = listenerAddress || '';
+  const targetLine = document.createElement('span');
+  targetLine.className = 'route-line route-target-line';
+  targetLine.textContent = activeTargetAddr ? `→ ${activeTargetAddr}` : '';
   const flowText = listenerAddress && activeTargetAddr
     ? `${listenerAddress} → ${activeTargetAddr}`
     : (activeTargetAddr || listenerAddress || '');
-  flowLine.textContent = flowText;
-  if (flowText) flowLine.title = flowText;
-  bottom.append(flowLine);
+  if (flowText) {
+    flowLine.title = flowText;
+    targetLine.title = flowText;
+  }
+  bottom.append(flowLine, targetLine);
 
   const extraTargetCount = routeConfig && Array.isArray(routeConfig.targets) && routeConfig.targets.length > 1
     ? routeConfig.targets.length - 1
@@ -696,7 +698,7 @@ function buildRouteListItem(route, selectedRouteId) {
   }
 
   if (isConfiguredRoute(route.routeId)) {
-    side.appendChild(buildRouteActions(route.routeId));
+    side.appendChild(buildRouteRowMenu(route.routeId));
   }
 
   row.append(buildRouteDragHandle(route.routeId), select, side);
@@ -722,15 +724,48 @@ function isConfiguredRoute(routeId, config = getState('proxyConfig')) {
   return Boolean(config && (config.routes || []).some(route => route.id === routeId));
 }
 
-function buildRouteActions(routeId) {
-  const actions = document.createElement('span');
-  actions.className = 'route-actions';
-  actions.append(
-    buildRouteActionButton('edit-route', routeId, 'Edit'),
-    buildRouteActionButton('duplicate-route', routeId, 'Duplicate'),
-    buildRouteActionButton('delete-route', routeId, 'Delete')
-  );
-  return actions;
+/** Edit, duplicate and delete live in one overflow menu, so a row carries one control instead of three icons. */
+function buildRouteRowMenu(routeId) {
+  const menu = document.createElement('details');
+  menu.className = 'payload-actions-menu route-row-menu';
+
+  const summary = document.createElement('summary');
+  summary.className = 'utility icon-only payload-actions-menu-trigger route-row-menu-trigger';
+  setButtonContent(summary, '', 'more', {
+    title: 'Route actions',
+    ariaLabel: `Actions for route "${routeId}"`
+  });
+
+  const items = document.createElement('div');
+  items.className = 'payload-actions-menu-items route-row-menu-items';
+  for (const [action, label, icon] of [
+    ['edit-route', 'Edit route', 'edit'],
+    ['duplicate-route', 'Duplicate route', 'copy'],
+    ['delete-route', 'Delete route', 'trash']
+  ]) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `payload-menu-item${action === 'delete-route' ? ' route-action-delete' : ''}`;
+    item.dataset.action = action;
+    item.dataset.routeId = routeId;
+    setButtonContent(item, label, icon);
+    items.appendChild(item);
+  }
+  menu.append(summary, items);
+  // The route list scrolls, so the open menu is placed in the viewport instead of being clipped by it.
+  menu.addEventListener('toggle', () => {
+    if (!menu.open || typeof summary.getBoundingClientRect !== 'function' || typeof window === 'undefined') {
+      items.style.position = '';
+      items.style.top = '';
+      items.style.left = '';
+      return;
+    }
+    const rect = summary.getBoundingClientRect();
+    items.style.position = 'fixed';
+    items.style.top = `${Math.round(rect.bottom + 4)}px`;
+    items.style.left = `${Math.max(8, Math.round(rect.left))}px`;
+  });
+  return menu;
 }
 
 const ROUTE_ACTION_ICONS = {
@@ -813,46 +848,6 @@ function renderConfigPanel() {
   el.replaceChildren(buildConfigPanel(config));
 }
 
-function buildCrossRouteHeaderBar(summary = {}) {
-  const bar = document.createElement('section');
-  bar.className = 'route-card route-header-card cross-route-header-bar';
-
-  const copy = document.createElement('div');
-  copy.className = 'cross-route-header-copy';
-
-  const title = document.createElement('strong');
-  title.className = 'route-header-name';
-  title.textContent = 'Searching all routes';
-
-  const meta = document.createElement('span');
-  meta.className = 'cross-route-header-meta muted';
-  const shown = Number(summary.shown || 0);
-  const total = Number(summary.total || 0);
-  const filterPart = summary.filterSummary ? ` for ${summary.filterSummary}` : '';
-  if (total > 0) {
-    meta.textContent = shown < total
-      ? `Showing ${shown} of ${total} matching requests${filterPart}.`
-      : `Showing ${total} ${total === 1 ? 'request' : 'requests'} across all routes${filterPart}.`;
-  } else {
-    meta.textContent = `No matching requests across configured routes${filterPart}.`;
-  }
-  copy.append(title, meta);
-
-  const actions = document.createElement('div');
-  actions.className = 'cross-route-header-actions';
-  if (summary.canReturn !== false) {
-    const backBtn = document.createElement('button');
-    backBtn.type = 'button';
-    backBtn.className = 'utility';
-    backBtn.dataset.action = 'exit-search-all-routes';
-    backBtn.textContent = 'Back to route';
-    actions.appendChild(backBtn);
-  }
-
-  bar.append(copy, actions);
-  return bar;
-}
-
 function buildRouteHeaderEmptyCard(routeId, listenerAddr, targetAddr) {
   const card = document.createElement('section');
   card.className = 'route-card route-header-card route-header-card-empty';
@@ -867,9 +862,11 @@ function buildRouteHeaderEmptyCard(routeId, listenerAddr, targetAddr) {
   return card;
 }
 
-function buildRouteHeaderCard(data) {
+/** One compact bar for the route in scope: identity, intercept, active target, stats and route actions. */
+function buildRouteScopeBar(data) {
   const card = document.createElement('section');
-  card.className = 'route-card route-header-card';
+  card.className = 'route-card route-header-card route-scope-bar';
+  card.setAttribute('aria-label', `Route ${data.routeId}`);
   card.append(
     buildRouteHeaderTop({
       routeId: data.routeId,
@@ -1331,4 +1328,57 @@ function buildConfigRow(key, value) {
 
   row.append(keyEl, valueEl);
   return row;
+}
+
+/** Options for the toolbar route scope select: every route, plus All routes first. */
+function buildRouteScopeOptions(routes = filteredRoutes(false), state = window.uiState) {
+  const current = state.searchAllRoutes ? '' : (state.activeRoute || '');
+  return [{ value: '', label: 'All routes', selected: current === '' }].concat(
+    routes.map(route => ({ value: route.routeId, label: route.routeId, selected: route.routeId === current }))
+  );
+}
+
+async function setRequestScope(routeId) {
+  if (!routeId) {
+    await toggleSearchAllRoutes(true);
+    return;
+  }
+  await selectRoute(routeId);
+}
+
+const ROUTES_PANEL_STORAGE_KEY = 'tcpmon-routes-panel-collapsed';
+
+function initializeRoutesPanel() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(ROUTES_PANEL_STORAGE_KEY);
+  } catch (error) {
+    stored = null;
+  }
+  applyRoutesPanelCollapsed(stored === 'true', false);
+}
+
+function applyRoutesPanelCollapsed(collapsed, persist = true) {
+  const next = Boolean(collapsed);
+  setState('routesPanelCollapsed', next);
+  document.getElementById('app-layout')?.classList[next ? 'add' : 'remove']('routes-collapsed');
+  const toggle = document.getElementById('routes-panel-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', next ? 'false' : 'true');
+    const label = next ? 'Show routes' : 'Hide routes';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(ROUTES_PANEL_STORAGE_KEY, String(next));
+    } catch (error) {
+      // Storage unavailable: the panel state still applies for this page.
+    }
+  }
+  return next;
+}
+
+function toggleRoutesPanel() {
+  return applyRoutesPanelCollapsed(!getState('routesPanelCollapsed'));
 }

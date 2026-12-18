@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T18:50:00Z"
+last_implementation_at: "2026-12-18T19:40:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -114,19 +114,20 @@ Make the list the dominant region: list on the left, inspector on the right, den
 
 The route stops owning the page: the default scope is all routes, the route becomes a toolbar filter, and route management moves to a collapsible panel with one primary action.
 
-- [ ] Default `searchAllRoutes` to `true`; replace `buildAllRoutesToggleRow` with a route scope select in the toolbar ("All routes" plus each route).
-- [ ] Replace the large route header with `buildRouteScopeBar(route)`: one ~40px bar with route identity, intercept toggle, active target and compact stats; hidden when scope is "All routes".
-- [ ] Make the routes sidebar collapsible (persisted in `tcpmon-routes-panel-collapsed`); keep "Add route" as the only primary button and move Request, Import HAR, Export sessions and Import sessions into a "More" menu.
-- [ ] Show the full target address in route rows (second line or tooltip) and move edit/duplicate/delete into a row overflow menu.
-- [ ] UI copy: "All routes", "Import HAR file", "Import sessions archive", "Export sessions archive", "New request".
-- [ ] Tests:
-  - [ ] Update "renderRouteHeader renders compact cross-route bar instead of large empty state when searchAllRoutes is active" and "route header exposes edit, duplicate and delete actions for narrow viewports".
-  - [ ] "request scope defaults to all routes and the toolbar scope select filters by route"
-  - [ ] "routes panel exposes Add route as the only primary action and the rest in More"
-  - [ ] "route rows show the full target address and move row actions to an overflow menu"
-  - [ ] "routes panel collapsed state persists"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Default `searchAllRoutes` to `true` (in memory only, not persisted across reloads); replace `buildAllRoutesToggleRow` with a route scope select in the toolbar (`#request-route-scope`, "All routes" plus each route, via `buildRouteScopeOptions` and `setRequestScope`). Clicking a row in All routes scope only sets the route context, it does not narrow the scope; selecting a route in the sidebar narrows it. The `exit-search-all-routes` action is gone.
+- [x] Replace the large route header with `buildRouteScopeBar(route)`: one ~40px bar with route identity, intercept toggle, active target and compact stats; hidden when scope is "All routes" (the cross-route bar is removed). It stays on one row from 1280px, where the endpoints truncate first, and wraps below.
+- [x] Make the routes sidebar collapsible (persisted in `tcpmon-routes-panel-collapsed`, `#routes-panel-toggle`, desktop only: at `<= 1180px` the sidebar is already stacked, so the toggle is hidden); keep "Add route" as the only primary button and move Request, Import HAR, Export sessions and Import sessions into a "More" menu.
+- [x] Show the full target address in route rows (second line `→ host:port`, full flow in the tooltip) and move edit/duplicate/delete into a row overflow menu (`buildRouteRowMenu`).
+- [x] UI copy: "All routes", "Import HAR file", "Import sessions archive", "Export sessions archive", "New request".
+- [x] Deviation: the default split ratio moves from 0.5 to 0.6 and the fixed column widths shrink slightly, so the Path column keeps its width when the All routes scope adds the Route column; Size now hides below 680px.
+- [x] Tests:
+  - [x] Update "renderRouteHeader renders compact cross-route bar instead of large empty state when searchAllRoutes is active" ("renderRouteHeader hides the route bar when All routes is in scope and keeps the exchange header") and "route header exposes edit, duplicate and delete actions for narrow viewports" ("route scope bar exposes edit, duplicate and delete actions for narrow viewports").
+  - [x] "request scope defaults to all routes and the toolbar scope select filters by route"
+  - [x] "routes panel exposes Add route as the only primary action and the rest in More"
+  - [x] "route rows show the full target address and move row actions to an overflow menu"
+  - [x] "routes panel collapsed state persists"
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 4: Tabbed inspector
 
@@ -269,6 +270,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 3 (route as a filter and a quieter routes panel).
+Implement Phase 4 (tabbed inspector).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ and folds every route into a single filter 🧭.

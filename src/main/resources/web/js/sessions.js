@@ -38,7 +38,7 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
   }
 
   if (!options.keepRequestRows || needsRouteChange) {
-    await loadRequestsForRoute(targetRouteId);
+    await loadRequestsForRoute(getState('searchAllRoutes') ? null : targetRouteId);
   }
 
   const routeRequests = getState('requestRows');
@@ -159,18 +159,27 @@ function sessionsForActiveRoute() {
     .sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
 }
 
+/** True once any route is configured or any session was captured (imported sessions count too). */
+function hasAnyRoute() {
+  const config = getState('proxyConfig');
+  const configured = config && Array.isArray(config.routes) ? config.routes.length : 0;
+  return configured > 0 || (getState('allSessions') || []).length > 0;
+}
+
 function requestRowsForActiveRoute() {
   return getState('requestRows');
 }
 
-function buildAllRoutesToggleRow(checked) {
-  const row = document.createElement('label');
-  row.className = 'request-all-routes-toggle';
-  const checkbox = document.createElement('input');
-  checkbox.type = 'checkbox';
-  checkbox.id = 'request-search-all-routes';
-  checkbox.checked = Boolean(checked);
-  row.append(checkbox, document.createTextNode(' Search all routes'));
+/** The route scope select: All routes, or one route. It replaces the old "Search all routes" checkbox. */
+function buildRouteScopeField() {
+  return buildToolbarSelectField('request-route-scope', 'Route', buildRouteScopeOptions(), 'Show requests from');
+}
+
+/** Shown above an empty list, where the toolbar is not, so the scope can still be widened. */
+function buildRouteScopeRow() {
+  const row = document.createElement('div');
+  row.className = 'request-scope-row';
+  row.appendChild(buildRouteScopeField());
   return row;
 }
 
@@ -341,6 +350,7 @@ function buildToolbarDateTimeField(id, labelText, value, titleText) {
 function buildRequestToolbar(searchVal, hasActiveFilters) {
   const toolbar = document.createElement('div');
   toolbar.className = 'request-toolbar';
+  toolbar.appendChild(buildRouteScopeField());
 
   const searchInput = document.createElement('input');
   searchInput.id = 'request-search';
@@ -410,7 +420,7 @@ function buildTableOptionsMenu() {
 }
 
 const REQUEST_TABLE_CONTROL_IDS = new Set([
-  'request-search-all-routes',
+  'request-route-scope',
   'request-method-filter',
   'request-status-code-filter',
   'request-time-range',
@@ -491,7 +501,6 @@ function renderRequestTable() {
   const statusVal = getState('requestStatusCodeFilterValue');
   const hasActiveFilters = Boolean(searchVal || methodVal || statusVal || isTimeRangeActive());
   const searchAllRoutes = getState('searchAllRoutes');
-  const toggleRow = buildAllRoutesToggleRow(searchAllRoutes);
   const focusSnapshot = captureRequestTableFocus();
 
   if (!requestRows.length) {
@@ -516,12 +525,12 @@ function renderRequestTable() {
           hasActiveFilters ? undefined : clearBtn
         )
       );
-      container.replaceChildren(toggleRow, buildLiveCaptureSlot(), card);
+      container.replaceChildren(buildLiveCaptureSlot(), card);
       restoreRequestTableFocus(focusSnapshot);
       return;
     }
     let emptyContent;
-    if (!searchAllRoutes && !getState('activeRoute')) {
+    if (!hasAnyRoute() || (!searchAllRoutes && !getState('activeRoute'))) {
       const addRouteBtn = document.createElement('button');
       addRouteBtn.type = 'button';
       addRouteBtn.className = 'primary';
@@ -557,14 +566,14 @@ function renderRequestTable() {
         newRequestBtn
       );
     }
-    container.replaceChildren(toggleRow, buildLiveCaptureSlot(), emptyContent);
+    container.replaceChildren(buildRouteScopeRow(), buildLiveCaptureSlot(), emptyContent);
     return;
   }
   const card = document.createElement('section');
   card.className = 'table-card';
   card.appendChild(buildRequestToolbar(searchVal, hasActiveFilters));
   card.appendChild(renderRequestTableContent(requestRows, searchAllRoutes));
-  container.replaceChildren(toggleRow, buildLiveCaptureSlot(), card);
+  container.replaceChildren(buildLiveCaptureSlot(), card);
   restoreRequestTableFocus(focusSnapshot);
 }
 
@@ -1097,9 +1106,14 @@ async function selectRequestRowAndKeepFocus(row) {
   }
 }
 
+/**
+ * With All routes in scope, a row from any route opens in place: the route becomes the context for
+ * route actions without narrowing the list. With one route in scope, rows only come from that route.
+ */
 async function selectSessionRow(sessionId, exchangeIndex, routeId) {
-  if (routeId && (getState('searchAllRoutes') || routeId !== getState('activeRoute'))) {
-    setState('searchAllRoutes', false);
+  if (routeId && getState('searchAllRoutes')) {
+    setState('activeRoute', routeId);
+  } else if (routeId && routeId !== getState('activeRoute')) {
     await selectRoute(routeId);
   }
   await selectSession(sessionId, exchangeIndex);
