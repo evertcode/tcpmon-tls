@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T06:10:00Z"
+last_implementation_at: "2026-12-18T15:00:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -344,7 +344,7 @@ Move captured sessions (including raw TCP) between tcpmon instances without loss
 - [x] Add the UI actions and file picker.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - Export redacts the configured headers by default, consistent with Phase 3; `includeSecrets=true` returns the original bytes. The plan did not include this parameter.
@@ -370,11 +370,19 @@ Narrow the request table to a time window and export exactly what is shown.
 
 **To-do**
 
-- [ ] Add the query parameters and SQL predicates on `session_exchanges.started_at`.
-- [ ] Add the toolbar control in `sessions.js` and `index.html` and the filtered HAR export in `actions.js`.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Add the query parameters and SQL predicates on `session_exchanges.started_at`.
+- [x] Add the toolbar control in `sessions.js` and `index.html` and the filtered HAR export in `actions.js`.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - The range compares with `julianday()` rather than text, because stored timestamps have mixed fractional precision. The existing ordering and cursor still compare text, which only misorders exchanges started in the same second with different precision (rare: `Instant.now()` drops the fraction only on whole seconds). This phase leaves that behavior unchanged.
+> - The old 6-argument `listRequestRowsPaginated` and 1-argument `requestFacets` remain as overloads. Invalid `from`/`to` return `400`.
+> - The UI has no `index.html` change: the toolbar is built in `sessions.js`. `Custom…` shows inline `From`/`To` `datetime-local` fields; `To` includes its whole minute. Relative presets are resolved once per load so pages share the same window.
+> - `Export filtered as HAR` fetches every matching row across pages (capped at 1,000) and uses each row's start time and duration. The existing `Export HAR` now shares the `buildHarEntry` builder.
+> - Extra tests: `ControlPlaneServerTest.requestEndpointsAcceptTimeRange` and JS tests for the time range state and the toolbar export button. The existing toolbar test now expects the `Time` field.
+> - Known layout limit: with `Custom…` open, the taller toolbar leaves little room for rows on short viewports until the splitter is dragged.
 
 ### Phase 11: Hex view for bodies
 
@@ -495,6 +503,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 10 (Time range filter and export of the filtered view) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 11 (Hex view for bodies) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard and whole sessions boxed up for the trip by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip and the clock dialed to just the right window by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🐢 💨

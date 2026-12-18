@@ -2724,17 +2724,18 @@ test('idle route and zero-route states avoid triple redundant empty-state boxes 
   assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
 });
 
-test('buildRequestToolbar renders labeled controls for Method, Status, Rows, and Density', () => {
+test('buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density', () => {
   const ctx = loadWebHelpers();
   const toolbar = ctx.buildRequestToolbar('', false);
   const fields = toolbar.querySelectorAll('label.toolbar-field');
-  assert.equal(fields.length, 4);
+  assert.equal(fields.length, 5);
   const labels = fields.map(field => field.querySelector('.toolbar-field-label').textContent);
-  assert.deepEqual(labels, ['Method', 'Status', 'Rows', 'Density']);
+  assert.deepEqual(labels, ['Method', 'Status', 'Time', 'Rows', 'Density']);
   assert.equal(fields[0].getAttribute('for'), 'request-method-filter');
   assert.equal(fields[1].getAttribute('for'), 'request-status-code-filter');
-  assert.equal(fields[2].getAttribute('for'), 'request-page-size');
-  assert.equal(fields[3].getAttribute('for'), 'request-density');
+  assert.equal(fields[2].getAttribute('for'), 'request-time-range');
+  assert.equal(fields[3].getAttribute('for'), 'request-page-size');
+  assert.equal(fields[4].getAttribute('for'), 'request-density');
 });
 
 test('buildRequestSortHeader renders semantic button inside th with aria-sort state', () => {
@@ -3429,4 +3430,103 @@ test('imported sessions appear as a route group without route actions', () => {
 
   const configured = ctx.buildRouteListItem(ctx.groupedRoutes().find(route => route.routeId === 'route-a'), 'route-a');
   assert.ok(configured.querySelector('[data-action="edit-route"]'));
+});
+
+test('builds request query with time range', () => {
+  const ctx = loadWebHelpers();
+  const now = Date.parse('2026-12-18T12:00:00Z');
+
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange({ preset: '15m' }, now))),
+    { from: '2026-12-18T11:45:00.000Z', to: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange({ preset: 'all' }, now))), { from: null, to: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange({ preset: 'bogus' }, now))), { from: null, to: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange(
+    { preset: 'custom', from: '2026-12-18T08:00:00Z', to: '2026-12-18T09:00:00Z' }, now))),
+  { from: '2026-12-18T08:00:00.000Z', to: '2026-12-18T09:00:00.000Z' });
+
+  const params = ctx.buildRequestQueryParams({
+    routeId: 'api', limit: 25, cursor: 'c-1', method: 'GET', statusCode: '', q: '  orders ',
+    range: ctx.resolveTimeRange({ preset: '1h' }, now)
+  });
+  assert.equal(params.toString(),
+    'limit=25&routeId=api&cursor=c-1&method=GET&q=orders&from=2026-12-18T11%3A00%3A00.000Z');
+
+  const facets = ctx.buildRequestQueryParams({ routeId: 'api', range: { from: null, to: '2026-12-18T09:00:00.000Z' } });
+  assert.equal(facets.toString(), 'routeId=api&to=2026-12-18T09%3A00%3A00.000Z');
+});
+
+test('time range preset persists, shows custom fields and is reset by clear filters', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  ctx.selectRequestTimeRangePreset('custom', Date.parse('2026-12-18T12:00:00Z'));
+  const stored = JSON.parse(ctx.localStorage.getItem('tcpmon-request-time-range'));
+  assert.equal(stored.preset, 'custom');
+  assert.equal(stored.from, '2026-12-18T11:00:00.000Z');
+  assert.equal(stored.to, '2026-12-18T12:00:00.000Z');
+
+  const toolbar = ctx.buildRequestToolbar('', true);
+  assert.ok(toolbar.querySelector('#request-time-from'));
+  assert.ok(toolbar.querySelector('#request-time-to'));
+  assert.ok(ctx.isTimeRangeActive());
+  assert.match(ctx.activeFilterSummary(), /^time range .+ – .+$/);
+
+  ctx.updateCustomTimeRange('2026-12-18T10:00', '2026-12-18T10:05');
+  const edited = ctx.getState('requestTimeRange');
+  assert.equal(Date.parse(edited.to) - Date.parse(new Date('2026-12-18T10:05').toISOString()), 59_999);
+  assert.equal(edited.from, new Date('2026-12-18T10:00').toISOString());
+  ctx.updateCustomTimeRange('2026-12-18T10:00', '');
+  assert.equal(ctx.getState('requestTimeRange').to, null);
+
+  ctx.selectRequestTimeRangePreset('24h');
+  assert.equal(ctx.describeTimeRange(), 'last 24 h');
+  assert.equal(ctx.buildRequestToolbar('', true).querySelector('#request-time-from'), null);
+
+  ctx.patchState({ requestMethodFilterValue: 'GET' });
+  ctx.resetRequestFilterState();
+  assert.equal(ctx.getState('requestMethodFilterValue'), '');
+  assert.equal(ctx.isTimeRangeActive(), false);
+  assert.equal(JSON.parse(ctx.localStorage.getItem('tcpmon-request-time-range')).preset, 'all');
+});
+
+test('builds har from filtered rows only', () => {
+  const ctx = loadWebHelpers();
+  const exchange = (index, path, status) => ({
+    index,
+    request: { size: 30, decoded: { request: { method: 'GET', path, version: 'HTTP/1.1' }, headers: [{ name: 'Host', value: 'api' }], bodyText: '' } },
+    response: { size: 12, decoded: { startLine: `HTTP/1.1 ${status} X`, headers: [], bodyText: 'preview' } }
+  });
+  const details = {
+    's-1': { targetAddress: 'api.local:443', events: [], exchanges: [exchange(0, '/one', 200), exchange(1, '/two', 404)] },
+    's-2': { targetAddress: 'api.local:443', events: [], exchanges: [exchange(0, '/three', 500)] }
+  };
+  // The filter matched exchange 1 of s-1 and exchange 0 of s-2, but not exchange 0 of s-1.
+  const rows = [
+    { sessionId: 's-1', exchangeIndex: 1, startedAt: '2026-12-18T10:00:01Z', durationMs: 40 },
+    { sessionId: 's-2', exchangeIndex: 0, startedAt: '2026-12-18T10:00:02Z', durationMs: 25 },
+    { sessionId: 's-gone', exchangeIndex: 0, startedAt: '2026-12-18T10:00:03Z', durationMs: 5 }
+  ];
+
+  const har = ctx.buildHarFromRows(rows, details, { 's-2:0': { request: '', response: 'full body' } });
+
+  assert.equal(har.log.version, '1.2');
+  assert.deepEqual(Array.from(har.log.entries, entry => entry.request.url),
+    ['https://api.local:443/two', 'https://api.local:443/three']);
+  assert.deepEqual(Array.from(har.log.entries, entry => entry.response.status), [404, 500]);
+  assert.equal(har.log.entries[0].startedDateTime, '2026-12-18T10:00:01.000Z');
+  assert.equal(har.log.entries[0].time, 40);
+  assert.equal(har.log.entries[0].response.content.text, 'preview');
+  assert.equal(har.log.entries[1].response.content.text, 'full body');
+});
+
+test('request toolbar offers filtered HAR export only when rows are shown', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]'), null);
+  ctx.patchState({ requestRows: [{ sessionId: 's-1', exchangeIndex: 0 }] });
+  const button = ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]');
+  assert.ok(button);
+  assert.match(button.textContent, /Export filtered as HAR/);
 });

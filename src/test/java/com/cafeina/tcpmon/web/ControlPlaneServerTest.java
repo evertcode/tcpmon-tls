@@ -888,6 +888,31 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void requestEndpointsAcceptTimeRange(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String sessionId = store.openSession("route-a", "client", "listener", "target");
+            store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                    "GET /ranged HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+            store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+            java.time.Instant past = java.time.Instant.now().minusSeconds(3600);
+            java.time.Instant future = java.time.Instant.now().plusSeconds(3600);
+
+            var mapper = JsonSupport.objectMapper();
+            assertEquals(1, mapper.readTree(api.get("/api/requests?routeId=route-a&from=" + past).body()).path("requests").size());
+            assertEquals(0, mapper.readTree(api.get("/api/requests?routeId=route-a&from=" + future).body()).path("requests").size());
+            assertEquals(0, mapper.readTree(api.get("/api/requests?routeId=route-a&to=" + past).body()).path("requests").size());
+            assertEquals(1, mapper.readTree(api.get("/api/request-facets?routeId=route-a&from=" + past + "&to=" + future).body())
+                    .path("totalRequests").asInt());
+            assertEquals(0, mapper.readTree(api.get("/api/request-facets?routeId=route-a&from=" + future).body())
+                    .path("totalRequests").asInt());
+
+            assertEquals(400, api.get("/api/requests?from=not-a-time").statusCode());
+            assertEquals(400, api.get("/api/request-facets?to=not-a-time").statusCode());
+        });
+    }
+
+    @Test
     void importEndpointRejectsOversizedBody(@TempDir Path tempDir) throws Exception {
         int port;
         try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {

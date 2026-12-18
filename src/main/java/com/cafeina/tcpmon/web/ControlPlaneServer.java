@@ -77,6 +77,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private static final int MAX_JSON_BODY_BYTES = 256 * 1024;
     private static final int MAX_REPLAY_PAYLOAD_BYTES = 1024 * 1024;
     static final int MAX_IMPORT_BODY_BYTES = 50 * 1024 * 1024;
+    private static final String INVALID_TIME_RANGE_MESSAGE = "from and to must be ISO-8601 instants, e.g. 2026-12-17T10:00:00Z";
     private static final int MAX_SSE_CLIENTS = 32;
     private static final int HTTP_EXECUTOR_THREADS = Math.max(4, Math.min(16, Runtime.getRuntime().availableProcessors() * 2));
     private static final int HTTP_EXECUTOR_QUEUE_CAPACITY = 256;
@@ -308,8 +309,17 @@ public final class ControlPlaneServer implements AutoCloseable {
         String method = params.getOrDefault("method", null);
         String statusCode = params.getOrDefault("statusCode", null);
         String q = params.getOrDefault("q", null);
+        Instant from;
+        Instant to;
+        try {
+            from = parseInstantParam(params.get("from"));
+            to = parseInstantParam(params.get("to"));
+        } catch (java.time.format.DateTimeParseException exception) {
+            sendJson(exchange, 400, Map.of("error", INVALID_TIME_RANGE_MESSAGE));
+            return;
+        }
         long t0 = System.currentTimeMillis();
-        Map<String, Object> result = sessionStore.listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q);
+        Map<String, Object> result = sessionStore.listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q, from, to);
         long t1 = System.currentTimeMillis();
         if (metricsLog.isInfoEnabled()) {
             Object rows = result.get("requests");
@@ -328,7 +338,12 @@ public final class ControlPlaneServer implements AutoCloseable {
         }
         Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
         String routeId = params.getOrDefault("routeId", "").trim();
-        sendJson(exchange, 200, sessionStore.requestFacets(routeId));
+        try {
+            sendJson(exchange, 200, sessionStore.requestFacets(routeId,
+                    parseInstantParam(params.get("from")), parseInstantParam(params.get("to"))));
+        } catch (java.time.format.DateTimeParseException exception) {
+            sendJson(exchange, 400, Map.of("error", INVALID_TIME_RANGE_MESSAGE));
+        }
     }
 
     private void handleOverview(HttpExchange exchange) throws IOException {
@@ -607,7 +622,7 @@ public final class ControlPlaneServer implements AutoCloseable {
             from = parseInstantParam(params.get("from"));
             to = parseInstantParam(params.get("to"));
         } catch (java.time.format.DateTimeParseException exception) {
-            sendJson(exchange, 400, Map.of("error", "from and to must be ISO-8601 instants, e.g. 2026-12-17T10:00:00Z"));
+            sendJson(exchange, 400, Map.of("error", INVALID_TIME_RANGE_MESSAGE));
             return;
         }
         String routeId = params.get("routeId");

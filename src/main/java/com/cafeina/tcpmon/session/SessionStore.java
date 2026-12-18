@@ -478,6 +478,17 @@ public final class SessionStore implements AutoCloseable {
 
     public synchronized Map<String, Object> listRequestRowsPaginated(
             String routeId, int limit, String cursor, String method, String statusCode, String q) {
+        return listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q, null, null);
+    }
+
+    /**
+     * Lists request rows newest first, filtered by route, method, status, text and exchange start time.
+     *
+     * @param from only exchanges started at or after this instant; {@code null} disables the bound.
+     * @param to   only exchanges started at or before this instant; {@code null} disables the bound.
+     */
+    public synchronized Map<String, Object> listRequestRowsPaginated(
+            String routeId, int limit, String cursor, String method, String statusCode, String q, Instant from, Instant to) {
         backfillMissingExchangeSummaries();
         StringBuilder sql = new StringBuilder("""
                 select
@@ -529,6 +540,7 @@ public final class SessionStore implements AutoCloseable {
                 params.add(cursorAt); params.add(cursorSid); params.add(cursorIdx);
             }
         }
+        appendStartedAtRange(sql, params, "e.started_at", from, to);
         if (method != null && !method.isBlank()) {
             sql.append("and e.request_method = ?\n");
             params.add(method);
@@ -642,37 +654,29 @@ public final class SessionStore implements AutoCloseable {
     }
 
     public synchronized Map<String, Object> requestFacets(String routeId) {
-        boolean hasRoute = routeId != null && !routeId.isBlank();
-        Map<String, Object> result = new LinkedHashMap<>();
-        try (PreparedStatement stmt = connection.prepareStatement(
-                "select distinct request_method from session_exchanges where 1=1 "
-                        + (hasRoute ? "and route_id = ? " : "")
-                        + "and request_method is not null and request_method != '' order by request_method")) {
-            if (hasRoute) stmt.setString(1, routeId);
-            try (ResultSet rs = stmt.executeQuery()) {
-                List<String> methods = new ArrayList<>();
-                while (rs.next()) {
-                    methods.add(rs.getString(1));
-                }
-                result.put("methods", methods);
-            }
-        } catch (SQLException e) {
-            throw new IllegalStateException("Unable to get methods for route " + routeId, e);
+        return requestFacets(routeId, null, null);
+    }
+
+    /**
+     * Methods, status codes and totals of the request rows of a route (or every route) within a time range.
+     *
+     * @param from only exchanges started at or after this instant; {@code null} disables the bound.
+     * @param to   only exchanges started at or before this instant; {@code null} disables the bound.
+     */
+    public synchronized Map<String, Object> requestFacets(String routeId, Instant from, Instant to) {
+        StringBuilder filter = new StringBuilder(" where 1=1\n");
+        List<Object> filterParams = new ArrayList<>();
+        if (routeId != null && !routeId.isBlank()) {
+            filter.append("and e.route_id = ?\n");
+            filterParams.add(routeId);
         }
-        try (PreparedStatement stmt = connection.prepareStatement(
-                "select distinct response_status_code from session_exchanges where 1=1 "
-                        + (hasRoute ? "and route_id = ? " : "")
-                        + "and response_status_code is not null and response_status_code != '' order by response_status_code")) {
-            if (hasRoute) stmt.setString(1, routeId);
-            try (ResultSet rs = stmt.executeQuery()) {
-                List<String> codes = new ArrayList<>();
-                while (rs.next()) {
-                    codes.add(rs.getString(1));
-                }
-                result.put("statusCodes", codes);
-            }
+        appendStartedAtRange(filter, filterParams, "e.started_at", from, to);
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            result.put("methods", distinctValues("e.request_method", filter, filterParams));
+            result.put("statusCodes", distinctValues("e.response_status_code", filter, filterParams));
         } catch (SQLException e) {
-            throw new IllegalStateException("Unable to get status codes for route " + routeId, e);
+            throw new IllegalStateException("Unable to get methods and status codes for route " + routeId, e);
         }
         try (PreparedStatement stmt = connection.prepareStatement(
                 "select"
@@ -685,8 +689,10 @@ public final class SessionStore implements AutoCloseable {
                         + "    cast(avg(e.duration_ms) as integer) as avg_duration_ms"
                         + " from session_exchanges e"
                         + " join sessions s on s.session_id = e.session_id"
-                        + " where 1=1 " + (hasRoute ? "and e.route_id = ? " : ""))) {
-            if (hasRoute) stmt.setString(1, routeId);
+                        + filter)) {
+            for (int i = 0; i < filterParams.size(); i++) {
+                setParam(stmt, i + 1, filterParams.get(i));
+            }
             try (ResultSet rs = stmt.executeQuery()) {
                 if (rs.next()) {
                     result.put("totalRequests", rs.getLong("total_requests"));
@@ -702,6 +708,39 @@ public final class SessionStore implements AutoCloseable {
             throw new IllegalStateException("Unable to get facets for route " + routeId, e);
         }
         return result;
+    }
+
+    private List<String> distinctValues(String column, StringBuilder filter, List<Object> filterParams) throws SQLException {
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "select distinct " + column + " from session_exchanges e" + filter
+                        + "and " + column + " is not null and " + column + " != '' order by " + column)) {
+            for (int i = 0; i < filterParams.size(); i++) {
+                setParam(stmt, i + 1, filterParams.get(i));
+            }
+            try (ResultSet rs = stmt.executeQuery()) {
+                List<String> values = new ArrayList<>();
+                while (rs.next()) {
+                    values.add(rs.getString(1));
+                }
+                return values;
+            }
+        }
+    }
+
+    /**
+     * Adds an inclusive time range on an ISO-8601 text column. {@code julianday} compares instants rather than
+     * text, because stored timestamps have varying fractional precision ({@code ...:01Z} sorts after
+     * {@code ...:01.5Z} as text).
+     */
+    private static void appendStartedAtRange(StringBuilder sql, List<Object> params, String column, Instant from, Instant to) {
+        if (from != null) {
+            sql.append("and julianday(").append(column).append(") >= julianday(?)\n");
+            params.add(from.toString());
+        }
+        if (to != null) {
+            sql.append("and julianday(").append(column).append(") <= julianday(?)\n");
+            params.add(to.toString());
+        }
     }
 
     public synchronized Map<String, Object> sessionDetails(String sessionId) {

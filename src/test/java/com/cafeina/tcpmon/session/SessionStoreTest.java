@@ -592,6 +592,77 @@ class SessionStoreTest {
     }
 
     @Test
+    void filtersRequestRowsByTimeRange() throws Exception {
+        Path dir = tempDir.resolve("time-range");
+        try (SessionStore store = new SessionStore(dir, JsonSupport.objectMapper())) {
+            String early = timedExchange(store, dir, "route-t", "GET /early", "200", "2026-01-01T10:00:00Z");
+            String second = timedExchange(store, dir, "route-t", "GET /second", "200", "2026-01-01T10:00:01Z");
+            String subSecond = timedExchange(store, dir, "route-t", "GET /sub-second", "200", "2026-01-01T10:00:01.500Z");
+
+            // As text, "...:01Z" sorts after "...:01.2Z"; the range must compare instants instead.
+            assertEquals(List.of(subSecond), requestSessionIds(store.listRequestRowsPaginated(
+                    "route-t", 10, null, null, null, null, java.time.Instant.parse("2026-01-01T10:00:01.200Z"), null)));
+            assertEquals(List.of(second, early), requestSessionIds(store.listRequestRowsPaginated(
+                    "route-t", 10, null, null, null, null, null, java.time.Instant.parse("2026-01-01T10:00:01Z"))));
+            assertEquals(List.of(second), requestSessionIds(store.listRequestRowsPaginated(
+                    "route-t", 10, null, null, null, null,
+                    java.time.Instant.parse("2026-01-01T10:00:00.500Z"), java.time.Instant.parse("2026-01-01T10:00:01.100Z"))));
+            assertEquals(3, requestSessionIds(store.listRequestRowsPaginated("route-t", 10, null, null, null, null, null, null)).size());
+
+            // The cursor keeps the time range: page through the two rows up to 10:00:01Z.
+            java.time.Instant upTo = java.time.Instant.parse("2026-01-01T10:00:01Z");
+            Map<String, Object> page1 = store.listRequestRowsPaginated("route-t", 1, null, null, null, null, null, upTo);
+            assertEquals(List.of(second), requestSessionIds(page1));
+            Map<String, Object> page2 = store.listRequestRowsPaginated(
+                    "route-t", 1, (String) page1.get("nextCursor"), null, null, null, null, upTo);
+            assertEquals(List.of(early), requestSessionIds(page2));
+            assertEquals(false, page2.get("hasMore"));
+        }
+    }
+
+    @Test
+    void facetsRespectTimeRange() throws Exception {
+        Path dir = tempDir.resolve("facets-range");
+        try (SessionStore store = new SessionStore(dir, JsonSupport.objectMapper())) {
+            timedExchange(store, dir, "route-r", "GET /old", "500", "2026-01-01T09:00:00Z");
+            timedExchange(store, dir, "route-r", "POST /new", "201", "2026-01-01T10:00:00Z");
+
+            Map<String, Object> recent = store.requestFacets("route-r", java.time.Instant.parse("2026-01-01T09:30:00Z"), null);
+            assertEquals(List.of("POST"), recent.get("methods"));
+            assertEquals(List.of("201"), recent.get("statusCodes"));
+            assertEquals(1L, recent.get("totalRequests"));
+            assertEquals(0L, recent.get("errorCount"));
+
+            Map<String, Object> older = store.requestFacets("route-r", null, java.time.Instant.parse("2026-01-01T09:30:00Z"));
+            assertEquals(List.of("GET"), older.get("methods"));
+            assertEquals(1L, older.get("errorCount"));
+
+            assertEquals(2L, store.requestFacets("route-r").get("totalRequests"));
+        }
+    }
+
+    /** Records one request/response exchange and pins its start time, which the store otherwise takes from the clock. */
+    private static String timedExchange(SessionStore store, Path dir, String routeId, String requestLine, String status,
+                                        String startedAt) throws Exception {
+        String sessionId = store.openSession(routeId, "c", "l", "t");
+        store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                (requestLine + " HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                ("HTTP/1.1 " + status + " X\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("sessions.db"));
+             var statement = connection.prepareStatement("update session_exchanges set started_at = ? where session_id = ?")) {
+            statement.setString(1, startedAt);
+            statement.setString(2, sessionId);
+            assertEquals(1, statement.executeUpdate());
+        }
+        return sessionId;
+    }
+
+    private static List<Object> requestSessionIds(Map<String, Object> page) {
+        return ((List<?>) page.get("requests")).stream().map(row -> ((Map<?, ?>) row).get("sessionId")).map(Object.class::cast).toList();
+    }
+
+    @Test
     void listSessionsOmitsBodyDataFromSummaryRows() throws Exception {
         try (SessionStore store = new SessionStore(tempDir.resolve("no-body-test"), JsonSupport.objectMapper())) {
             String sid = store.openSession("route-b", "c", "l", "t");

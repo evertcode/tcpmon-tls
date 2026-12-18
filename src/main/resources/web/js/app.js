@@ -116,7 +116,8 @@ function renderApp(options = {}) {
   const hasFilters = Boolean(
     getState('requestSearchValue') ||
     getState('requestMethodFilterValue') ||
-    getState('requestStatusCodeFilterValue')
+    getState('requestStatusCodeFilterValue') ||
+    isTimeRangeActive()
   );
   const workspaceShowsEmptyState = !requestRowsForActiveRoute().length && !hasFilters;
   renderDetailEmpty(workspaceShowsEmptyState ? '' : settings.detailEmptyMessage);
@@ -707,6 +708,9 @@ function bindUiEvents() {
       case 'clear-request-filters':
         await clearRequestFilters();
         break;
+      case 'export-filtered-har':
+        await exportFilteredHar();
+        break;
       case 'exit-search-all-routes':
         await toggleSearchAllRoutes(false);
         break;
@@ -884,6 +888,19 @@ function bindUiEvents() {
     }
     if (event.target.id === 'request-density') {
       setTableDensity(event.target.value);
+      return;
+    }
+    if (event.target.id === 'request-time-range') {
+      selectRequestTimeRangePreset(event.target.value);
+      resetRequestPageAndRender();
+      return;
+    }
+    if (event.target.id === 'request-time-from' || event.target.id === 'request-time-to') {
+      updateCustomTimeRange(
+        document.getElementById('request-time-from')?.value,
+        document.getElementById('request-time-to')?.value
+      );
+      resetRequestPageAndRender();
       return;
     }
     if (event.target.id === 'request-method-filter' || event.target.id === 'request-status-code-filter' || event.target.id === 'request-page-size') {
@@ -1209,11 +1226,7 @@ async function initApp() {
 }
 
 async function clearRequestFilters() {
-  patchState({
-    requestSearchValue: '',
-    requestMethodFilterValue: '',
-    requestStatusCodeFilterValue: ''
-  });
+  resetRequestFilterState();
   const activeRoute = getState('activeRoute');
   const searchAllRoutes = getState('searchAllRoutes');
   if (!activeRoute && !searchAllRoutes) return;
@@ -1230,6 +1243,7 @@ initializeTheme();
 initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
+initializeRequestTimeRange();
 initializePayloadLayout();
 initializeBodyWrap();
 initializeStaticButtonIcons();

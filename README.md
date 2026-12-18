@@ -441,7 +441,14 @@ The `New request` button in the sidebar opens a Request Builder modal: pick a ro
 ### HAR export and import
 
 - `Export HAR` — exports all sessions in the active route as a HAR 1.2 file, importable in Chrome DevTools or Postman
+- `Export filtered as HAR` (request table toolbar) — exports only the requests that match the current filters (search, method, status and time range), across all pages, up to 1,000 requests
 - `Import HAR` — the sidebar's import button loads a HAR file and opens the Request Builder prefilled with a chosen entry (method, path, query, headers, body); if the file has multiple entries, a picker lets you choose which one to load
+
+### Time range filter
+
+The request table toolbar has a `Time` selector: `Last 15 min`, `Last hour`, `Last 24 h`, `All time` and `Custom…`. `Custom…` shows `From` and `To` fields in local time; `To` includes its whole minute. The selection is kept in the browser (localStorage) and `Clear filters` resets it to `All time`. Relative ranges are computed when the table loads, so paging through results keeps the same window.
+
+`GET /api/requests` and `GET /api/request-facets` accept the same range as `from` and `to` ISO-8601 instants (for example `2026-12-18T10:00:00Z`), compared with the start of each request. Both bounds are inclusive and optional. An invalid value returns `400`.
 
 ### Session export and import
 
