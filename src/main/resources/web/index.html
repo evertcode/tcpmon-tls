@@ -68,10 +68,13 @@
         <div id="route-workspace" class="route-workspace">
           <section id="request-table" class="workspace-pane workspace-list" aria-label="Captured requests"></section>
           <div id="workspace-splitter" class="workspace-splitter" role="separator" tabindex="0"
-               aria-orientation="horizontal" aria-controls="request-table"
-               aria-label="Resize request list and exchange detail"
+               aria-orientation="vertical" aria-controls="request-table"
+               aria-label="Resize request list and exchange inspector"
                aria-valuemin="30" aria-valuemax="70" aria-valuenow="50"></div>
-          <section class="workspace-pane workspace-detail" aria-label="Selected exchange">
+          <section id="workspace-detail" class="workspace-pane workspace-detail" aria-label="Selected exchange">
+            <div class="inspector-drawer-bar">
+              <button type="button" id="inspector-close-btn" class="utility inspector-close-btn" data-action="close-inspector" data-icon="close" data-icon-label="Back to requests"></button>
+            </div>
             <div id="exchange-header"></div>
             <div id="exchange-intercept"></div>
             <div id="exchange-notes"></div>

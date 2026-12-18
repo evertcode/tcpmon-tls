@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T18:40:00Z"
+last_implementation_at: "2026-12-18T18:50:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -96,19 +96,19 @@ Give the list a visible live state: capturing or paused, follow newest, and a "N
 
 Make the list the dominant region: list on the left, inspector on the right, dense by default, one-line toolbar.
 
-- [ ] Change `js/workspace-split.js` to a horizontal split (list left, inspector right) with a new `localStorage` key `tcpmon-split-ratio-h`; keep keyboard resizing (Left/Right, Home/End) and `aria-orientation="vertical"` on the separator.
-- [ ] At `<= 1180px` render the inspector as an overlay drawer over the list, closable with `Esc` and a close button that restores focus to the selected row.
-- [ ] Default density `compact` and default page size 50 in `js/state.js` (existing persisted preferences still win).
-- [ ] Collapse `buildRequestToolbar` into one line: search, Method, Status, Time; move Rows, Density and "Export filtered as HAR" into a new `buildTableOptionsMenu()` ("Table options").
-- [ ] Update CSS for the horizontal split, the drawer and the single-line toolbar.
-- [ ] Tests:
-  - [ ] Update "buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density" to the new toolbar plus options menu.
-  - [ ] Update "split pane fits the list to its rows until the splitter is dragged" and "clampSplitRatio keeps ratio between 0.3 and 0.7" for the horizontal split.
-  - [ ] "table density defaults to compact and page size defaults to 50 without stored preferences"
-  - [ ] "table options menu holds rows, density and filtered HAR export"
-  - [ ] "inspector renders as a drawer at narrow widths and Esc returns focus to the selected row"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Change `js/workspace-split.js` to a horizontal split (list left, inspector right) with a new `localStorage` key `tcpmon-split-ratio-h` (default 0.5, the old "fit to rows" auto mode is gone); keep keyboard resizing (Left/Right, Home/End via `nextSplitRatioForKey`) and `aria-orientation="vertical"` on the separator.
+- [x] At `<= 1180px` render the inspector as an overlay drawer over the list (`openInspectorDrawer` on row click/Enter, not on arrow keys), placed below the sticky topbar, closable with `Esc` and a "Back to requests" button (`#inspector-close-btn`) that restores focus to the selected row (`closeInspectorDrawer`).
+- [x] Default density `compact` and default page size 50 in `js/state.js` (a stored Comfortable density still wins; page size was never persisted).
+- [x] Collapse `buildRequestToolbar` into one line: search, Method, Status, Time; move Rows, Density and "Export filtered as HAR" into a new `buildTableOptionsMenu()` ("Table options"), kept open across re-renders through `tableOptionsOpen`.
+- [x] Update CSS for the horizontal split, the drawer and the single-line toolbar. Both panes are size containers: the list hides field labels visually below 760px and drops Client (below 760px) and Size (below 560px) columns, using `data-column` markers on cells and a fixed table layout where the path takes the remaining width; the inspector stacks Request and Response below 900px.
+- [x] Tests:
+  - [x] Update "buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density" to the new toolbar plus options menu ("buildRequestToolbar renders labeled filters for Method, Status and Time plus a Table options menu").
+  - [x] Replace "split pane fits the list to its rows until the splitter is dragged" with "inspector uses a horizontal split with the list on the left and remembers the width"; "clampSplitRatio keeps ratio between 0.3 and 0.7" still holds unchanged.
+  - [x] "table density defaults to compact and page size defaults to 50 without stored preferences"
+  - [x] "table options menu holds rows, density and filtered HAR export"
+  - [x] "inspector renders as a drawer at narrow widths and Esc returns focus to the selected row"
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: Route as a filter and a quieter routes panel
 
@@ -269,6 +269,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 2 (list-first workspace layout).
+Implement Phase 3 (route as a filter and a quieter routes panel).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️.

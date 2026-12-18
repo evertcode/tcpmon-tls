@@ -654,6 +654,10 @@ function bindUiEvents() {
           break;
         }
         await selectRequestRowAndKeepFocus(actionEl);
+        openInspectorDrawer();
+        break;
+      case 'close-inspector':
+        closeInspectorDrawer();
         break;
       case 'select-detail-tab':
         selectDetailTab(actionEl.dataset.detailTab);
@@ -889,7 +893,7 @@ function bindUiEvents() {
         } else if (modal.id === 'auth-token-modal') {
           cancelAuthTokenModal();
         }
-      } else {
+      } else if (!closeInspectorDrawer()) {
         closeOpenPayloadMenus();
       }
     }
@@ -961,6 +965,10 @@ function bindUiEvents() {
     const detailsEl = event.target;
     if (!(detailsEl instanceof HTMLDetailsElement)) return;
     const action = detailsEl.dataset.action;
+    if (detailsEl.classList.contains('table-options-menu')) {
+      setState('tableOptionsOpen', detailsEl.open);
+      return;
+    }
     if (action === 'toggle-payload-headers') {
       setPayloadHeadersExpanded(detailsEl.dataset.title || '', detailsEl.open);
     } else if (action === 'toggle-events-expanded') {

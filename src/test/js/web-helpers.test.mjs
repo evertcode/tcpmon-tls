@@ -1631,7 +1631,7 @@ test('exchange header shows method, path, status and duration in one line', () =
   assert.equal(empty.querySelector('.exchange-header-empty').textContent, 'Select a request above to inspect its payloads and timing.');
 });
 
-test('split pane fits the list to its rows until the splitter is dragged', () => {
+test('inspector uses a horizontal split with the list on the left and remembers the width', () => {
   const ctx = loadWebHelpers();
   const store = new Map();
   ctx.localStorage = {
@@ -1642,14 +1642,53 @@ test('split pane fits the list to its rows until the splitter is dragged', () =>
   const splitVars = {};
   workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
 
-  assert.equal(ctx.getStoredSplitRatio(), null);
-  assert.equal(ctx.applySplitRatio(ctx.getStoredSplitRatio(), false), null);
-  assert.ok(workspace.classList.contains('split-auto'));
-
+  assert.equal(ctx.getStoredSplitRatio(), 0.5, 'half and half until the splitter is dragged');
   assert.equal(ctx.applySplitRatio(0.4), 0.4);
-  assert.equal(workspace.classList.contains('split-auto'), false);
   assert.equal(splitVars['--split-list'], '0.4fr');
+  assert.equal(splitVars['--split-detail'], '0.6000fr');
+  assert.equal(store.get('tcpmon-split-ratio-h'), '0.4');
   assert.equal(ctx.getStoredSplitRatio(), 0.4);
+
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'ArrowLeft'), 0.45);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'ArrowRight'), 0.55);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'Home'), 0.3);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'End'), 0.7);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'ArrowUp'), null, 'a vertical divider ignores up and down');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="workspace-splitter"[^>]*aria-orientation="vertical"/);
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /grid-template-columns:\s*minmax\(0, var\(--split-list, 0\.5fr\)\)\s*12px\s*minmax\(0, var\(--split-detail, 0\.5fr\)\)/);
+  assert.match(css, /cursor: col-resize/);
+});
+
+test('inspector renders as a drawer at narrow widths and Esc returns focus to the selected row', () => {
+  const ctx = loadWebHelpers();
+  let narrow = false;
+  ctx.matchMedia = () => ({ matches: narrow });
+  const workspace = ctx.document.getElementById('route-workspace');
+  const list = ctx.document.getElementById('request-table');
+  const row = ctx.document.createElement('tr');
+  row.className = 'session-entry active';
+  list.appendChild(row);
+
+  assert.equal(ctx.openInspectorDrawer(), false, 'wide screens always show the inspector');
+  assert.equal(workspace.classList.contains('inspector-open'), false);
+
+  narrow = true;
+  assert.equal(ctx.openInspectorDrawer(), true);
+  assert.equal(workspace.classList.contains('inspector-open'), true);
+  assert.equal(ctx.document.getElementById('inspector-close-btn').focused, true);
+
+  assert.equal(ctx.closeInspectorDrawer(), true);
+  assert.equal(workspace.classList.contains('inspector-open'), false);
+  assert.equal(row.focused, true);
+  assert.equal(ctx.closeInspectorDrawer(), false, 'Esc falls through to other handlers when no drawer is open');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="inspector-close-btn"[^>]*data-action="close-inspector"[^>]*data-icon-label="Back to requests"/);
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /\.route-workspace\.inspector-open \.workspace-detail \{\s*display: flex;\s*position: fixed;/);
 });
 
 test('arrow keys select the next request row', () => {
@@ -2726,18 +2765,18 @@ test('idle route and zero-route states avoid triple redundant empty-state boxes 
   assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
 });
 
-test('buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density', () => {
+test('buildRequestToolbar renders labeled filters for Method, Status and Time plus a Table options menu', () => {
   const ctx = loadWebHelpers();
   const toolbar = ctx.buildRequestToolbar('', false);
-  const fields = toolbar.querySelectorAll('label.toolbar-field');
-  assert.equal(fields.length, 5);
-  const labels = fields.map(field => field.querySelector('.toolbar-field-label').textContent);
-  assert.deepEqual(labels, ['Method', 'Status', 'Time', 'Rows', 'Density']);
-  assert.equal(fields[0].getAttribute('for'), 'request-method-filter');
-  assert.equal(fields[1].getAttribute('for'), 'request-status-code-filter');
-  assert.equal(fields[2].getAttribute('for'), 'request-time-range');
-  assert.equal(fields[3].getAttribute('for'), 'request-page-size');
-  assert.equal(fields[4].getAttribute('for'), 'request-density');
+  const filters = toolbar.children.filter(child => child.tagName === 'label' && child.className === 'toolbar-field');
+  const labels = filters.map(field => field.querySelector('.toolbar-field-label').textContent);
+  assert.deepEqual(labels, ['Method', 'Status', 'Time']);
+  assert.equal(filters[0].getAttribute('for'), 'request-method-filter');
+  assert.equal(filters[1].getAttribute('for'), 'request-status-code-filter');
+  assert.equal(filters[2].getAttribute('for'), 'request-time-range');
+  const menu = toolbar.children[toolbar.children.length - 1];
+  assert.equal(menu.className, 'payload-actions-menu table-options-menu');
+  assert.match(menu.querySelector('summary').textContent, /Table options/);
 });
 
 test('buildRequestSortHeader renders semantic button inside th with aria-sort state', () => {
@@ -3528,9 +3567,46 @@ test('request toolbar offers filtered HAR export only when rows are shown', () =
   const ctx = loadWebHelpers();
   assert.equal(ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]'), null);
   ctx.patchState({ requestRows: [{ sessionId: 's-1', exchangeIndex: 0 }] });
-  const button = ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]');
+  const button = ctx.buildRequestToolbar('', false).querySelector('.table-options-panel [data-action="export-filtered-har"]');
   assert.ok(button);
   assert.match(button.textContent, /Export filtered as HAR/);
+});
+
+test('table options menu holds rows, density and filtered HAR export', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ requestRows: [{ sessionId: 's-1', exchangeIndex: 0 }] });
+  const menu = ctx.buildTableOptionsMenu();
+  const panel = menu.querySelector('.table-options-panel');
+  const fields = panel.querySelectorAll('label.toolbar-field');
+  assert.deepEqual(fields.map(field => field.getAttribute('for')), ['request-page-size', 'request-density']);
+  assert.deepEqual(fields.map(field => field.querySelector('.toolbar-field-label').textContent), ['Rows', 'Density']);
+  assert.ok(panel.querySelector('[data-action="export-filtered-har"]'));
+  assert.equal(menu.open, undefined, 'the menu starts closed');
+
+  ctx.patchState({ tableOptionsOpen: true });
+  assert.equal(ctx.buildTableOptionsMenu().open, true, 'a re-render keeps the menu open while a control inside it changes');
+});
+
+test('table density defaults to compact and page size defaults to 50 without stored preferences', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.window.uiState.requestPageSize, 50);
+  assert.equal(ctx.window.uiState.tableDensity, 'compact');
+
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  ctx.initializeTableDensity();
+  assert.equal(ctx.window.uiState.tableDensity, 'compact');
+  store.set('tcpmon-table-density', 'comfortable');
+  ctx.initializeTableDensity();
+  assert.equal(ctx.window.uiState.tableDensity, 'comfortable', 'a saved Comfortable choice still wins');
+
+  const pageSizes = ctx.renderPageSizeOptions.call(null);
+  ctx.window.uiState.requestPageSize = undefined;
+  assert.equal(ctx.renderPageSizeOptions().find(option => option.selected)?.value, '50');
+  assert.equal(pageSizes.length, 4);
 });
 
 test('formats hex dump rows with offset hex and ascii', () => {
@@ -3996,7 +4072,7 @@ test('new rows get the highlight class and app.css disables it under reduced mot
   assert.match(css, /tr\.session-entry\.is-new > td \{\s*animation: row-arrive/);
   const reducedMotion = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
   assert.match(reducedMotion.slice(0, reducedMotion.indexOf('/* Per-route interception */')),
-    /tr\.session-entry\.is-new > td \{\s*animation: none;/);
+    /tr\.session-entry\.is-new > td,?[^{]*\{\s*animation: none;/);
 });
 
 test('p shortcut toggles live capture and is listed in the shortcuts modal', () => {

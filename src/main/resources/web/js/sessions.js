@@ -74,7 +74,7 @@ async function loadRequestsForRoute(routeId) {
   setState('requestResolvedRange', range);
   const params = buildRequestQueryParams({
     routeId,
-    limit: getState('requestPageSize') || 10,
+    limit: getState('requestPageSize') || 50,
     method: getState('requestMethodFilterValue'),
     statusCode: getState('requestStatusCodeFilterValue'),
     q: getState('requestSearchValue'),
@@ -107,7 +107,7 @@ async function loadRequestsPage(routeId, cursor, resetStack) {
   showRequestTableSkeleton();
   const params = buildRequestQueryParams({
     routeId,
-    limit: getState('requestPageSize') || 10,
+    limit: getState('requestPageSize') || 50,
     cursor,
     method: getState('requestMethodFilterValue'),
     statusCode: getState('requestStatusCodeFilterValue'),
@@ -362,11 +362,6 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
       buildToolbarDateTimeField('request-time-to', 'To', toLocalInputValue(timeRange.to), 'Requests started at or before')
     );
   }
-  toolbar.append(
-    buildToolbarSelectField('request-page-size', 'Rows', renderPageSizeOptions(), 'Requests per page'),
-    buildToolbarSelectField('request-density', 'Density', renderDensityOptions(), 'Table row density')
-  );
-
   if (hasActiveFilters) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
@@ -378,16 +373,40 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   if ((getState('compareSelection') || []).length) {
     toolbar.appendChild(buildCompareButton());
   }
+  toolbar.appendChild(buildTableOptionsMenu());
+  return toolbar;
+}
+
+/** Settings people change rarely live behind one button, so the filter bar stays on one line. */
+function buildTableOptionsMenu() {
+  const menu = document.createElement('details');
+  menu.className = 'payload-actions-menu table-options-menu';
+  if (getState('tableOptionsOpen')) {
+    menu.open = true;
+    menu.setAttribute('open', '');
+  }
+
+  const summary = document.createElement('summary');
+  summary.className = 'utility payload-actions-menu-trigger table-options-trigger';
+  setButtonContent(summary, 'Table options', 'settings');
+
+  const panel = document.createElement('div');
+  panel.className = 'payload-actions-menu-items table-options-panel';
+  panel.append(
+    buildToolbarSelectField('request-page-size', 'Rows', renderPageSizeOptions(), 'Requests per page'),
+    buildToolbarSelectField('request-density', 'Density', renderDensityOptions(), 'Table row density')
+  );
   if (requestRowsForActiveRoute().length) {
     const exportBtn = document.createElement('button');
     exportBtn.type = 'button';
-    exportBtn.className = 'utility';
+    exportBtn.className = 'payload-menu-item';
     exportBtn.dataset.action = 'export-filtered-har';
     exportBtn.title = 'Export every request that matches the current filters, across all pages';
     setButtonContent(exportBtn, 'Export filtered as HAR', 'download');
-    toolbar.appendChild(exportBtn);
+    panel.appendChild(exportBtn);
   }
-  return toolbar;
+  menu.append(summary, panel);
+  return menu;
 }
 
 const REQUEST_TABLE_CONTROL_IDS = new Set([
@@ -586,7 +605,7 @@ function renderRequestTableContent(requestRows, showRoute = false) {
   const hasPrev = cursorStack.length > 0;
   const facets = getState('requestFacets') || {};
   const totalRequests = facets.totalRequests != null ? Number(facets.totalRequests) : null;
-  const pageSize = getState('requestPageSize') || 10;
+  const pageSize = getState('requestPageSize') || 50;
   const rangeStart = cursorStack.length * pageSize + 1;
   const rangeEnd = rangeStart + requestRows.length - 1;
   const activeSession = getState('activeSession');
@@ -618,7 +637,7 @@ function renderMethodOptions() {
 }
 
 function renderDensityOptions() {
-  const current = getState('tableDensity') === 'compact' ? 'compact' : 'comfortable';
+  const current = getState('tableDensity') === 'comfortable' ? 'comfortable' : 'compact';
   return [
     { value: 'comfortable', label: 'Comfortable', selected: current === 'comfortable' },
     { value: 'compact', label: 'Compact', selected: current === 'compact' }
@@ -648,11 +667,12 @@ function initializeTableDensity() {
   } catch (_) {
     stored = null;
   }
-  setState('tableDensity', stored === 'compact' ? 'compact' : 'comfortable');
+  // Compact is the default: the list is for scanning traffic. Comfortable stays a saved choice.
+  setState('tableDensity', stored === 'comfortable' ? 'comfortable' : 'compact');
 }
 
 function setTableDensity(density) {
-  const next = density === 'compact' ? 'compact' : 'comfortable';
+  const next = density === 'comfortable' ? 'comfortable' : 'compact';
   setState('tableDensity', next);
   try {
     localStorage.setItem(TABLE_DENSITY_STORAGE_KEY, next);
@@ -663,7 +683,7 @@ function setTableDensity(density) {
 }
 
 function renderPageSizeOptions() {
-  const current = getState('requestPageSize') || 10;
+  const current = getState('requestPageSize') || 50;
   return [10, 25, 50, 100].map(n => ({ value: String(n), label: `${n} / page`, selected: n === current }));
 }
 
@@ -820,7 +840,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     ? REQUEST_TABLE_COLUMNS
     : REQUEST_TABLE_COLUMNS.filter(column => column[0] !== 'route');
   for (const [key, label] of columns) {
-    headerRow.appendChild(buildRequestSortHeader(key, label, sortKey, sortDirection));
+    const th = buildRequestSortHeader(key, label, sortKey, sortDirection);
+    th.dataset.column = key;
+    headerRow.appendChild(th);
   }
   thead.appendChild(headerRow);
 
@@ -861,6 +883,10 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.appendChild(buildBytesCell(request.responseSizeBytes));
     row.appendChild(buildTextCell(request.clientAddress || '', 'mono'));
     row.appendChild(buildTextCell(formatTime(request.startedAt)));
+    // Column markers let the stylesheet drop low-value columns when the list pane is narrow.
+    columns.forEach(([key], index) => {
+      if (row.children[index]) row.children[index].dataset.column = key;
+    });
     tbody.appendChild(row);
   }
 
