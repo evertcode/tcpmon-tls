@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T05:40:00Z"
+last_implementation_at: "2026-12-18T06:10:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -312,7 +312,7 @@ Expose proxy metrics for scraping.
 - [x] Document a sample Prometheus scrape config in the README.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - Counters live in `proxy/ProxyMetrics`, owned by `TcpMonProxy` (`metrics()`), with `LongAdder` counters and an `AtomicLong` per route for the active gauge.
@@ -340,11 +340,18 @@ Move captured sessions (including raw TCP) between tcpmon instances without loss
 
 **To-do**
 
-- [ ] Implement the store methods, the endpoints and the per-endpoint body cap.
-- [ ] Add the UI actions and file picker.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Implement the store methods, the endpoints and the per-endpoint body cap.
+- [x] Add the UI actions and file picker.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - Export redacts the configured headers by default, consistent with Phase 3; `includeSecrets=true` returns the original bytes. The plan did not include this parameter.
+> - The bundle has nested records (`ExportedSession`, `SessionInfo`, `ExportedEvent`). Exchange rows are not exported: import rebuilds them from the payloads. Previews are recomputed on import.
+> - Sessions open at export time are imported as `CLOSED`. `from`/`to` are inclusive and compare against the session start. Import publishes a `sessions-imported` SSE event.
+> - UI: the sidebar shows the `imported` group even though it is not a configured route, without edit/duplicate/delete/intercept actions. `refreshSessionsView` no longer crashes when every session belongs to an unconfigured route (bug present before this phase).
+> - Fixed a Phase 7 race found by `mvn -q verify`: after a held payload was released, the next idle check could close the client connection before the upstream response arrived. `FrontendHandler` now skips the first idle check after a hold.
 
 ### Phase 10: Time range filter and export of the filtered view
 
@@ -488,6 +495,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 9 (Server-side session export and import) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 10 (Time range filter and export of the filtered view) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed and every byte tallied on the scoreboard by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard and whole sessions boxed up for the trip by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 🐢 💨

@@ -40,6 +40,11 @@
               <button id="add-route-btn" class="utility add-route-btn" title="Add route" data-icon="plus" data-icon-label="Add route"></button>
             </div>
             <input type="file" id="har-import-file-input" aria-label="Import HAR file" accept=".har,application/json" data-hidden-on-load>
+            <input type="file" id="session-import-file-input" aria-label="Import sessions file" accept=".json,application/json" data-hidden-on-load>
+            <div class="sidebar-header-actions">
+              <button id="export-sessions-btn" class="utility add-route-btn" title="Export sessions (selected route, or all routes)" data-icon="download" data-icon-label="Export sessions"></button>
+              <button id="import-sessions-btn" class="utility add-route-btn" title="Import sessions from a tcpmon export" data-icon="upload" data-icon-label="Import sessions"></button>
+            </div>
           </div>
         </div>
         <div class="sidebar-section route-search-section">

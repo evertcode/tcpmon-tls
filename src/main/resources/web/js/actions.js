@@ -161,6 +161,56 @@ async function exportHar() {
   setStatus('success', `HAR exported: ${entries.length} request${entries.length !== 1 ? 's' : ''}`);
 }
 
+/** Export URL for the server-side session bundle; scoped to a route when one is selected. */
+function buildSessionExportUrl(routeId) {
+  return routeId ? '/api/export?routeId=' + encodeURIComponent(routeId) : '/api/export';
+}
+
+function formatImportResult(result) {
+  const imported = Number(result?.imported) || 0;
+  const skipped = Number(result?.skipped) || 0;
+  return `Imported ${imported} session${imported !== 1 ? 's' : ''} (${skipped} skipped)`;
+}
+
+async function exportSessions() {
+  const routeId = getState('activeRoute');
+  setStatus('info', routeId ? `Exporting sessions of ${routeId}...` : 'Exporting all sessions...');
+  try {
+    const blob = await fetchBlob(buildSessionExportUrl(routeId));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `tcpmon-export-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    setStatus('success', 'Sessions exported');
+  } catch (error) {
+    setStatus('error', 'Export failed: ' + error.message);
+  }
+}
+
+function openSessionImportPicker() {
+  const input = document.getElementById('session-import-file-input');
+  if (!input) return;
+  input.value = '';
+  input.click();
+}
+
+async function handleSessionImportFileSelected(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  setStatus('info', 'Importing sessions...');
+  try {
+    const result = await fetchJson('/api/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: await file.text()
+    });
+    setStatus('success', formatImportResult(result));
+  } catch (error) {
+    setStatus('error', 'Import failed: ' + error.message);
+  }
+}
+
 function resolvePayload(isRequest) {
   const data = getState('lastLoadedSession');
   if (!data) return null;

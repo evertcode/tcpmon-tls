@@ -1,3 +1,6 @@
+/** Route id of imported sessions whose original route does not exist here (SessionStore.IMPORTED_ROUTE_ID). */
+const IMPORTED_ROUTE_ID = 'imported';
+
 function groupedRoutes() {
   const sessions = getState('allSessions');
   const routeStats = getState('routeStats') || {};
@@ -6,7 +9,7 @@ function groupedRoutes() {
   const map = new Map();
   for (const session of sessions) {
     const routeId = session.routeId || 'default';
-    if (configRouteIds && !configRouteIds.has(routeId)) continue;
+    if (configRouteIds && !configRouteIds.has(routeId) && routeId !== IMPORTED_ROUTE_ID) continue;
     const current = map.get(routeId) || {
       routeId,
       sessions: [],
@@ -690,7 +693,9 @@ function buildRouteListItem(route, selectedRouteId) {
     side.appendChild(statusPill);
   }
 
-  side.appendChild(buildRouteActions(route.routeId));
+  if (isConfiguredRoute(route.routeId)) {
+    side.appendChild(buildRouteActions(route.routeId));
+  }
 
   row.append(buildRouteDragHandle(route.routeId), select, side);
   return row;
@@ -708,6 +713,11 @@ function buildRouteDragHandle(routeId) {
   });
   handle.addEventListener('click', event => event.stopPropagation());
   return handle;
+}
+
+/** Session groups such as imported sessions have no route on the server, so route actions do not apply. */
+function isConfiguredRoute(routeId, config = getState('proxyConfig')) {
+  return Boolean(config && (config.routes || []).some(route => route.id === routeId));
 }
 
 function buildRouteActions(routeId) {
@@ -962,7 +972,10 @@ function buildRouteHeaderIdentity(routeId, listenerAddress, targetAddress) {
 function buildRouteHeaderActions(routeId, pending, showExport) {
   const actions = document.createElement('div');
   actions.className = 'route-header-actions';
-  actions.appendChild(buildInterceptToggle(routeId, isRouteInterceptEnabled(routeId)));
+  const configured = isConfiguredRoute(routeId);
+  if (configured) {
+    actions.appendChild(buildInterceptToggle(routeId, isRouteInterceptEnabled(routeId)));
+  }
 
   const statusCluster = document.createElement('div');
   statusCluster.className = 'route-status-cluster';
@@ -980,6 +993,10 @@ function buildRouteHeaderActions(routeId, pending, showExport) {
     exportButton.dataset.action = 'export-har';
     setButtonContent(exportButton, 'Export HAR', 'download');
     actions.appendChild(exportButton);
+  }
+
+  if (!configured) {
+    return actions;
   }
 
   const routeCrud = document.createElement('div');

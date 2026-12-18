@@ -2445,6 +2445,180 @@ public final class SessionStore implements AutoCloseable {
         return toDelete.size();
     }
 
+    /** Route id given to imported sessions whose original route does not exist in this instance. */
+    public static final String IMPORTED_ROUTE_ID = "imported";
+
+    /**
+     * Copies stored sessions with their events and raw payload bytes.
+     *
+     * @param routeId only sessions of this route; {@code null} exports every route.
+     * @param from    only sessions started at or after this instant; {@code null} disables the bound.
+     * @param to      only sessions started at or before this instant; {@code null} disables the bound.
+     */
+    public synchronized ExportBundle exportSessions(String routeId, Instant from, Instant to) {
+        List<ExportBundle.SessionInfo> infos = new ArrayList<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("select * from sessions order by started_at, session_id")) {
+            while (resultSet.next()) {
+                Instant startedAt = parseInstantOrNull(resultSet.getString("started_at"));
+                String sessionRouteId = resultSet.getString("route_id");
+                if (startedAt == null
+                        || (routeId != null && !routeId.equals(sessionRouteId))
+                        || (from != null && startedAt.isBefore(from))
+                        || (to != null && startedAt.isAfter(to))) {
+                    continue;
+                }
+                infos.add(new ExportBundle.SessionInfo(
+                        resultSet.getString("session_id"),
+                        sessionRouteId,
+                        startedAt,
+                        parseInstantOrNull(resultSet.getString("ended_at")),
+                        resultSet.getString("status"),
+                        resultSet.getString("client_address"),
+                        resultSet.getString("listener_address"),
+                        resultSet.getString("target_address"),
+                        readMap(resultSet.getString("inbound_tls_json")),
+                        readMap(resultSet.getString("outbound_tls_json")),
+                        resultSet.getString("notes"),
+                        resultSet.getInt("capture_truncated") == 1));
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to export sessions", exception);
+        }
+        List<ExportBundle.ExportedSession> sessions = new ArrayList<>();
+        for (ExportBundle.SessionInfo info : infos) {
+            List<ExportBundle.ExportedEvent> events = new ArrayList<>();
+            for (SessionEvent event : loadEvents(info.sessionId())) {
+                Map<String, Object> details = new LinkedHashMap<>(event.details());
+                Object base64 = details.remove("base64");
+                events.add(new ExportBundle.ExportedEvent(
+                        event.eventId(),
+                        event.type(),
+                        event.timestamp(),
+                        event.direction(),
+                        event.size(),
+                        event.pendingId(),
+                        details,
+                        base64 == null ? null : base64.toString()));
+            }
+            sessions.add(new ExportBundle.ExportedSession(info, events));
+        }
+        return new ExportBundle(ExportBundle.FORMAT, Instant.now(), sessions);
+    }
+
+    /**
+     * Stores the sessions of a bundle under new ids. A session keeps its route id when that route exists here,
+     * otherwise it is filed under {@link #IMPORTED_ROUTE_ID}. Sessions still open at export time are stored as
+     * {@code CLOSED}. Malformed sessions are skipped without affecting the others.
+     *
+     * @throws IllegalArgumentException when the bundle format is missing or not {@link ExportBundle#FORMAT}.
+     */
+    public synchronized ImportResult importSessions(ExportBundle bundle) {
+        if (bundle == null || !ExportBundle.FORMAT.equals(bundle.format())) {
+            throw new IllegalArgumentException("Unsupported export format: "
+                    + (bundle == null ? null : bundle.format()) + " (expected " + ExportBundle.FORMAT + ")");
+        }
+        java.util.Set<String> routeIds = new java.util.HashSet<>();
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("select id from routes")) {
+            while (resultSet.next()) {
+                routeIds.add(resultSet.getString("id"));
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to list routes for import", exception);
+        }
+        int imported = 0;
+        int skipped = 0;
+        for (ExportBundle.ExportedSession exported : bundle.sessions()) {
+            if (exported == null || exported.session() == null || exported.session().startedAt() == null) {
+                skipped++;
+                continue;
+            }
+            try {
+                importSession(exported, routeIds);
+                imported++;
+            } catch (RuntimeException | SQLException exception) {
+                skipped++;
+            }
+        }
+        if (imported > 0) {
+            publishChange(new SessionChangeEvent("sessions-imported", null, null, Instant.now(), String.valueOf(imported)));
+        }
+        return new ImportResult(imported, skipped);
+    }
+
+    private void importSession(ExportBundle.ExportedSession exported, java.util.Set<String> routeIds) throws SQLException {
+        ExportBundle.SessionInfo info = exported.session();
+        String sessionId = "s-" + ids.incrementAndGet() + "-" + UUID.randomUUID().toString().substring(0, 8);
+        String routeId = info.routeId() != null && routeIds.contains(info.routeId()) ? info.routeId() : IMPORTED_ROUTE_ID;
+        boolean wasOpen = info.status() == null || "OPEN".equalsIgnoreCase(info.status());
+        Instant endedAt = info.endedAt();
+        if (endedAt == null && wasOpen) {
+            endedAt = exported.events().stream()
+                    .map(ExportBundle.ExportedEvent::timestamp)
+                    .filter(java.util.Objects::nonNull)
+                    .max(Instant::compareTo)
+                    .orElse(info.startedAt());
+        }
+        connection.setAutoCommit(false);
+        try {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    insert into sessions (
+                        session_id, route_id, started_at, ended_at, status, client_address, listener_address,
+                        target_address, inbound_tls_json, outbound_tls_json, notes, capture_truncated
+                    ) values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """)) {
+                statement.setString(1, sessionId);
+                statement.setString(2, routeId);
+                statement.setString(3, info.startedAt().toString());
+                statement.setString(4, endedAt == null ? null : endedAt.toString());
+                statement.setString(5, wasOpen ? "CLOSED" : info.status());
+                statement.setString(6, info.clientAddress());
+                statement.setString(7, info.listenerAddress());
+                statement.setString(8, info.targetAddress());
+                statement.setString(9, writeJson(info.inboundTls() == null ? Map.of() : info.inboundTls()));
+                statement.setString(10, writeJson(info.outboundTls() == null ? Map.of() : info.outboundTls()));
+                statement.setString(11, info.notes());
+                statement.setInt(12, info.captureTruncated() ? 1 : 0);
+                statement.executeUpdate();
+            }
+            for (ExportBundle.ExportedEvent exportedEvent : exported.events()) {
+                byte[] payload = decodePayload(exportedEvent);
+                insertEvent(sessionId, toSessionEvent(exportedEvent, payload), payload);
+            }
+            rebuildExchangeSummaries(sessionId);
+            connection.commit();
+        } catch (SQLException | RuntimeException exception) {
+            connection.rollback();
+            throw exception;
+        } finally {
+            connection.setAutoCommit(true);
+        }
+    }
+
+    private SessionEvent toSessionEvent(ExportBundle.ExportedEvent exported, byte[] payload) {
+        if (exported == null || exported.type() == null || exported.timestamp() == null) {
+            throw new IllegalArgumentException("Imported event is missing its type or timestamp");
+        }
+        String eventId = exported.eventId() == null || exported.eventId().isBlank() ? nextEventId() : exported.eventId();
+        Map<String, Object> details = exported.details() == null ? new LinkedHashMap<>() : new LinkedHashMap<>(exported.details());
+        return new SessionEvent(
+                eventId,
+                exported.type(),
+                exported.timestamp(),
+                exported.direction(),
+                payload == null ? exported.size() : payload.length,
+                payload == null ? null : "sqlite:" + eventId,
+                payload == null ? null : previewUtf8(payload),
+                payload == null ? null : previewHex(payload),
+                exported.pendingId(),
+                details);
+    }
+
+    private static byte[] decodePayload(ExportBundle.ExportedEvent exported) {
+        return exported == null || exported.payloadBase64() == null ? null : Base64.getDecoder().decode(exported.payloadBase64());
+    }
+
     /** Result of the latest {@link #pruneSessions(Instant, Integer)} call, if any. */
     public java.util.Optional<PruneResult> lastPrune() {
         return java.util.Optional.ofNullable(lastPrune);

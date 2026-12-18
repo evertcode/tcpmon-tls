@@ -11,7 +11,9 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
   const selectedSessionId = getState('activeSession');
   const selectedExchangeIndex = getState('activeExchangeIndex');
 
-  if (!sessions.length) {
+  const routes = groupedRoutes();
+  if (!sessions.length || !routes.length) {
+    // Sessions may all belong to routes that are no longer configured: nothing to select.
     renderApp({
       detail: true,
       detailEmptyMessage: 'No sessions yet.'
@@ -19,7 +21,6 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     return;
   }
 
-  const routes = groupedRoutes();
   const needsRouteChange = !preserveSelection || !selectedRouteId || !routes.some(r => r.routeId === selectedRouteId);
   const targetRouteId = needsRouteChange ? routes[0].routeId : selectedRouteId;
 

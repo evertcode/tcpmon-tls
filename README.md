@@ -443,6 +443,19 @@ The `New request` button in the sidebar opens a Request Builder modal: pick a ro
 - `Export HAR` — exports all sessions in the active route as a HAR 1.2 file, importable in Chrome DevTools or Postman
 - `Import HAR` — the sidebar's import button loads a HAR file and opens the Request Builder prefilled with a chosen entry (method, path, query, headers, body); if the file has multiple entries, a picker lets you choose which one to load
 
+### Session export and import
+
+A HAR file only keeps HTTP requests. To move captured sessions between tcpmon instances, including raw TCP traffic, use a session export. In the UI, use the sidebar buttons `Export sessions` and `Import sessions`, or the command palette entries with the same names. `Export sessions` exports the selected route, or every route when none is selected.
+
+- `GET /api/export?routeId=&from=&to=` downloads `tcpmon-export-{date}.json` in the `tcpmon-export/v1` format. Every session comes with its events and the payload bytes in base64. `from` and `to` are ISO-8601 instants (`2026-12-17T10:00:00Z`) compared with the session start, and both bounds are inclusive. All parameters are optional.
+- By default the headers listed in `ui.redactHeaders` are replaced with `[redacted]` in the exported payloads, like in every other control plane response. Add `includeSecrets=true` to export the original bytes. The file then contains credentials, so treat it as a secret.
+- `POST /api/import` takes the exported file (up to 50 MB) and returns `{"imported": n, "skipped": m}`:
+  - imported sessions get new ids, so importing the same file twice stores the sessions twice;
+  - a session keeps its route when a route with that id exists, otherwise it appears under the `imported` group;
+  - sessions that were still open at export time are stored as `CLOSED`;
+  - malformed sessions are skipped;
+  - a file with another format version is rejected with `400`.
+
 ### Overview and route health
 
 The `Overview` view shows every route at once for the last 15 minutes, hour or 24 hours. It reads from `GET /api/overview?windowMinutes=60`.

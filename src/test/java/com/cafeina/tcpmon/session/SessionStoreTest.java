@@ -176,6 +176,90 @@ class SessionStoreTest {
         }
     }
 
+    @Test
+    void exportThenImportRoundTripsPayloadBytes() throws Exception {
+        byte[] binary = new byte[256];
+        for (int index = 0; index < binary.length; index++) {
+            binary[index] = (byte) index;
+        }
+        com.fasterxml.jackson.databind.ObjectMapper mapper = JsonSupport.objectMapper();
+        String json;
+        String originalId;
+        try (SessionStore source = new SessionStore(tempDir.resolve("source"), mapper)) {
+            source.insertRoute(testRoute("route-a", false));
+            originalId = closedSession(source);
+            String rawId = source.openSession("route-a", "client", "listener", "target");
+            source.recordPayload(rawId, Direction.CLIENT_TO_TARGET, binary, null, Map.of());
+            source.closeSession(rawId, "CLIENT_CLOSED");
+
+            ExportBundle bundle = source.exportSessions(null, null, null);
+            assertEquals(ExportBundle.FORMAT, bundle.format());
+            assertEquals(2, bundle.sessions().size());
+            json = mapper.writeValueAsString(bundle);
+        }
+
+        try (SessionStore target = new SessionStore(tempDir.resolve("target"), mapper)) {
+            target.insertRoute(testRoute("route-a", false));
+            ImportResult result = target.importSessions(mapper.readValue(json, ExportBundle.class));
+            assertEquals(new ImportResult(2, 0), result);
+
+            List<Map<String, Object>> sessions = target.listSessions();
+            Map<String, Object> raw = sessions.stream()
+                    .filter(session -> "route-a".equals(session.get("routeId"))).findFirst().orElseThrow();
+            Map<String, Object> http = sessions.stream()
+                    .filter(session -> SessionStore.IMPORTED_ROUTE_ID.equals(session.get("routeId"))).findFirst().orElseThrow();
+            assertEquals("CLIENT_CLOSED", raw.get("status"));
+
+            List<SessionStore.PayloadChunk> rawChunks = target.payloadChunks((String) raw.get("sessionId"));
+            assertEquals(1, rawChunks.size());
+            assertTrue(java.util.Arrays.equals(binary, rawChunks.getFirst().bytes()));
+
+            List<SessionStore.PayloadChunk> httpChunks = target.payloadChunks((String) http.get("sessionId"));
+            assertEquals("GET / HTTP/1.1\r\nHost: a\r\n\r\n", new String(httpChunks.get(0).bytes(), StandardCharsets.ISO_8859_1));
+            assertEquals("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", new String(httpChunks.get(1).bytes(), StandardCharsets.ISO_8859_1));
+            assertFalse(originalId.equals(http.get("sessionId")));
+            // Exchange summaries are rebuilt from the imported payloads.
+            assertTrue(target.listRequestRows().stream()
+                    .anyMatch(row -> http.get("sessionId").equals(row.get("sessionId"))));
+        }
+    }
+
+    @Test
+    void importAssignsNewSessionIds() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String originalId = closedSession(store);
+            ExportBundle bundle = store.exportSessions(null, null, null);
+
+            assertEquals(new ImportResult(1, 0), store.importSessions(bundle));
+            assertEquals(new ImportResult(1, 0), store.importSessions(bundle));
+
+            List<String> ids = store.listSessions().stream().map(session -> (String) session.get("sessionId")).toList();
+            assertEquals(3, ids.size());
+            assertEquals(3, new java.util.HashSet<>(ids).size());
+            assertTrue(ids.contains(originalId));
+        }
+    }
+
+    @Test
+    void importRejectsUnknownFormatVersion() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            ExportBundle unknown = new ExportBundle("tcpmon-export/v2", java.time.Instant.now(), List.of());
+            IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(
+                    IllegalArgumentException.class, () -> store.importSessions(unknown));
+            assertTrue(error.getMessage().contains("tcpmon-export/v2"), error.getMessage());
+
+            // A malformed session inside a valid bundle is skipped and leaves nothing behind.
+            ExportBundle.ExportedEvent badPayload = new ExportBundle.ExportedEvent(
+                    "e-1", "PAYLOAD", java.time.Instant.now(), Direction.CLIENT_TO_TARGET, 3, null, Map.of(), "not base64!");
+            ExportBundle mixed = new ExportBundle(ExportBundle.FORMAT, java.time.Instant.now(), List.of(
+                    new ExportBundle.ExportedSession(null, List.of()),
+                    new ExportBundle.ExportedSession(new ExportBundle.SessionInfo("s-x", "default", java.time.Instant.now(),
+                            null, "CLOSED", null, null, null, Map.of(), Map.of(), null, false), List.of(badPayload))));
+            assertEquals(new ImportResult(0, 2), store.importSessions(mixed));
+            assertTrue(store.listSessions().isEmpty());
+        }
+    }
+
     private static String closedSession(SessionStore store) {
         String sessionId = store.openSession("default", "client", "listener", "target");
         store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,

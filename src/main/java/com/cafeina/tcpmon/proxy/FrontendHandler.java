@@ -41,6 +41,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
     private volatile Channel outboundChannel;
     private volatile String sessionId;
     private volatile String closeStatus = "CLIENT_CLOSED";
+    private boolean heldAtLastIdleCheck;
     private final ProxyMetrics metrics;
 
     FrontendHandler(ProxyConfig config, RouteConfig route, RouteRegistry registry, SessionStore sessionStore, SslContext outboundSslContext) {
@@ -318,9 +319,19 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         super.userEventTriggered(context, event);
     }
 
-    /** Closes idle connections unless a payload is held by an interceptor waiting for the user. */
+    /**
+     * Closes idle connections unless a payload is held by an interceptor waiting for the user.
+     * Releasing a held payload writes to the upstream channel only, so the client channel's idle clock is not
+     * reset: the first idle check after a hold is skipped to give the connection a full idle period from the release.
+     * Runs on the channel's event loop, so {@link #heldAtLastIdleCheck} needs no synchronization.
+     */
     private void handleIdle(ChannelHandlerContext context) {
         if (!sessionStore.pendingPayloads(sessionId).isEmpty()) {
+            heldAtLastIdleCheck = true;
+            return;
+        }
+        if (heldAtLastIdleCheck) {
+            heldAtLastIdleCheck = false;
             return;
         }
         long idleMs = config.limits().idleTimeout().toMillis();

@@ -2,6 +2,8 @@ package com.cafeina.tcpmon.web;
 
 import com.cafeina.tcpmon.ClientAuthMode;
 import com.cafeina.tcpmon.Direction;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
 import com.cafeina.tcpmon.ListenerConfig;
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
@@ -842,6 +844,93 @@ class ControlPlaneServerTest {
             assertTrue(authorized.body().contains("tcpmon_connections_active{route=\"route-a\"} 0\n"), authorized.body());
             assertTrue(authorized.body().contains("tcpmon_sessions_stored 0\n"), authorized.body());
         });
+    }
+
+    @Test
+    void exportEndpointFiltersByRouteAndTimeRange(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String early = store.openSession("route-a", "client", "listener", "target");
+            store.closeSession(early, "CLOSED");
+            Thread.sleep(20);
+            java.time.Instant boundary = java.time.Instant.now();
+            Thread.sleep(20);
+            String late = store.openSession("route-a", "client", "listener", "target");
+            store.recordPayload(late, Direction.CLIENT_TO_TARGET,
+                    "GET / HTTP/1.1\r\nAuthorization: Bearer top-secret\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+            store.closeSession(late, "CLOSED");
+            String otherRoute = store.openSession("route-b", "client", "listener", "target");
+            store.closeSession(otherRoute, "CLOSED");
+
+            var response = api.get("/api/export?routeId=route-a&from=" + boundary);
+            assertEquals(200, response.statusCode());
+            assertTrue(response.headers().firstValue("Content-Disposition").orElseThrow()
+                    .matches("attachment; filename=\"tcpmon-export-\\d{4}-\\d{2}-\\d{2}\\.json\""));
+            var bundle = JsonSupport.objectMapper().readValue(response.body(), com.cafeina.tcpmon.session.ExportBundle.class);
+            assertEquals("tcpmon-export/v1", bundle.format());
+            assertEquals(List.of(late), bundle.sessions().stream().map(session -> session.session().sessionId()).toList());
+            String exportedRequest = new String(Base64.getDecoder().decode(
+                    bundle.sessions().getFirst().events().stream()
+                            .filter(event -> event.payloadBase64() != null).findFirst().orElseThrow().payloadBase64()),
+                    StandardCharsets.ISO_8859_1);
+            assertTrue(exportedRequest.contains("Authorization: [redacted]\r\n"), exportedRequest);
+
+            var untilBoundary = JsonSupport.objectMapper().readValue(
+                    api.get("/api/export?to=" + boundary).body(), com.cafeina.tcpmon.session.ExportBundle.class);
+            assertEquals(List.of(early), untilBoundary.sessions().stream().map(session -> session.session().sessionId()).toList());
+
+            var withSecrets = api.get("/api/export?routeId=route-a&from=" + boundary + "&includeSecrets=true");
+            assertTrue(new String(Base64.getDecoder().decode(JsonSupport.objectMapper().readTree(withSecrets.body())
+                    .at("/sessions/0/events").findValue("payloadBase64").asText()), StandardCharsets.ISO_8859_1)
+                    .contains("Authorization: Bearer top-secret\r\n"));
+
+            assertEquals(400, api.get("/api/export?from=yesterday").statusCode());
+        });
+    }
+
+    @Test
+    void importEndpointRejectsOversizedBody(@TempDir Path tempDir) throws Exception {
+        int port;
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
+            port = probe.getLocalPort();
+        }
+        ProxyConfig config = overviewConfig(tempDir, port, null);
+        RouteConfig route = overviewRoute("route-a", 9000, "example.com");
+        try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
+            ControlPlaneServer server = new ControlPlaneServer(config, new RouteRegistry(List.of(route), store),
+                    (TcpMonProxy) null, store, new ReplayService(config, new RouteRegistry(List.of(route), null)));
+            assertEquals(50 * 1024 * 1024, ControlPlaneServer.MAX_IMPORT_BODY_BYTES);
+            server.maxImportBodyBytes(64);
+            server.start();
+            try {
+                java.net.http.HttpClient client = java.net.http.HttpClient.newHttpClient();
+                String small = "{\"format\":\"tcpmon-export/v1\",\"sessions\":[]}";
+                String large = "{\"format\":\"tcpmon-export/v1\",\"sessions\":[],\"padding\":\"" + "x".repeat(128) + "\"}";
+
+                var accepted = client.send(java.net.http.HttpRequest.newBuilder(
+                                java.net.URI.create("http://127.0.0.1:" + port + "/api/import"))
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(small)).build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString());
+                assertEquals(200, accepted.statusCode());
+                assertEquals(0, JsonSupport.objectMapper().readTree(accepted.body()).path("imported").asInt(-1));
+
+                var rejected = client.send(java.net.http.HttpRequest.newBuilder(
+                                java.net.URI.create("http://127.0.0.1:" + port + "/api/import"))
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(large)).build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString());
+                assertEquals(413, rejected.statusCode());
+
+                var wrongFormat = client.send(java.net.http.HttpRequest.newBuilder(
+                                java.net.URI.create("http://127.0.0.1:" + port + "/api/import"))
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{\"format\":\"other\"}")).build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString());
+                assertEquals(400, wrongFormat.statusCode());
+            } finally {
+                server.close();
+            }
+        }
     }
 
     @Test

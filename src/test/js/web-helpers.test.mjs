@@ -2148,6 +2148,7 @@ test('loadSessionDetails clears loading overlay and shows retry state on error',
 
 test('route header exposes edit, duplicate and delete actions for narrow viewports', () => {
   const ctx = loadWebHelpers();
+  ctx.patchState({ proxyConfig: { routes: [{ id: 'orders-api' }] } });
   const actions = ctx.buildRouteHeaderActions('orders-api', 0, true);
   const editBtn = actions.querySelector('[data-action="edit-route"]');
   const dupBtn = actions.querySelector('[data-action="duplicate-route"]');
@@ -3376,4 +3377,56 @@ test('request builder summary and overview route health reflect active target na
   const table = ctx.buildRouteHealthTable(viewModel);
   const flowEl = table.querySelector('.overview-flow');
   assert.equal(flowEl.textContent, '127.0.0.1:9001 → Staging (staging.local:8443) (+1)');
+});
+
+test('palette offers session export and import commands', () => {
+  const ctx = loadWebHelpers();
+  const commands = ctx.buildPaletteCommands({});
+  const exportCommand = commands.find(command => command.id === 'export-sessions');
+  const importCommand = commands.find(command => command.id === 'import-sessions');
+  assert.equal(exportCommand?.label, 'Export sessions');
+  assert.equal(importCommand?.label, 'Import sessions');
+  assert.equal(typeof exportCommand.run, 'function');
+  assert.equal(typeof importCommand.run, 'function');
+});
+
+test('session export url is scoped to the selected route', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.buildSessionExportUrl(null), '/api/export');
+  assert.equal(ctx.buildSessionExportUrl('payments api'), '/api/export?routeId=payments%20api');
+});
+
+test('import result toast reports imported and skipped sessions', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.formatImportResult({ imported: 3, skipped: 1 }), 'Imported 3 sessions (1 skipped)');
+  assert.equal(ctx.formatImportResult({ imported: 1, skipped: 0 }), 'Imported 1 session (0 skipped)');
+  assert.equal(ctx.formatImportResult({}), 'Imported 0 sessions (0 skipped)');
+});
+
+test('imported sessions appear as a route group without route actions', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({
+    proxyConfig: { routes: [{ id: 'route-a' }] },
+    allSessions: [
+      { sessionId: 's-1', routeId: 'route-a', status: 'CLOSED' },
+      { sessionId: 's-2', routeId: 'imported', status: 'CLOSED' },
+      { sessionId: 's-3', routeId: 'deleted-route', status: 'CLOSED' }
+    ],
+    routeStats: {}
+  });
+
+  assert.deepEqual(Array.from(ctx.groupedRoutes(), route => route.routeId).sort(), ['imported', 'route-a']);
+
+  const imported = ctx.groupedRoutes().find(route => route.routeId === 'imported');
+  const row = ctx.buildRouteListItem(imported, 'imported');
+  assert.equal(row.querySelector('[data-action="edit-route"]'), null);
+  assert.equal(row.querySelector('[data-action="delete-route"]'), null);
+
+  const header = ctx.buildRouteHeaderActions('imported', 0, true);
+  assert.equal(header.querySelector('[data-action="toggle-route-intercept"]'), null);
+  assert.equal(header.querySelector('[data-action="delete-route"]'), null);
+  assert.ok(header.querySelector('[data-action="export-har"]'));
+
+  const configured = ctx.buildRouteListItem(ctx.groupedRoutes().find(route => route.routeId === 'route-a'), 'route-a');
+  assert.ok(configured.querySelector('[data-action="edit-route"]'));
 });

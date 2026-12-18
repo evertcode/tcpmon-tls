@@ -17,6 +17,8 @@ import com.cafeina.tcpmon.replay.ReplayService;
 import com.cafeina.tcpmon.session.SessionChangeEvent;
 import com.cafeina.tcpmon.session.SessionChangeListener;
 import com.cafeina.tcpmon.session.SessionEvent;
+import com.cafeina.tcpmon.session.ExportBundle;
+import com.cafeina.tcpmon.session.ImportResult;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.util.JsonSupport;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -74,6 +76,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private static final String AUTH_COOKIE_NAME = "tcpmon_auth";
     private static final int MAX_JSON_BODY_BYTES = 256 * 1024;
     private static final int MAX_REPLAY_PAYLOAD_BYTES = 1024 * 1024;
+    static final int MAX_IMPORT_BODY_BYTES = 50 * 1024 * 1024;
     private static final int MAX_SSE_CLIENTS = 32;
     private static final int HTTP_EXECUTOR_THREADS = Math.max(4, Math.min(16, Runtime.getRuntime().availableProcessors() * 2));
     private static final int HTTP_EXECUTOR_QUEUE_CAPACITY = 256;
@@ -86,6 +89,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private final UiConfig config;
     private final HeaderRedactor headerRedactor;
     private final MetricsRenderer metricsRenderer = new MetricsRenderer();
+    private int maxImportBodyBytes = MAX_IMPORT_BODY_BYTES;
     private final java.time.Clock clock;
     private volatile Instant startedAt;
     private final SessionStore sessionStore;
@@ -147,6 +151,8 @@ public final class ControlPlaneServer implements AutoCloseable {
         server.createContext("/api/config", this::handleConfig).getFilters().add(originCheck);
         server.createContext("/api/runtime", this::handleRuntime).getFilters().add(originCheck);
         server.createContext("/api/metrics", this::handleMetrics).getFilters().add(originCheck);
+        server.createContext("/api/export", this::handleExport).getFilters().add(originCheck);
+        server.createContext("/api/import", this::handleImport).getFilters().add(originCheck);
         server.createContext("/api/routes", this::handleRoutes).getFilters().add(originCheck);
         server.createContext("/api/auth/session", this::handleAuthSession).getFilters().add(originCheck);
         server.setExecutor(httpExecutor);
@@ -581,6 +587,82 @@ public final class ControlPlaneServer implements AutoCloseable {
             return;
         }
         sendJson(exchange, 200, buildRuntimePayload());
+    }
+
+    /** Lowers the import body cap so tests can exercise it without sending 50 MB. */
+    void maxImportBodyBytes(int maxBytes) {
+        this.maxImportBodyBytes = maxBytes;
+    }
+
+    private void handleExport(HttpExchange exchange) throws IOException {
+        if (!requireAuth(exchange)) return;
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+        Instant from;
+        Instant to;
+        try {
+            from = parseInstantParam(params.get("from"));
+            to = parseInstantParam(params.get("to"));
+        } catch (java.time.format.DateTimeParseException exception) {
+            sendJson(exchange, 400, Map.of("error", "from and to must be ISO-8601 instants, e.g. 2026-12-17T10:00:00Z"));
+            return;
+        }
+        String routeId = params.get("routeId");
+        ExportBundle bundle = sessionStore.exportSessions(routeId == null || routeId.isBlank() ? null : routeId, from, to);
+        if (!"true".equalsIgnoreCase(params.get("includeSecrets"))) {
+            bundle = redactBundle(bundle);
+        }
+        String fileName = "tcpmon-export-" + java.time.LocalDate.ofInstant(clock.instant(), java.time.ZoneOffset.UTC) + ".json";
+        exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
+        sendJson(exchange, 200, bundle);
+    }
+
+    private static Instant parseInstantParam(String value) {
+        return value == null || value.isBlank() ? null : Instant.parse(value.trim());
+    }
+
+    /** Applies header redaction to every payload so exported files do not carry credentials by default. */
+    private ExportBundle redactBundle(ExportBundle bundle) {
+        List<ExportBundle.ExportedSession> sessions = new ArrayList<>();
+        for (ExportBundle.ExportedSession session : bundle.sessions()) {
+            List<ExportBundle.ExportedEvent> events = new ArrayList<>();
+            for (ExportBundle.ExportedEvent event : session.events()) {
+                if (event.payloadBase64() == null) {
+                    events.add(event);
+                } else {
+                    events.add(event.withPayload(headerRedactor.redact(Base64.getDecoder().decode(event.payloadBase64()))));
+                }
+            }
+            sessions.add(new ExportBundle.ExportedSession(session.session(), events));
+        }
+        return new ExportBundle(bundle.format(), bundle.exportedAt(), sessions);
+    }
+
+    private void handleImport(HttpExchange exchange) throws IOException {
+        if (!requireAuth(exchange)) return;
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        try {
+            byte[] body = readRequestBody(exchange, maxImportBodyBytes);
+            ExportBundle bundle;
+            try {
+                bundle = objectMapper.readValue(body, ExportBundle.class);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+                sendJson(exchange, 400, Map.of("error", "invalid export bundle: " + exception.getOriginalMessage()));
+                return;
+            }
+            ImportResult result = sessionStore.importSessions(bundle);
+            sendJson(exchange, 200, result);
+        } catch (RequestTooLargeException exception) {
+            sendJson(exchange, 413, Map.of("error", exception.getMessage()));
+        } catch (IllegalArgumentException exception) {
+            sendJson(exchange, 400, Map.of("error", exception.getMessage()));
+        }
     }
 
     private void handleMetrics(HttpExchange exchange) throws IOException {

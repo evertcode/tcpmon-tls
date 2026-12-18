@@ -400,6 +400,15 @@ function bindUiEvents() {
   const importHarBtn = document.getElementById('import-har-btn');
   if (importHarBtn) importHarBtn.addEventListener('click', () => openHarImportPicker());
 
+  const exportSessionsBtn = document.getElementById('export-sessions-btn');
+  if (exportSessionsBtn) exportSessionsBtn.addEventListener('click', () => exportSessions());
+
+  const importSessionsBtn = document.getElementById('import-sessions-btn');
+  if (importSessionsBtn) importSessionsBtn.addEventListener('click', () => openSessionImportPicker());
+
+  const sessionImportFileInput = document.getElementById('session-import-file-input');
+  if (sessionImportFileInput) sessionImportFileInput.addEventListener('change', event => handleSessionImportFileSelected(event));
+
   const harImportFileInput = document.getElementById('har-import-file-input');
   if (harImportFileInput) harImportFileInput.addEventListener('change', event => handleHarFileSelected(event));
 
@@ -972,6 +981,7 @@ async function connectEventStream() {
   nextEventSource.addEventListener('pending-released', handleSessionChange);
   nextEventSource.addEventListener('pending-dropped', handleSessionChange);
   nextEventSource.addEventListener('sessions-pruned', handleSessionChange);
+  nextEventSource.addEventListener('sessions-imported', handleSessionChange);
 }
 
 async function handleSessionChange(event) {
@@ -985,8 +995,9 @@ async function handleSessionChange(event) {
     scheduleOverviewRefresh();
     return;
   }
-  if (payload.type === 'sessions-pruned') {
-    // Retention removed old sessions: refresh lists. The active session is never pruned while open.
+  if (payload.type === 'sessions-pruned' || payload.type === 'sessions-imported') {
+    // Retention removed old sessions or an import added new ones: refresh lists.
+    // The active session is never pruned while open.
     scheduleListRefresh();
     scheduleRequestTableRefresh();
     return;
