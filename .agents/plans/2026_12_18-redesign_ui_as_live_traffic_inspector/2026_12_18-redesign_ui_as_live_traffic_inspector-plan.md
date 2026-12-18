@@ -9,6 +9,16 @@ created_by:
     name: "Claude Opus"
     version: "5.5"
     reasoning_effort: "low"
+
+implemented_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.5"
+    reasoning_effort: "low"
+
+last_implementation_at: "2026-12-18T18:40:00Z"
+has_completed_all_phases: "false"
 ---
 
 # Redesign the web UI as a live traffic inspector
@@ -63,24 +73,24 @@ Make the captured request list the hero of the UI: dense, live (pause/follow/new
 
 ### Phase 1: Live capture controls
 
-Give the list a visible live state: capturing or paused, follow newest, and a "N new requests" pill. UI only, driven by the existing SSE events.
+Give the list a visible live state: capturing or paused, follow newest, and a "N new connections" pill. UI only, driven by the existing SSE events.
 
-- [ ] Add state fields `liveCapturePaused`, `bufferedNewRequestCount`, `followNewest` to `js/state.js`; persist `followNewest` in `localStorage` key `tcpmon-follow-newest`.
-- [ ] Add `toggleLiveCapture()`: while paused, `handleSessionChange` counts `session-created` events into `bufferedNewRequestCount` instead of calling `scheduleListRefresh`; resuming refreshes the list and resets the count.
-- [ ] Add `buildCaptureStatePill(state)` in the topbar replacing the unlabelled connection dot meaning (keep the SSE connection dot, labelled).
-- [ ] Add `buildNewRequestsPill(count)` above the list, shown when paused or scrolled away from the top; clicking it resumes/scrolls and selects the newest row.
-- [ ] Follow newest: when enabled and not paused, a `session-created` refresh selects the newest row.
-- [ ] Highlight new rows with a short CSS animation, disabled under `prefers-reduced-motion`.
-- [ ] Keyboard shortcut `p` toggles pause; add it to the shortcuts modal and the command palette ("Pause capture" / "Resume capture").
-- [ ] UI copy: "Capturing", "Paused", "Resume capture", "Pause capture", "{n} new requests", "Follow newest".
-- [ ] Tests in `web-helpers.test.mjs`:
-  - [ ] "pausing live capture buffers SSE refreshes and counts new requests"
-  - [ ] "resuming live capture refreshes the list and clears the new requests pill"
-  - [ ] "follow newest selects the newest row after a session-created refresh"
-  - [ ] "new rows get the highlight class and app.css disables it under reduced motion"
-  - [ ] "p shortcut toggles live capture and is listed in the shortcuts modal"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add state fields `liveCapturePaused`, `bufferedNewRequestCount`, `followNewest` (plus `lastFollowedRowKey`, `knownRequestRowScope`, `knownRequestRowKeys`) to `js/state.js`; persist `followNewest` in `localStorage` key `tcpmon-follow-newest`. Logic lives in the new module `js/live-capture.js`.
+- [x] Add `toggleLiveCapture()`: while paused, `noteLiveCaptureEvent` counts in-scope `session-created` events into `bufferedNewRequestCount`, and SSE refreshes keep the request rows frozen (`refreshSessionsView(..., { keepRequestRows })`, request table refresh skipped) while route stats, pending badges and the selected exchange stay live, so a held request is never hidden. Resuming refreshes the list and resets the count.
+- [x] Add `buildCaptureStatePill(state)` in a new `#topbar-capture` slot ("Capturing" / "Paused" toggle plus "Follow newest"). The SSE connection dot keeps its existing aria-label/title.
+- [x] Add `buildNewRequestsPill(count)` above the list, shown while paused; clicking it resumes capture. (Changed from "shown when scrolled away from the top": the list is paginated, so the paused notice is the useful trigger.)
+- [x] Follow newest: when enabled and not paused, list and request-table refreshes select the newest row once (`applyFollowNewest`), only on the first page and never while typing.
+- [x] Highlight new rows with a short CSS animation (`tr.session-entry.is-new`), disabled under `prefers-reduced-motion`.
+- [x] Keyboard shortcut `p` toggles pause (not with Ctrl/Cmd/Alt); added to the shortcuts modal and the command palette ("Pause capture" / "Resume capture", "Follow newest request").
+- [x] UI copy: "Capturing", "Paused", "Resume capture", "Pause capture", "Capture paused", "{n} new connections" (counts connections, because the SSE stream announces connections, not individual requests), "Follow newest".
+- [x] Tests in `web-helpers.test.mjs`:
+  - [x] "pausing live capture buffers SSE refreshes and counts new requests"
+  - [x] "resuming live capture refreshes the list and clears the new requests pill"
+  - [x] "follow newest selects the newest row after a session-created refresh"
+  - [x] "new rows get the highlight class and app.css disables it under reduced motion"
+  - [x] "p shortcut toggles live capture and is listed in the shortcuts modal"
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: List-first workspace layout
 
@@ -259,6 +269,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 1 (live capture controls) on a feature branch.
+Implement Phase 2 (list-first workspace layout).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight.

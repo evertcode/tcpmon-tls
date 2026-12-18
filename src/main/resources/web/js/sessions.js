@@ -2,7 +2,11 @@ async function refreshSessions(preserveSelection = true) {
   return refreshSessionsView(preserveSelection, true);
 }
 
-async function refreshSessionsView(preserveSelection = true, refreshDetail = true) {
+/**
+ * `keepRequestRows` refreshes routes, stats and pending badges but leaves the
+ * request rows alone, which is how a paused live capture stays frozen.
+ */
+async function refreshSessionsView(preserveSelection = true, refreshDetail = true, options = {}) {
   const data = await fetchJson('/api/sessions');
   setState('allSessions', Array.isArray(data.sessions) ? data.sessions : []);
   setState('routeStats', data.routeStats || {});
@@ -33,7 +37,9 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     });
   }
 
-  await loadRequestsForRoute(targetRouteId);
+  if (!options.keepRequestRows || needsRouteChange) {
+    await loadRequestsForRoute(targetRouteId);
+  }
 
   const routeRequests = getState('requestRows');
   const routeSessions = sessionsForActiveRoute();
@@ -491,7 +497,7 @@ function renderRequestTable() {
           hasActiveFilters ? undefined : clearBtn
         )
       );
-      container.replaceChildren(toggleRow, card);
+      container.replaceChildren(toggleRow, buildLiveCaptureSlot(), card);
       restoreRequestTableFocus(focusSnapshot);
       return;
     }
@@ -532,14 +538,14 @@ function renderRequestTable() {
         newRequestBtn
       );
     }
-    container.replaceChildren(toggleRow, emptyContent);
+    container.replaceChildren(toggleRow, buildLiveCaptureSlot(), emptyContent);
     return;
   }
   const card = document.createElement('section');
   card.className = 'table-card';
   card.appendChild(buildRequestToolbar(searchVal, hasActiveFilters));
   card.appendChild(renderRequestTableContent(requestRows, searchAllRoutes));
-  container.replaceChildren(toggleRow, card);
+  container.replaceChildren(toggleRow, buildLiveCaptureSlot(), card);
   restoreRequestTableFocus(focusSnapshot);
 }
 
@@ -591,7 +597,8 @@ function renderRequestTableContent(requestRows, showRoute = false) {
   scroller.appendChild(buildRequestTableElement(requestRows, activeSession, activeExchangeIndex, showRoute, {
     sortKey: getState('requestSortKey'),
     sortDirection: getState('requestSortDirection'),
-    density: getState('tableDensity')
+    density: getState('tableDensity'),
+    newRowKeys: takeNewRequestRowKeys(requestRows, currentRequestListScopeKey())
   }));
   fragment.appendChild(scroller);
   fragment.appendChild(buildRequestTableFooter(rangeStart, rangeEnd, totalRequests, hasPrev, hasMore));
@@ -799,6 +806,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
   const sortKey = viewOptions.sortKey || null;
   const sortDirection = viewOptions.sortDirection === 'asc' ? 'asc' : 'desc';
   const density = viewOptions.density === 'compact' ? 'compact' : 'comfortable';
+  const newRowKeys = viewOptions.newRowKeys && typeof viewOptions.newRowKeys.has === 'function'
+    ? viewOptions.newRowKeys
+    : new Set();
 
   const table = document.createElement('table');
   table.className = 'request-table' + (density === 'compact' ? ' request-table-compact' : '');
@@ -827,7 +837,8 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     const exchangeIndex = Number(request.exchangeIndex || 0);
     const isActive = request.sessionId === activeSession && exchangeIndex === activeExchangeIndex;
     const isCompared = isInCompareSelection(request.sessionId, exchangeIndex);
-    row.className = `session-entry${isActive ? ' active' : ''}${isCompared ? ' compare-selected' : ''}`;
+    const isNew = newRowKeys.has(`${request.sessionId}:${exchangeIndex}`);
+    row.className = `session-entry${isActive ? ' active' : ''}${isCompared ? ' compare-selected' : ''}${isNew ? ' is-new' : ''}`;
     row.dataset.action = 'select-session';
     row.dataset.sessionId = request.sessionId;
     row.dataset.exchangeIndex = String(exchangeIndex);

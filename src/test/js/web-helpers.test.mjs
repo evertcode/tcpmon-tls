@@ -339,6 +339,7 @@ function loadWebHelpers() {
   loadScript(context, 'routes.js');
   loadScript(context, 'route-modal.js');
   loadScript(context, 'sessions.js');
+  loadScript(context, 'live-capture.js');
   loadScript(context, 'details.js');
   loadScript(context, 'overview.js');
   loadScript(context, 'command-palette.js');
@@ -3883,4 +3884,149 @@ test('final fragment preview shows the reassembled message', () => {
   assert.match(preview.querySelector('.payload-body-title').textContent, /Text message reassembled from fragments/);
   assert.equal(preview.querySelector('.body-viewer').dataset.mode, 'json');
   assert.match(preview.querySelector('.body-viewer-code').textContent, /"greeting": "hi"/);
+});
+
+test('pausing live capture buffers SSE refreshes and counts new requests', async () => {
+  const ctx = loadWebHelpers();
+  ctx.renderApp = async () => {};
+  ctx.window.uiState.activeRoute = 'orders';
+
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'orders' }), false, 'a live list counts nothing');
+
+  await ctx.toggleLiveCapture();
+  assert.equal(ctx.window.uiState.liveCapturePaused, true);
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'orders' }), true);
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'billing' }), false, 'other routes are out of scope');
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-updated', routeId: 'orders' }), false, 'only new connections are counted');
+  assert.equal(ctx.window.uiState.bufferedNewRequestCount, 1);
+
+  // A paused refresh keeps the rows on screen and still refreshes route stats.
+  const urls = [];
+  ctx.fetchJson = async url => {
+    urls.push(url);
+    return url.startsWith('/api/sessions')
+      ? { sessions: [{ sessionId: 's1', routeId: 'orders' }], routeStats: {} }
+      : { requests: [{ sessionId: 's1', exchangeIndex: 0 }] };
+  };
+  ctx.groupedRoutes = () => [{ routeId: 'orders' }];
+  const frozenRows = [{ sessionId: 's0', exchangeIndex: 0 }];
+  ctx.window.uiState.requestRows = frozenRows;
+  ctx.window.uiState.activeSession = 's0';
+  await ctx.refreshSessionsView(true, false, { keepRequestRows: true });
+  assert.deepEqual(urls, ['/api/sessions']);
+  assert.equal(ctx.window.uiState.requestRows, frozenRows);
+});
+
+test('resuming live capture refreshes the list and clears the new requests pill', async () => {
+  const ctx = loadWebHelpers();
+  const refreshCalls = [];
+  ctx.refreshSessionsView = async (...args) => { refreshCalls.push(args); };
+  ctx.window.uiState.liveCapturePaused = true;
+  ctx.window.uiState.bufferedNewRequestCount = 2;
+
+  const pausedSlot = ctx.buildLiveCaptureSlot();
+  assert.equal(pausedSlot.children.length, 1);
+  assert.equal(pausedSlot.children[0].dataset.action, 'resume-live-capture');
+  assert.match(pausedSlot.textContent, /2 new connections/);
+  assert.match(pausedSlot.textContent, /Resume capture/);
+
+  ctx.window.uiState.bufferedNewRequestCount = 0;
+  assert.match(ctx.buildLiveCaptureSlot().textContent, /Capture paused/);
+  ctx.window.uiState.bufferedNewRequestCount = 1;
+  assert.match(ctx.buildLiveCaptureSlot().textContent, /1 new connection(?!s)/);
+
+  await ctx.resumeLiveCapture();
+  assert.equal(ctx.window.uiState.liveCapturePaused, false);
+  assert.equal(ctx.window.uiState.bufferedNewRequestCount, 0);
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(refreshCalls[0][2], undefined, 'resume reloads the request rows');
+  assert.equal(ctx.document.getElementById('live-capture-slot').children.length, 0);
+  assert.equal(ctx.buildLiveCaptureSlot().children.length, 0);
+});
+
+test('follow newest selects the newest row after a session-created refresh', async () => {
+  const ctx = loadWebHelpers();
+  const selected = [];
+  ctx.selectSession = async (sessionId, exchangeIndex) => { selected.push(`${sessionId}:${exchangeIndex}`); };
+  Object.assign(ctx.window.uiState, {
+    followNewest: true,
+    activeSession: 'a',
+    activeExchangeIndex: 0,
+    requestCursorStack: [],
+    requestRows: [
+      { sessionId: 'a', exchangeIndex: 0, startedAt: '2026-12-18T10:00:00Z' },
+      { sessionId: 'b', exchangeIndex: 1, startedAt: '2026-12-18T10:00:05Z' }
+    ]
+  });
+
+  assert.equal(await ctx.applyFollowNewest(), true);
+  assert.deepEqual(selected, ['b:1']);
+  assert.equal(await ctx.applyFollowNewest(), false, 'a row is followed once');
+
+  ctx.window.uiState.requestRows.push({ sessionId: 'c', exchangeIndex: 0, startedAt: '2026-12-18T10:00:09Z' });
+  ctx.window.uiState.liveCapturePaused = true;
+  assert.equal(await ctx.applyFollowNewest(), false, 'a paused list never moves the selection');
+  ctx.window.uiState.liveCapturePaused = false;
+  ctx.window.uiState.requestCursorStack = ['cursor-1'];
+  assert.equal(await ctx.applyFollowNewest(), false, 'older pages are not followed');
+  ctx.window.uiState.requestCursorStack = [];
+  ctx.window.uiState.followNewest = false;
+  assert.equal(await ctx.applyFollowNewest(), false);
+  assert.deepEqual(selected, ['b:1']);
+});
+
+test('new rows get the highlight class and app.css disables it under reduced motion', () => {
+  const ctx = loadWebHelpers();
+  const first = [{ sessionId: 'a', exchangeIndex: 0 }];
+  const second = [{ sessionId: 'b', exchangeIndex: 0 }, { sessionId: 'a', exchangeIndex: 0 }];
+
+  assert.equal(ctx.takeNewRequestRowKeys(first, 'orders').size, 0, 'the first render has nothing new');
+  const fresh = ctx.takeNewRequestRowKeys(second, 'orders');
+  assert.deepEqual([...fresh], ['b:0']);
+  assert.equal(ctx.takeNewRequestRowKeys(second, 'orders').size, 0, 'a re-render of the same rows has nothing new');
+  assert.equal(ctx.takeNewRequestRowKeys(first.concat({ sessionId: 'z', exchangeIndex: 0 }), 'billing').size, 0,
+    'another route or filter is a new list, not new rows');
+
+  const table = ctx.buildRequestTableElement(second, null, 0, false, { newRowKeys: fresh });
+  const rows = table.querySelectorAll('tr.session-entry');
+  assert.equal(rows[0].classList.contains('is-new'), true);
+  assert.equal(rows[1].classList.contains('is-new'), false);
+
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /tr\.session-entry\.is-new > td \{\s*animation: row-arrive/);
+  const reducedMotion = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(reducedMotion.slice(0, reducedMotion.indexOf('/* Per-route interception */')),
+    /tr\.session-entry\.is-new > td \{\s*animation: none;/);
+});
+
+test('p shortcut toggles live capture and is listed in the shortcuts modal', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'p' }), true);
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'P' }), true);
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'p', metaKey: true }), false, 'Cmd+P stays the browser print shortcut');
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'p', ctrlKey: true }), false);
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'o' }), false);
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /<dt><kbd>P<\/kbd><\/dt><dd>Pause or resume live capture<\/dd>/);
+  assert.match(html, /<script defer src="\/assets\/js\/live-capture\.js"><\/script>/);
+  assert.match(html, /<div id="topbar-capture"><\/div>/);
+
+  const live = ctx.buildCaptureStatePill({ liveCapturePaused: false, followNewest: false });
+  const [toggle, follow] = live.children;
+  assert.equal(toggle.dataset.action, 'toggle-live-capture');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.match(toggle.textContent, /Capturing/);
+  assert.match(toggle.getAttribute('aria-label'), /^Capturing: pause capture \(P\)$/);
+  assert.equal(follow.getAttribute('aria-pressed'), 'false');
+  assert.equal(follow.textContent, 'Follow newest');
+
+  const paused = ctx.buildCaptureStatePill({ liveCapturePaused: true, followNewest: true });
+  assert.equal(paused.children[0].getAttribute('aria-pressed'), 'true');
+  assert.match(paused.children[0].textContent, /Paused/);
+  assert.equal(paused.children[1].getAttribute('aria-pressed'), 'true');
+
+  const commands = ctx.buildPaletteCommands({ liveCapturePaused: true });
+  assert.equal(commands.find(command => command.id === 'toggle-live-capture')?.label, 'Resume capture');
+  assert.equal(ctx.buildPaletteCommands({}).find(command => command.id === 'toggle-live-capture')?.label, 'Pause capture');
 });

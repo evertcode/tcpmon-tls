@@ -559,6 +559,15 @@ function bindUiEvents() {
       case 'open-command-palette':
         openCommandPalette();
         break;
+      case 'toggle-live-capture':
+        await toggleLiveCapture();
+        break;
+      case 'resume-live-capture':
+        await resumeLiveCapture();
+        break;
+      case 'toggle-follow-newest':
+        await setFollowNewest(!getState('followNewest'));
+        break;
       case 'open-shortcuts-dialog':
         openShortcutsDialog();
         break;
@@ -842,6 +851,11 @@ function bindUiEvents() {
         openShortcutsDialog();
         return;
       }
+      if (isLiveCaptureShortcut(event) && getState('activeView') !== 'overview') {
+        event.preventDefault();
+        toggleLiveCapture();
+        return;
+      }
       if (event.key === '/') {
         const search = requestFilterShortcutTarget();
         if (search) {
@@ -1054,6 +1068,7 @@ async function handleSessionChange(event) {
     scheduleOverviewRefresh();
     return;
   }
+  noteLiveCaptureEvent(payload);
   if (payload.type === 'sessions-pruned' || payload.type === 'sessions-imported') {
     // Retention removed old sessions or an import added new ones: refresh lists.
     // The active session is never pruned while open.
@@ -1167,7 +1182,8 @@ function scheduleListRefresh() {
       listRefreshInFlight: true
     });
     try {
-      await refreshSessionsView(true, false);
+      await refreshSessionsView(true, false, { keepRequestRows: isLiveCapturePaused() });
+      await applyFollowNewest();
     } catch (error) {
       setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
       renderBanner();
@@ -1203,9 +1219,11 @@ function scheduleRequestTableRefresh() {
     });
     try {
       const activeRoute = getState('activeRoute');
-      if (activeRoute) {
+      // A paused list keeps its rows; resuming reloads them.
+      if (activeRoute && !isLiveCapturePaused()) {
         await loadRequestsForRoute(activeRoute);
         renderRequestTable();
+        await applyFollowNewest();
       }
     } catch (error) {
       setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
@@ -1285,6 +1303,8 @@ initializeTheme();
 initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
+initializeFollowNewest();
+renderCaptureControls();
 initializeRequestTimeRange();
 initializePayloadLayout();
 initializeBodyWrap();

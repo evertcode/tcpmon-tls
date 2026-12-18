@@ -54,6 +54,12 @@ window.uiState = {
   requestSortKey: null,
   requestSortDirection: 'desc',
   tableDensity: 'comfortable',
+  liveCapturePaused: false,
+  bufferedNewRequestCount: 0,
+  followNewest: false,
+  lastFollowedRowKey: null,
+  knownRequestRowScope: null,
+  knownRequestRowKeys: null,
   payloadLayout: 'split',
   bodyWrap: false,
   payloadBodyViewMode: {

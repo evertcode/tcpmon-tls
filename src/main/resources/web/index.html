@@ -22,7 +22,10 @@
         </div>
         <span id="topbar-subtitle" class="muted">Select route, inspect recorded requests, open one to view request and response.</span>
       </div>
-      <div id="topbar-config"></div>
+      <div class="topbar-actions">
+        <div id="topbar-capture"></div>
+        <div id="topbar-config"></div>
+      </div>
     </header>
     <div id="config-panel-container"></div>
     <div id="status-banner" aria-live="polite" aria-atomic="false"></div>
@@ -678,6 +681,7 @@
           <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Select previous or next request</dd>
           <dt><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Reorder route</dd>
           <dt><kbd>/</kbd></dt><dd>Focus request filter</dd>
+          <dt><kbd>P</kbd></dt><dd>Pause or resume live capture</dd>
         </dl>
       </div>
     </div>
@@ -715,6 +719,7 @@
   <script defer src="/assets/js/api.js"></script>
   <script defer src="/assets/js/routes.js"></script>
   <script defer src="/assets/js/sessions.js"></script>
+  <script defer src="/assets/js/live-capture.js"></script>
   <script defer src="/assets/js/details.js"></script>
   <script defer src="/assets/js/actions.js"></script>
   <script defer src="/assets/js/route-modal.js"></script>

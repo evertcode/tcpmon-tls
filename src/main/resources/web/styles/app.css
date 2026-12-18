@@ -1136,6 +1136,81 @@ tr.session-entry.active {
 tr.session-entry.compare-selected {
   box-shadow: inset 3px 0 0 var(--accent);
 }
+
+/* Live capture: state toggle in the topbar, paused notice above the list, new-row flash */
+.topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.capture-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.capture-toggle {
+  gap: 6px;
+}
+.capture-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.capture-toggle.is-paused {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  font-weight: 600;
+}
+.capture-toggle.is-paused:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+.follow-toggle.is-on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  font-weight: 600;
+}
+.live-capture-slot {
+  margin-bottom: 8px;
+}
+.live-capture-slot:empty {
+  display: none;
+}
+.new-requests-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 2px var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+  color: var(--warn);
+  font: var(--text-sm)/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.new-requests-pill.has-new {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.new-requests-count {
+  font-weight: 600;
+}
+.new-requests-action {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+tr.session-entry.is-new > td {
+  animation: row-arrive 1.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes row-arrive {
+  from { background-color: color-mix(in srgb, var(--accent) 16%, transparent); }
+  to { background-color: transparent; }
+}
 .payload-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -3752,7 +3827,8 @@ kbd {
   }
   .banner,
   .connection-dot.live,
-  .pill.pending-alarm {
+  .pill.pending-alarm,
+  tr.session-entry.is-new > td {
     animation: none;
   }
   .skeleton-line {

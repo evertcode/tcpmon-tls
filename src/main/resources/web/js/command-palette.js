@@ -51,6 +51,18 @@ function buildPaletteCommands(state = {}) {
       run: () => openSessionImportPicker()
     },
     {
+      id: 'toggle-live-capture',
+      label: state.liveCapturePaused ? 'Resume capture' : 'Pause capture',
+      hint: 'Capture',
+      run: () => toggleLiveCapture()
+    },
+    {
+      id: 'toggle-follow-newest',
+      label: state.followNewest ? 'Stop following newest request' : 'Follow newest request',
+      hint: 'Capture',
+      run: () => setFollowNewest(!state.followNewest)
+    },
+    {
       id: 'compare-exchanges',
       label: 'Compare selected exchanges',
       hint: 'Request',
