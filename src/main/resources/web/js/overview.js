@@ -179,7 +179,19 @@ function buildOverviewTelemetryStrip(viewModel) {
     buildTelemetryItem('p50 latency', formatDurationText(viewModel.totals.p50Ms)),
     buildTelemetryItem('p95 latency', formatDurationText(viewModel.totals.p95Ms))
   );
+  const proxyConfig = typeof getState === 'function' ? getState('proxyConfig') : null;
+  if (proxyConfig && proxyConfig.retention) {
+    strip.appendChild(buildTelemetryItem('Retention', formatRetentionPolicy(proxyConfig.retention)));
+  }
   return strip;
+}
+
+function formatRetentionPolicy(retention) {
+  if (!retention || !retention.enabled) return 'off';
+  const parts = [];
+  if (retention.maxAge) parts.push(retention.maxAge);
+  if (retention.maxSessions) parts.push(Number(retention.maxSessions).toLocaleString('en-US') + ' sessions');
+  return parts.join(' · ');
 }
 
 function buildOverviewToolbar(viewModel) {

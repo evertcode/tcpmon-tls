@@ -38,6 +38,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -129,6 +130,373 @@ class TcpMonProxyIntegrationTest {
                 assertEquals(-1, socket.getInputStream().read());
             }
         });
+    }
+
+    @Test
+    void forwardsFullPayloadButStoresOnlyUpToCaptureLimit() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("capture-cap"), JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(16L);
+            int proxyPort = freePort();
+            RouteConfig route = new RouteConfig("capped",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", echoServer.port(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                    0, 0, null, null, List.of(), false);
+            ProxyConfig config = new ProxyConfig(
+                    new UiConfig("127.0.0.1", 0, false, null, null),
+                    tempDir.resolve("capture-cap"),
+                    InterceptMode.NONE,
+                    List.of("TLSv1.3", "TLSv1.2"),
+                    List.of());
+            String payload = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!?";
+
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, payload);
+                    assertEquals(payload, readText(socket, payload.length()));
+                }
+
+                long deadline = System.currentTimeMillis() + 3_000;
+                String sessionId = null;
+                boolean truncated = false;
+                while (System.currentTimeMillis() < deadline && !truncated) {
+                    var sessions = store.listSessions();
+                    if (!sessions.isEmpty()) {
+                        sessionId = (String) sessions.getFirst().get("sessionId");
+                        truncated = Boolean.TRUE.equals(sessions.getFirst().get("captureTruncated"));
+                    }
+                    if (!truncated) {
+                        Thread.sleep(50);
+                    }
+                }
+                assertTrue(truncated, "session should be flagged as capture truncated");
+                int storedBytes = store.payloadChunks(sessionId).stream().mapToInt(SessionStore.PayloadChunk::size).sum();
+                assertEquals(16, storedBytes);
+            }
+        }
+    }
+
+    @Test
+    void countsConnectionsBytesAndExchangesInMetrics() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("metrics"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            RouteConfig route = plainRoute("metered", proxyPort, "127.0.0.1", echoServer.port());
+            // The echo upstream returns the client bytes, so this payload comes back as a 404 response.
+            String payload = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("metrics", null), new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, payload);
+                    assertEquals(payload, readText(socket, payload.length()));
+                    assertEquals(1L, proxy.metrics().activeConnections().get("metered"));
+                }
+
+                ProxyMetrics metrics = proxy.metrics();
+                long deadline = System.currentTimeMillis() + 3_000;
+                while (System.currentTimeMillis() < deadline && metrics.activeConnections().get("metered") != 0L) {
+                    Thread.sleep(50);
+                }
+                assertEquals(0L, metrics.activeConnections().get("metered"));
+                assertEquals(1L, metrics.totalConnections().get("metered"));
+                assertEquals((long) payload.length(),
+                        metrics.bytes().get(new ProxyMetrics.RouteDirection("metered", com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET)));
+                assertEquals((long) payload.length(),
+                        metrics.bytes().get(new ProxyMetrics.RouteDirection("metered", com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT)));
+                assertEquals(1L, metrics.exchanges().get(new ProxyMetrics.RouteStatusClass("metered", "4xx")));
+            }
+        }
+    }
+
+    @Test
+    void closesIdleConnectionAfterIdleTimeout() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("idle"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("idle",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(java.time.Duration.ofMillis(300), null, null));
+            try (TcpMonProxy proxy = new TcpMonProxy(config,
+                    new RouteRegistry(List.of(plainRoute("idle", proxyPort, "127.0.0.1", echoServer.port())), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, "ping");
+                    assertEquals("ping", readText(socket, 4));
+                    assertEquals(-1, socket.getInputStream().read(), "proxy should close the idle connection");
+                }
+                String sessionId = awaitSessionStatus(store, "IDLE_TIMEOUT");
+                assertTrue(eventTypes(store, sessionId).contains("IDLE_TIMEOUT"));
+            }
+        }
+    }
+
+    @Test
+    void keepsIdleConnectionOpenWhilePayloadIsIntercepted() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("idle-held"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("idle-held",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(java.time.Duration.ofMillis(200), null, null));
+            RouteConfig route = new RouteConfig("idle-held",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", echoServer.port(), TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                    0, 0, null, null, List.of(), true);
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(1_000);
+                    String request = "GET /held HTTP/1.1\r\nHost: backend\r\n\r\n";
+                    send(socket, request);
+                    PendingPayload pending = awaitPending(store);
+                    assertThrows(java.net.SocketTimeoutException.class, () -> socket.getInputStream().read(),
+                            "held connection must stay open past the idle timeout");
+
+                    assertTrue(store.releasePending(pending.pendingId(), null));
+                    socket.setSoTimeout(3_000);
+                    assertEquals(request, readText(socket, request.length()));
+                }
+            }
+        }
+    }
+
+    @Test
+    void failsSessionWhenUpstreamConnectTimesOut() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir.resolve("connect-timeout"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("connect-timeout",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(null, java.time.Duration.ofMillis(300), null));
+            // 192.0.2.1 is TEST-NET-1: it is never routed, so the connect attempt hangs until the timeout.
+            try (TcpMonProxy proxy = new TcpMonProxy(config,
+                    new RouteRegistry(List.of(plainRoute("connect-timeout", proxyPort, "192.0.2.1", 80)), store), store)) {
+                proxy.start();
+                long started = System.nanoTime();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    String sessionId = null;
+                    long deadline = System.currentTimeMillis() + 5_000;
+                    while (System.currentTimeMillis() < deadline) {
+                        var sessions = store.listSessions();
+                        if (!sessions.isEmpty()) {
+                            sessionId = (String) sessions.getFirst().get("sessionId");
+                            if (eventTypes(store, sessionId).contains("TARGET_CONNECT_FAILED")) {
+                                break;
+                            }
+                        }
+                        Thread.sleep(25);
+                    }
+                    long elapsedMs = (System.nanoTime() - started) / 1_000_000;
+                    assertTrue(sessionId != null && eventTypes(store, sessionId).contains("TARGET_CONNECT_FAILED"),
+                            "connect failure should be recorded");
+                    assertTrue(elapsedMs < 2_000, "connect should fail within the configured timeout, took " + elapsedMs + " ms");
+                }
+            }
+        }
+    }
+
+    @Test
+    void rejectsConnectionsBeyondMaxConnections() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("max-conn"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            ProxyConfig config = limitsConfig("max-conn",
+                    new com.cafeina.tcpmon.ProxyLimitsConfig(null, null, 1));
+            try (TcpMonProxy proxy = new TcpMonProxy(config,
+                    new RouteRegistry(List.of(plainRoute("max-conn", proxyPort, "127.0.0.1", echoServer.port())), store), store)) {
+                proxy.start();
+                try (Socket first = new Socket("127.0.0.1", proxyPort)) {
+                    first.setSoTimeout(3_000);
+                    send(first, "one");
+                    assertEquals("one", readText(first, 3));
+
+                    try (Socket second = new Socket("127.0.0.1", proxyPort)) {
+                        second.setSoTimeout(3_000);
+                        assertEquals(-1, second.getInputStream().read(), "second connection should be closed");
+                    }
+                    assertEquals(1L, proxy.rejectedConnections());
+                    assertEquals(1, store.listSessions().size(), "rejected connections do not create sessions");
+                }
+
+                long deadline = System.currentTimeMillis() + 3_000;
+                while (proxy.activeConnections() > 0 && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(25);
+                }
+                try (Socket third = new Socket("127.0.0.1", proxyPort)) {
+                    third.setSoTimeout(3_000);
+                    send(third, "three");
+                    assertEquals("three", readText(third, 5));
+                }
+            }
+        }
+    }
+
+    private ProxyConfig limitsConfig(String dir, com.cafeina.tcpmon.ProxyLimitsConfig limits) {
+        return new ProxyConfig(
+                new UiConfig("127.0.0.1", 0, false, null, null),
+                tempDir.resolve(dir),
+                InterceptMode.NONE,
+                List.of("TLSv1.3", "TLSv1.2"),
+                List.of(),
+                com.cafeina.tcpmon.LoggingConfig.defaults(),
+                null,
+                null,
+                limits);
+    }
+
+    @Test
+    void capturesWebsocketFramesAfter101Upgrade() throws Exception {
+        try (WebSocketEchoServer webSocketServer = new WebSocketEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("ws"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            RouteConfig route = plainRoute("ws", proxyPort, "127.0.0.1", webSocketServer.port());
+            ProxyConfig config = new ProxyConfig(
+                    new UiConfig("127.0.0.1", 0, false, null, null),
+                    tempDir.resolve("ws"),
+                    InterceptMode.NONE,
+                    List.of("TLSv1.3", "TLSv1.2"),
+                    List.of());
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, "GET /chat HTTP/1.1\r\nHost: example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+                    InputStream input = socket.getInputStream();
+                    String head = readHttpHead(input);
+                    assertTrue(head.startsWith("HTTP/1.1 101"), head);
+                    assertEquals("welcome", readServerTextFrame(input));
+
+                    socket.getOutputStream().write(WebSocketFrameParserTest.frame(0x81,
+                            "hi".getBytes(StandardCharsets.UTF_8), new byte[]{9, 8, 7, 6}));
+                    socket.getOutputStream().flush();
+                    assertEquals("echo:hi", readServerTextFrame(input));
+
+                    String sessionId = (String) store.listSessions().get(0).get("sessionId");
+                    List<com.cafeina.tcpmon.session.StoredWebSocketFrame> frames = awaitFrames(store, sessionId, 3);
+                    assertEquals(List.of("TARGET_TO_CLIENT:welcome", "CLIENT_TO_TARGET:hi", "TARGET_TO_CLIENT:echo:hi"),
+                            frames.stream().map(stored -> stored.frame().direction() + ":"
+                                    + new String(stored.frame().payload(), StandardCharsets.UTF_8)).toList());
+                    assertTrue(frames.stream().allMatch(stored -> stored.frame().opcode() == 1 && stored.frame().fin()));
+                    assertEquals(true, store.sessionDetails(sessionId).get("websocket"));
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> requests = (List<Map<String, Object>>) store
+                            .listRequestRowsPaginated("ws", 10, null, null, null, null).get("requests");
+                    assertEquals(1, requests.size(), "frame bytes are not parsed as extra HTTP exchanges");
+                    assertEquals("101", requests.get(0).get("responseStatusCode"));
+                }
+            }
+        }
+    }
+
+    private static List<com.cafeina.tcpmon.session.StoredWebSocketFrame> awaitFrames(SessionStore store, String sessionId,
+                                                                                    int count) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3_000;
+        List<com.cafeina.tcpmon.session.StoredWebSocketFrame> frames = List.of();
+        while (System.currentTimeMillis() < deadline) {
+            frames = store.listWebSocketFrames(sessionId, 100, null);
+            if (frames.size() >= count) {
+                return frames;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("expected " + count + " frames, got " + frames.size());
+    }
+
+    private static String readHttpHead(InputStream input) throws Exception {
+        StringBuilder head = new StringBuilder();
+        while (!head.toString().endsWith("\r\n\r\n")) {
+            int next = input.read();
+            if (next < 0) {
+                throw new AssertionError("connection closed while reading head: " + head);
+            }
+            head.append((char) next);
+        }
+        return head.toString();
+    }
+
+    /** Reads one unmasked server text frame with a payload shorter than 126 bytes. */
+    private static String readServerTextFrame(InputStream input) throws Exception {
+        byte[] header = input.readNBytes(2);
+        assertEquals(0x81, header[0] & 0xFF);
+        return new String(input.readNBytes(header[1] & 0x7F), StandardCharsets.UTF_8);
+    }
+
+    /** Accepts one connection, answers the upgrade with 101 plus a welcome frame, then echoes one client frame. */
+    private static final class WebSocketEchoServer implements AutoCloseable {
+        private final ServerSocket serverSocket = new ServerSocket(0);
+        private final Thread thread = new Thread(this::serve, "ws-echo-server");
+
+        private WebSocketEchoServer() throws Exception {
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        private int port() {
+            return serverSocket.getLocalPort();
+        }
+
+        private void serve() {
+            try (Socket client = serverSocket.accept()) {
+                InputStream input = client.getInputStream();
+                OutputStream output = client.getOutputStream();
+                readHttpHead(input);
+                byte[] head = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
+                output.write(WebSocketFrameParserTest.concat(head,
+                        WebSocketFrameParserTest.frame(0x81, "welcome".getBytes(StandardCharsets.UTF_8), null)));
+                output.flush();
+                byte[] header = input.readNBytes(2);
+                byte[] mask = input.readNBytes(4);
+                byte[] payload = input.readNBytes(header[1] & 0x7F);
+                for (int i = 0; i < payload.length; i++) {
+                    payload[i] ^= mask[i & 3];
+                }
+                output.write(WebSocketFrameParserTest.frame(0x81,
+                        ("echo:" + new String(payload, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8), null));
+                output.flush();
+                input.read();
+            } catch (Exception ignored) {
+                // The test fails on its own assertions if the exchange did not complete.
+            }
+        }
+
+        @Override
+        public void close() throws Exception {
+            serverSocket.close();
+        }
+    }
+
+    private static RouteConfig plainRoute(String id, int listenerPort, String targetHost, int targetPort) {
+        return new RouteConfig(id,
+                new ListenerConfig("127.0.0.1", listenerPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                new TargetConfig(targetHost, targetPort, TransportMode.PLAIN, null, false, false, false, emptyTls(), List.of(), List.of()),
+                0, 0, null, null, List.of(), false);
+    }
+
+    private static String awaitSessionStatus(SessionStore store, String status) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3_000;
+        while (System.currentTimeMillis() < deadline) {
+            for (var session : store.listSessions()) {
+                if (status.equals(session.get("status"))) {
+                    return (String) session.get("sessionId");
+                }
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("no session reached status " + status + ": " + store.listSessions());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<String> eventTypes(SessionStore store, String sessionId) {
+        var details = store.sessionDetails(sessionId);
+        if (details == null) {
+            return List.of();
+        }
+        return ((List<com.cafeina.tcpmon.session.SessionEvent>) details.get("events")).stream()
+                .map(com.cafeina.tcpmon.session.SessionEvent::type)
+                .toList();
     }
 
     private interface InterceptScenario {

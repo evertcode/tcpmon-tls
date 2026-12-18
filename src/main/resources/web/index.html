@@ -7,19 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg">
   <link rel="preload" href="/assets/fonts/IBMPlexSans-Regular.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="preload" href="/assets/fonts/IBMPlexMono-Regular.woff2" as="font" type="font/woff2" crossorigin>
-  <script>
-    (function () {
-      var storageKey = 'tcpmon-theme-preference';
-      var preference = 'system';
-      try {
-        preference = localStorage.getItem(storageKey) || 'system';
-      } catch (_) {}
-      var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
-      var effective = preference === 'system' ? (prefersDark ? 'dark' : 'light') : preference;
-      document.documentElement.dataset.theme = effective;
-      document.documentElement.dataset.themePreference = preference;
-    }());
-  </script>
+  <script src="/assets/js/theme-bootstrap.js"></script>
   <link rel="stylesheet" href="/assets/styles/app.css">
 </head>
 <body>
@@ -51,7 +39,12 @@
               <button id="import-har-btn" class="utility add-route-btn" title="Import HAR" data-icon="upload" data-icon-label="Import"></button>
               <button id="add-route-btn" class="utility add-route-btn" title="Add route" data-icon="plus" data-icon-label="Add route"></button>
             </div>
-            <input type="file" id="har-import-file-input" aria-label="Import HAR file" accept=".har,application/json" style="display:none;">
+            <input type="file" id="har-import-file-input" aria-label="Import HAR file" accept=".har,application/json" data-hidden-on-load>
+            <input type="file" id="session-import-file-input" aria-label="Import sessions file" accept=".json,application/json" data-hidden-on-load>
+            <div class="sidebar-header-actions">
+              <button id="export-sessions-btn" class="utility add-route-btn" title="Export sessions (selected route, or all routes)" data-icon="download" data-icon-label="Export sessions"></button>
+              <button id="import-sessions-btn" class="utility add-route-btn" title="Import sessions from a tcpmon export" data-icon="upload" data-icon-label="Import sessions"></button>
+            </div>
           </div>
         </div>
         <div class="sidebar-section route-search-section">
@@ -87,7 +80,7 @@
     </div>
   </div>
 
-  <div id="route-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="route-modal-title" aria-hidden="true">
+  <div id="route-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="route-modal-title" aria-hidden="true">
     <div class="modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
@@ -178,7 +171,7 @@
               Enable TLS on Listener or Target in the Connection tab to configure certificates, protocols, and ciphers.
             </div>
 
-            <div id="listener-tls-fields" class="tls-subsection" style="display:none;">
+            <div id="listener-tls-fields" class="tls-subsection" data-hidden-on-load>
               <div class="form-section-hdr tls-section-title">Listener TLS</div>
               <div class="tls-subsection-label">Server Certificate</div>
               <div class="segmented-control" role="group" aria-label="Listener server certificate format">
@@ -307,7 +300,7 @@
               </details>
             </div>
 
-            <div id="target-tls-fields" class="tls-subsection" style="display:none;">
+            <div id="target-tls-fields" class="tls-subsection" data-hidden-on-load>
               <div class="form-section-hdr tls-section-title">
                 <span>Target TLS</span>
                 <span id="rm-target-tls-profile-label" class="label-hint"></span>
@@ -324,7 +317,7 @@
                 <input type="checkbox" id="rm-target-insecure" aria-describedby="rm-target-insecure-warning">
                 <label for="rm-target-insecure">Trust all certificates (insecure)</label>
               </div>
-              <div id="rm-target-insecure-warning" class="field-warning" role="status" style="display:none;">Certificate and hostname checks are disabled while this option is enabled.</div>
+              <div id="rm-target-insecure-warning" class="field-warning" role="status" data-hidden-on-load>Certificate and hostname checks are disabled while this option is enabled.</div>
 
               <div class="tls-subsection-label tls-subsection-spacer">Client Certificate</div>
               <div class="segmented-control" role="group" aria-label="Target client certificate format">
@@ -464,7 +457,7 @@
     </div>
   </div>
 
-  <div id="confirm-modal" class="modal-overlay confirm-modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message" aria-hidden="true">
+  <div id="confirm-modal" class="modal-overlay confirm-modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title" aria-describedby="confirm-modal-message" aria-hidden="true">
     <div class="modal-box confirm-modal-box">
       <div class="modal-hdr">
         <strong id="confirm-modal-title">Confirm action</strong>
@@ -481,7 +474,25 @@
     </div>
   </div>
 
-  <div id="body-view-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="body-view-modal-title" aria-hidden="true">
+  <div id="compare-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="compare-modal-title" aria-hidden="true">
+    <div class="modal-box compare-modal-box">
+      <div class="modal-hdr">
+        <div class="modal-hdr-main">
+          <strong id="compare-modal-title">Compare exchanges</strong>
+        </div>
+        <button id="compare-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
+      </div>
+      <div class="modal-body compare-modal-body">
+        <div id="compare-modal-sides" class="compare-sides"></div>
+        <div class="segmented-control" role="tablist" aria-label="Exchange part">
+          <button type="button" class="segmented-option" role="tab" aria-selected="true" aria-controls="compare-modal-content" data-action="compare-tab" data-compare-tab="request">Request</button>
+          <button type="button" class="segmented-option" role="tab" aria-selected="false" aria-controls="compare-modal-content" data-action="compare-tab" data-compare-tab="response" tabindex="-1">Response</button>
+        </div>
+        <div id="compare-modal-content" class="compare-modal-content" role="tabpanel"></div>
+      </div>
+    </div>
+  </div>
+  <div id="body-view-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="body-view-modal-title" aria-hidden="true">
     <div class="modal-box body-view-modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
@@ -502,7 +513,7 @@
     </div>
   </div>
 
-  <div id="replay-edit-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="replay-edit-modal-title" aria-hidden="true">
+  <div id="replay-edit-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="replay-edit-modal-title" aria-hidden="true">
     <div class="modal-box replay-edit-modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
@@ -563,7 +574,7 @@
     </div>
   </div>
 
-  <div id="request-builder-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="request-builder-modal-title" aria-hidden="true">
+  <div id="request-builder-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="request-builder-modal-title" aria-hidden="true">
     <div class="modal-box request-builder-modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
@@ -625,7 +636,7 @@
     </div>
   </div>
 
-  <div id="har-import-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="har-import-modal-title" aria-hidden="true">
+  <div id="har-import-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="har-import-modal-title" aria-hidden="true">
     <div class="modal-box har-import-modal-box">
       <div class="modal-hdr">
         <div class="modal-hdr-main">
@@ -643,7 +654,7 @@
     </div>
   </div>
 
-  <div id="command-palette" class="modal-overlay palette-overlay" style="display:none;" role="dialog" aria-modal="true" aria-label="Command palette" aria-hidden="true">
+  <div id="command-palette" class="modal-overlay palette-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-label="Command palette" aria-hidden="true">
     <div class="modal-box palette-box">
       <div class="palette-search">
         <label class="sr-only" for="command-palette-input">Search routes and actions</label>
@@ -653,7 +664,7 @@
     </div>
   </div>
 
-  <div id="shortcuts-modal" class="modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title" aria-hidden="true">
+  <div id="shortcuts-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="shortcuts-modal-title" aria-hidden="true">
     <div class="modal-box">
       <div class="modal-hdr">
         <strong id="shortcuts-modal-title">Keyboard shortcuts</strong>
@@ -672,7 +683,7 @@
     </div>
   </div>
 
-  <div id="auth-token-modal" class="modal-overlay confirm-modal-overlay" style="display:none;" role="dialog" aria-modal="true" aria-labelledby="auth-token-modal-title" aria-hidden="true">
+  <div id="auth-token-modal" class="modal-overlay confirm-modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="auth-token-modal-title" aria-hidden="true">
     <div class="modal-box confirm-modal-box">
       <div class="modal-hdr">
         <strong id="auth-token-modal-title">Sign in to control plane</strong>
@@ -698,6 +709,7 @@
     </div>
   </div>
 
+  <script defer src="/assets/js/initial-visibility.js"></script>
   <script defer src="/assets/js/state.js"></script>
   <script defer src="/assets/js/utils.js"></script>
   <script defer src="/assets/js/api.js"></script>
@@ -707,6 +719,7 @@
   <script defer src="/assets/js/actions.js"></script>
   <script defer src="/assets/js/route-modal.js"></script>
   <script defer src="/assets/js/body-modal.js"></script>
+  <script defer src="/assets/js/compare-modal.js"></script>
   <script defer src="/assets/js/replay-edit-modal.js"></script>
   <script defer src="/assets/js/request-builder-modal.js"></script>
   <script defer src="/assets/js/har-import-modal.js"></script>

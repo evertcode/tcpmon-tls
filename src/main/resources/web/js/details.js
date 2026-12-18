@@ -150,6 +150,20 @@ function renderPayloads(activeExchange, data) {
   const payloads = document.getElementById('payloads');
   const layout = getState('payloadLayout') === 'stacked' ? 'stacked' : 'split';
   const children = [];
+  if (data.websocket) {
+    const tab = getState('detailTab') === 'frames' ? 'frames' : 'exchange';
+    children.push(buildDetailTabs(tab));
+    if (tab === 'frames') {
+      const panel = document.createElement('section');
+      panel.id = 'ws-frames-panel';
+      panel.className = 'ws-frames';
+      panel.setAttribute('role', 'tabpanel');
+      children.push(panel);
+      payloads.replaceChildren(...children);
+      showWebSocketFrames(data.sessionId);
+      return;
+    }
+  }
   const tlsPanel = buildTlsPanel(data);
   if (tlsPanel) {
     children.push(tlsPanel);
@@ -163,6 +177,285 @@ function renderPayloads(activeExchange, data) {
   );
   children.push(grid);
   payloads.replaceChildren(...children);
+}
+
+/** `Exchange` / `Frames` switch shown for sessions upgraded to WebSocket. */
+function buildDetailTabs(activeTab) {
+  const tabs = document.createElement('div');
+  tabs.className = 'segmented-control detail-tabs';
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Session detail');
+  for (const [value, label] of [['exchange', 'Exchange'], ['frames', 'Frames']]) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'segmented-option';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(value === activeTab));
+    tab.tabIndex = value === activeTab ? 0 : -1;
+    tab.dataset.action = 'select-detail-tab';
+    tab.dataset.detailTab = value;
+    tab.textContent = label;
+    tabs.appendChild(tab);
+  }
+  return tabs;
+}
+
+function selectDetailTab(tab) {
+  setState('detailTab', tab === 'frames' ? 'frames' : 'exchange');
+  const data = getState('lastLoadedSession');
+  if (!data) return;
+  const exchanges = data.exchanges || [];
+  renderPayloads(exchanges[getState('activeExchangeIndex')] || {}, data);
+}
+
+const WEBSOCKET_FRAMES_PAGE_SIZE = 500;
+
+/** Renders the Frames tab for a session, loading its frames the first time. */
+function showWebSocketFrames(sessionId) {
+  const cache = getState('webSocketFrames');
+  if (cache.sessionId === sessionId) {
+    renderWebSocketFramesPanel();
+    // Frames that arrived while the tab was closed are fetched after the last loaded one.
+    if (!cache.loading && !cache.hasMore && !cache.error) loadWebSocketFrames(sessionId);
+    return;
+  }
+  setState('webSocketFrames', { sessionId, frames: [], hasMore: false, selectedSeq: null, loading: true, error: null });
+  renderWebSocketFramesPanel();
+  loadWebSocketFrames(sessionId);
+}
+
+/** Fetches the frames after the last loaded one and appends them; used for the first page, `Load more` and live updates. */
+async function loadWebSocketFrames(sessionId) {
+  const cache = getState('webSocketFrames');
+  const lastSeq = cache.sessionId === sessionId && cache.frames.length ? cache.frames[cache.frames.length - 1].seq : null;
+  const after = lastSeq == null ? '' : `&afterSeq=${lastSeq}`;
+  try {
+    const page = await fetchJson(`/api/sessions/${encodeURIComponent(sessionId)}/ws-frames?limit=${WEBSOCKET_FRAMES_PAGE_SIZE}${after}`);
+    const current = getState('webSocketFrames');
+    if (current.sessionId !== sessionId) return;
+    const frames = [...current.frames, ...(page.frames || [])];
+    setState('webSocketFrames', {
+      ...current,
+      frames,
+      hasMore: Boolean(page.hasMore),
+      selectedSeq: current.selectedSeq ?? (frames.length ? frames[0].seq : null),
+      loading: false,
+      error: null
+    });
+  } catch (error) {
+    const current = getState('webSocketFrames');
+    if (current.sessionId !== sessionId) return;
+    setState('webSocketFrames', { ...current, loading: false, error: error.message || 'Unexpected error' });
+  }
+  renderWebSocketFramesPanel();
+}
+
+function selectWebSocketFrame(seq) {
+  setState('webSocketFrames', { ...getState('webSocketFrames'), selectedSeq: Number(seq) });
+  renderWebSocketFramesPanel();
+}
+
+/** Live update from the `ws-frame` event: appends new frames when the Frames tab of that session is open. */
+function handleWebSocketFrameEvent(sessionId) {
+  const cache = getState('webSocketFrames');
+  if (getState('activeSession') !== sessionId || getState('detailTab') !== 'frames' || cache.sessionId !== sessionId) return;
+  if (cache.loading || cache.hasMore || getState('webSocketFramesRefreshTimer')) return;
+  setState('webSocketFramesRefreshTimer', setTimeout(() => {
+    setState('webSocketFramesRefreshTimer', null);
+    loadWebSocketFrames(sessionId);
+  }, 250));
+}
+
+function renderWebSocketFramesPanel() {
+  const panel = document.getElementById('ws-frames-panel');
+  if (!panel) return;
+  const { frames, hasMore, selectedSeq, loading, error } = getState('webSocketFrames');
+  if (error) {
+    panel.replaceChildren(buildErrorState(`Could not load frames: ${error}`, 'Retry', () => {
+      const sessionId = getState('webSocketFrames').sessionId;
+      setState('webSocketFrames', { ...getState('webSocketFrames'), error: null, loading: true });
+      loadWebSocketFrames(sessionId);
+    }));
+    return;
+  }
+  if (!frames.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted ws-frames-empty';
+    empty.textContent = loading ? 'Loading frames…' : 'No frames captured yet.';
+    panel.replaceChildren(empty);
+    return;
+  }
+  const filter = getState('webSocketFrameFilter') || 'all';
+  const visible = filterWebSocketFrames(frames, filter);
+  const list = document.createElement('div');
+  list.className = 'ws-frames-list';
+  list.appendChild(buildWebSocketFrameFilterChips(filter));
+  if (visible.length) {
+    list.appendChild(buildWebSocketFramesTable(visible, selectedSeq));
+  } else {
+    const none = document.createElement('p');
+    none.className = 'muted ws-frames-empty';
+    none.textContent = filter === 'control' ? 'No control frames.' : 'No data frames.';
+    list.appendChild(none);
+  }
+  if (hasMore) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'utility ws-frames-more';
+    more.dataset.action = 'load-more-ws-frames';
+    more.textContent = 'Load more frames';
+    list.appendChild(more);
+  }
+  const selected = visible.find(frame => frame.seq === selectedSeq) || visible[0];
+  if (!selected) {
+    panel.replaceChildren(list);
+    return;
+  }
+  // Live updates re-render the list often: keep its scroll position, and keep the preview (and its
+  // Pretty/Raw/Hex choice) while the same frame stays selected.
+  const previousList = panel.querySelector('.ws-frames-list');
+  if (previousList) list.scrollTop = previousList.scrollTop;
+  const previousPreview = panel.querySelector('.ws-frame-preview');
+  const preview = previousPreview && previousPreview.dataset.seq === String(selected.seq)
+    ? previousPreview
+    : buildWebSocketFramePreview(selected);
+  panel.replaceChildren(list, preview);
+}
+
+function buildWebSocketFrameFilterChips(activeFilter) {
+  const chips = document.createElement('div');
+  chips.className = 'segmented-control ws-frames-filter';
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Frame types');
+  for (const [value, label] of WEBSOCKET_FRAME_FILTERS) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'segmented-option';
+    chip.dataset.action = 'filter-ws-frames';
+    chip.dataset.filter = value;
+    chip.setAttribute('aria-pressed', String(value === activeFilter));
+    chip.textContent = label;
+    chips.appendChild(chip);
+  }
+  return chips;
+}
+
+function setWebSocketFrameFilter(filter) {
+  setState('webSocketFrameFilter', ['data', 'control'].includes(filter) ? filter : 'all');
+  renderWebSocketFramesPanel();
+}
+
+function buildWebSocketFramesTable(frames, selectedSeq) {
+  const table = document.createElement('table');
+  table.className = 'ws-frames-table';
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  for (const label of ['#', 'Direction', 'Type', 'Size', 'Time']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  const tbody = document.createElement('tbody');
+  for (const frame of frames) {
+    const row = document.createElement('tr');
+    const selected = frame.seq === selectedSeq;
+    row.className = `ws-frame-row ws-frame-${frame.direction === 'CLIENT_TO_TARGET' ? 'out' : 'in'}${selected ? ' active' : ''}`;
+    row.dataset.action = 'select-ws-frame';
+    row.dataset.seq = String(frame.seq);
+    row.tabIndex = selected ? 0 : -1;
+    if (selected) row.setAttribute('aria-selected', 'true');
+    const cells = [
+      String(frame.seq),
+      websocketDirectionLabel(frame.direction),
+      websocketFrameTypeLabel(frame),
+      formatBytesText(frame.length),
+      formatTime(frame.timestamp)
+    ];
+    for (const [index, text] of cells.entries()) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      if (index === 2 && frame.compressed) td.appendChild(buildWebSocketCompressedTag());
+      row.appendChild(td);
+    }
+    tbody.appendChild(row);
+  }
+  table.append(thead, tbody);
+  return table;
+}
+
+function buildWebSocketCompressedTag() {
+  const tag = document.createElement('span');
+  tag.className = 'ws-frame-tag';
+  tag.textContent = 'compressed';
+  tag.title = 'Sent with permessage-deflate; the payload shown is inflated.';
+  return tag;
+}
+
+/**
+ * Preview of one frame: Pretty/Raw for JSON or XML text, Text otherwise, and Hex for every frame. The final
+ * fragment of a fragmented message shows the whole reassembled message.
+ */
+function buildWebSocketFramePreview(frame) {
+  const preview = document.createElement('div');
+  preview.className = 'payload-body ws-frame-preview';
+  preview.dataset.seq = String(frame.seq);
+  const message = frame.message || null;
+  const content = message || frame;
+  const bytes = decodeBase64Bytes(content.payloadBase64 || '');
+  const isText = Number(content.opcode) === 1;
+  const text = new TextDecoder('utf-8').decode(bytes);
+  const binary = !isText || isBinaryBody({ bytes });
+  const decoded = { isHttp: true, headers: [], bodyText: binary ? '' : text };
+  const mode = binary ? 'text' : detectBodyViewerMode(decoded);
+
+  const head = document.createElement('div');
+  head.className = 'payload-body-head';
+  const title = document.createElement('div');
+  title.className = 'payload-body-title';
+  const label = document.createElement('span');
+  label.className = 'label';
+  label.textContent = `Frame #${frame.seq}`;
+  const chip = document.createElement('span');
+  chip.className = 'payload-meta-chip';
+  chip.textContent = `${websocketFrameTypeLabel(frame)} · ${formatBytesText(frame.length)}`;
+  title.append(label, chip);
+  if (message) {
+    const messageChip = document.createElement('span');
+    messageChip.className = 'payload-meta-chip';
+    messageChip.textContent = `${websocketFrameTypeLabel(message)} message reassembled from fragments · ${formatBytesText(message.payloadBytes)}`;
+    title.appendChild(messageChip);
+  }
+  if (frame.compressed) title.appendChild(buildWebSocketCompressedTag());
+  const payloadBytes = Number(content.payloadBytes ?? content.storedBytes);
+  if (Number(content.storedBytes) < payloadBytes) {
+    const cut = document.createElement('span');
+    cut.className = 'payload-meta-chip';
+    cut.textContent = `first ${formatBytesText(content.storedBytes)} stored`;
+    title.appendChild(cut);
+  }
+  head.appendChild(title);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'payload-body-toolbar';
+  head.appendChild(toolbar);
+
+  const formatted = binary ? '' : formatBody(decoded);
+  const viewer = buildBodyViewer(formatted, mode, `Frame ${frame.seq} payload`);
+  const searchHost = document.createElement('div');
+  searchHost.className = 'payload-body-search-host';
+  attachBodyViewerControls({
+    viewer,
+    toolbar,
+    searchHost,
+    formattedText: formatted,
+    rawText: binary ? '' : text,
+    structuredMode: mode,
+    directionKey: 'Frame',
+    loadBodyBytes: async () => ({ bytes, totalBytes: bytes.length }),
+    binary
+  });
+  preview.append(head, searchHost, viewer);
+  return preview;
 }
 
 function buildTlsPanel(data) {
@@ -357,6 +650,9 @@ function describeNoResponse(data) {
   }
   if (events.some(e => e && e.type === 'TARGET_CONNECT_FAILED')) {
     return 'No response \u00b7 target connection failed';
+  }
+  if (events.some(e => e && e.type === 'IDLE_TIMEOUT')) {
+    return 'No response \u00b7 closed by idle timeout';
   }
   const status = String(data?.status || '').toUpperCase();
   const closedEvent = events.find(e => e && (e.type === 'CLIENT_CLOSED' || e.type === 'TARGET_CLOSED'));
@@ -647,11 +943,17 @@ function attachBodyViewerControls(options) {
     rawText,
     structuredMode,
     directionKey,
-    alwaysShowSearch = false
+    alwaysShowSearch = false,
+    loadBodyBytes = null,
+    binary = false
   } = options;
   const isStructured = structuredMode === 'json' || structuredMode === 'xml';
+  const canShowHex = typeof loadBodyBytes === 'function';
   const storedModes = getState('payloadBodyViewMode') || {};
-  let currentView = isStructured && storedModes[directionKey] === 'raw' ? 'raw' : 'pretty';
+  let currentView = canShowHex && binary
+    ? 'hex'
+    : (isStructured && storedModes[directionKey] === 'raw' ? 'raw' : 'pretty');
+  const hexState = { bytes: null, totalBytes: 0 };
 
   const foldAllBtn = document.createElement('button');
   foldAllBtn.type = 'button';
@@ -660,7 +962,7 @@ function attachBodyViewerControls(options) {
   let allFolded = false;
 
   const syncFoldAllVisibility = () => {
-    const canFold = viewer._bodyViewerFoldCount > 0 && viewer._bodyViewerMode !== 'text';
+    const canFold = viewer._bodyViewerFoldCount > 0 && viewer._bodyViewerMode !== 'text' && viewer._bodyViewerMode !== 'hex';
     foldAllBtn.style.display = canFold ? '' : 'none';
     if (!canFold) {
       allFolded = false;
@@ -674,57 +976,112 @@ function attachBodyViewerControls(options) {
     foldAllBtn.textContent = allFolded ? 'Expand all' : 'Fold all';
   });
 
-  if (isStructured) {
+  const hexNotice = document.createElement('span');
+  hexNotice.className = 'body-hex-notice';
+  hexNotice.style.display = 'none';
+  const hexNoticeText = document.createElement('span');
+  hexNoticeText.textContent = `Showing first ${HEX_VIEW_LIMIT_BYTES / 1024} KiB`;
+  const loadAllBtn = document.createElement('button');
+  loadAllBtn.type = 'button';
+  loadAllBtn.className = 'utility body-hex-load-all';
+  loadAllBtn.textContent = 'Load all';
+  hexNotice.append(hexNoticeText, loadAllBtn);
+
+  const refreshSearchCount = () => {
+    if (searchCountEl && searchInput) {
+      searchCountEl.textContent = formatBodySearchCount(searchInput.value, viewer._bodyViewerMatchCount || 0);
+    }
+  };
+
+  const renderHex = () => {
+    if (currentView !== 'hex') return;
+    viewer.setValue(hexState.bytes.length ? formatHexDump(hexState.bytes) : 'No body bytes captured', 'hex');
+    hexNotice.style.display = hexState.bytes.length < hexState.totalBytes ? '' : 'none';
+    syncFoldAllVisibility();
+    refreshSearchCount();
+  };
+
+  const loadHex = async maxBytes => {
+    viewer.setValue('Loading bytes...', 'hex');
+    try {
+      const result = await loadBodyBytes(maxBytes);
+      hexState.bytes = result.bytes;
+      hexState.totalBytes = result.totalBytes;
+      renderHex();
+    } catch (error) {
+      if (currentView === 'hex') {
+        viewer.setValue(`Could not load body bytes: ${error?.message || 'unexpected error'}`, 'hex');
+      }
+    }
+  };
+
+  loadAllBtn.addEventListener('click', async () => {
+    loadAllBtn.disabled = true;
+    await loadHex(null);
+    loadAllBtn.disabled = false;
+  });
+
+  const modeButtons = [];
+  const switchMode = nextView => {
+    currentView = nextView;
+    if (directionKey && nextView !== 'hex') {
+      setState('payloadBodyViewMode', {
+        ...(getState('payloadBodyViewMode') || {}),
+        [directionKey]: currentView
+      });
+    }
+    for (const button of modeButtons) {
+      const active = button.dataset.bodyView === currentView;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    allFolded = false;
+    foldAllBtn.textContent = 'Fold all';
+    if (currentView === 'hex') {
+      if (hexState.bytes) {
+        renderHex();
+      } else {
+        loadHex(HEX_VIEW_LIMIT_BYTES);
+      }
+      return;
+    }
+    hexNotice.style.display = 'none';
+    viewer.setValue(
+      currentView === 'raw' || !isStructured ? rawText : formattedText,
+      currentView === 'raw' || !isStructured ? 'text' : structuredMode
+    );
+    syncFoldAllVisibility();
+    refreshSearchCount();
+  };
+
+  const views = [];
+  if (isStructured) views.push({ value: 'pretty', label: 'Pretty' });
+  if (isStructured || canShowHex) views.push({ value: isStructured ? 'raw' : 'pretty', label: isStructured ? 'Raw' : 'Text' });
+  if (canShowHex) views.push({ value: 'hex', label: 'Hex' });
+
+  if (views.length > 1) {
     const modeSwitch = document.createElement('div');
     modeSwitch.className = 'body-mode-switch';
     modeSwitch.setAttribute('role', 'group');
     modeSwitch.setAttribute('aria-label', 'Body format view');
-
-    const prettyBtn = document.createElement('button');
-    prettyBtn.type = 'button';
-    prettyBtn.className = `body-mode-btn${currentView === 'pretty' ? ' active' : ''}`;
-    prettyBtn.dataset.bodyView = 'pretty';
-    prettyBtn.setAttribute('aria-pressed', String(currentView === 'pretty'));
-    prettyBtn.textContent = 'Pretty';
-
-    const rawBtn = document.createElement('button');
-    rawBtn.type = 'button';
-    rawBtn.className = `body-mode-btn${currentView === 'raw' ? ' active' : ''}`;
-    rawBtn.dataset.bodyView = 'raw';
-    rawBtn.setAttribute('aria-pressed', String(currentView === 'raw'));
-    rawBtn.textContent = 'Raw';
-
-    const switchMode = nextView => {
-      currentView = nextView === 'raw' ? 'raw' : 'pretty';
-      if (directionKey) {
-        setState('payloadBodyViewMode', {
-          ...(getState('payloadBodyViewMode') || {}),
-          [directionKey]: currentView
-        });
-      }
-      prettyBtn.classList.toggle('active', currentView === 'pretty');
-      prettyBtn.setAttribute('aria-pressed', String(currentView === 'pretty'));
-      rawBtn.classList.toggle('active', currentView === 'raw');
-      rawBtn.setAttribute('aria-pressed', String(currentView === 'raw'));
-      allFolded = false;
-      foldAllBtn.textContent = 'Fold all';
-      viewer.setValue(
-        currentView === 'raw' ? rawText : formattedText,
-        currentView === 'raw' ? 'text' : structuredMode
-      );
-      syncFoldAllVisibility();
-      if (searchCountEl && searchInput) {
-        searchCountEl.textContent = formatBodySearchCount(searchInput.value, viewer._bodyViewerMatchCount || 0);
-      }
-    };
-
-    prettyBtn.addEventListener('click', () => switchMode('pretty'));
-    rawBtn.addEventListener('click', () => switchMode('raw'));
-    modeSwitch.append(prettyBtn, rawBtn);
+    for (const view of views) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `body-mode-btn${currentView === view.value ? ' active' : ''}`;
+      button.dataset.bodyView = view.value;
+      button.setAttribute('aria-pressed', String(currentView === view.value));
+      button.textContent = view.label;
+      button.addEventListener('click', () => switchMode(view.value));
+      modeButtons.push(button);
+      modeSwitch.appendChild(button);
+    }
     toolbar.appendChild(modeSwitch);
+    if (canShowHex) toolbar.appendChild(hexNotice);
 
     if (currentView === 'raw') {
       viewer.setValue(rawText, 'text');
+    } else if (currentView === 'hex') {
+      loadHex(HEX_VIEW_LIMIT_BYTES);
     }
   }
 
@@ -1022,6 +1379,24 @@ function detectBodyMetadata(decoded, viewerMode, hasBody) {
   };
 }
 
+/** Loads the body bytes of an exchange for the hex view; {@code maxBytes} null loads the whole body. */
+function buildBodyBytesLoader(sessionId, exchangeIndex, isRequest) {
+  if (!sessionId) return null;
+  return async maxBytes => {
+    const limit = maxBytes ? `&maxBytes=${maxBytes}` : '';
+    const data = await fetchJson(
+      `/api/sessions/${sessionId}/exchanges/${exchangeIndex}/body?direction=${isRequest ? 'request' : 'response'}${limit}`
+    );
+    return { bytes: decodeBase64Bytes(data.bodyBase64), totalBytes: Number(data.bodyByteLength || 0) };
+  };
+}
+
+function bodyContentType(decoded) {
+  const headers = Array.isArray(decoded?.headers) ? decoded.headers : [];
+  const header = headers.find(h => String(h.name || '').toLowerCase() === 'content-type');
+  return header ? String(header.value || '') : '';
+}
+
 function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, hasHeaders = false) {
   const body = document.createElement('div');
   body.className = 'payload-body';
@@ -1085,7 +1460,9 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
       rawText: rawBodyText,
       structuredMode: viewerMode,
       directionKey: isRequest ? 'Request' : 'Response',
-      alwaysShowSearch: false
+      alwaysShowSearch: false,
+      loadBodyBytes: buildBodyBytesLoader(sessionId, exchangeIndex, isRequest),
+      binary: isBinaryBody({ contentType: bodyContentType(decoded), text: rawBodyText })
     });
     if (!toolbar.parentNode) {
       head.appendChild(toolbar);
@@ -1223,7 +1600,7 @@ function renderWaterfall(data) {
   function pct(t) { return ((t - t0) / total * 100).toFixed(2); }
   function wpct(ta, tb) { return Math.max(0.3, (tb - ta) / total * 100).toFixed(2); }
   function wfBar(left, w, cls) {
-    return '<div class="wf-bar ' + cls + '" style="left:' + left + '%;width:' + w + '%;"></div>';
+    return '<div class="wf-bar ' + cls + '" data-left="' + left + '" data-width="' + w + '"></div>';
   }
   function wfRow(label, barHtml, dur, extra) {
     return '<div class="wf-row' + (extra || '') + '">'
@@ -1313,7 +1690,7 @@ function renderEventsAndEditor(data) {
   const body = document.createElement('div');
   body.className = 'events-body';
   body.appendChild(buildExchangeButtons(exchanges));
-  body.appendChild(htmlToFragment(renderWaterfall(data)));
+  body.appendChild(applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
 
   details.append(summary, body);
   container.replaceChildren(details);
@@ -1441,6 +1818,16 @@ function buildEditPendingButton(event) {
   return button;
 }
 
+// Bar geometry travels as data attributes because the Content-Security-Policy blocks inline
+// style attributes; setting the properties through the CSSOM is allowed.
+function applyWaterfallGeometry(fragment) {
+  fragment.querySelectorAll('.wf-bar[data-left]').forEach((bar) => {
+    bar.style.left = bar.dataset.left + '%';
+    bar.style.width = bar.dataset.width + '%';
+  });
+  return fragment;
+}
+
 function htmlToFragment(html) {
   const range = document.createRange();
   return range.createContextualFragment(html);
@@ -1482,6 +1869,13 @@ function timelineConfig(event) {
     }
     case 'CLIENT_CLOSED':
       return { icon: '\u25cb', dotClass: 'dot-muted', label: 'Session closed', detail: '' };
+    case 'IDLE_TIMEOUT':
+      return {
+        icon: '\u25cb',
+        dotClass: 'dot-warn',
+        label: 'Closed: idle timeout',
+        detail: details.idleTimeoutMs ? 'No traffic for ' + formatDurationText(Number(details.idleTimeoutMs)) : ''
+      };
     case 'PENDING_RELEASED':
       return { icon: '\u2713', dotClass: 'dot-ok', label: 'Payload released', detail: '' };
     case 'PENDING_DROPPED':

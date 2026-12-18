@@ -16,6 +16,28 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PayloadInspectorTest {
     @Test
+    void returnsDecodedBodyBytesForHttpAndWholePayloadOtherwise() throws Exception {
+        byte[] binary = {(byte) 0x89, 'P', 'N', 'G', 0x00, (byte) 0xff};
+        ByteArrayOutputStream compressedOut = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzipStream = new GZIPOutputStream(compressedOut)) {
+            gzipStream.write(binary);
+        }
+        byte[] compressed = compressedOut.toByteArray();
+        java.io.ByteArrayOutputStream message = new java.io.ByteArrayOutputStream();
+        message.write(("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Encoding: gzip\r\nContent-Length: "
+                + compressed.length + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+        message.write(compressed);
+
+        assertTrue(java.util.Arrays.equals(binary, PayloadInspector.bodyBytes(message.toByteArray())));
+
+        byte[] chunked = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1);
+        assertEquals("abc", new String(PayloadInspector.bodyBytes(chunked), StandardCharsets.ISO_8859_1));
+
+        byte[] rawTcp = {0x00, 0x01, (byte) 0xfe, 0x0d, 0x0a, 0x0d, 0x0a, 0x7f};
+        assertTrue(java.util.Arrays.equals(rawTcp, PayloadInspector.bodyBytes(rawTcp)));
+    }
+
+    @Test
     void parsesHttpRequestHeadersAndBody() {
         byte[] payload = ("POST /api/items HTTP/1.1\r\n"
                 + "Host: example.com\r\n"

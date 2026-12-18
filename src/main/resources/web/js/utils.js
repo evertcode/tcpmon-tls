@@ -364,9 +364,15 @@ function formatBytes(bytes) {
   if (bytes == null) return '<span class="muted">—</span>';
   const n = Number(bytes);
   if (isNaN(n) || n === 0) return '<span class="muted">0 B</span>';
-  if (n < 1024) return escapeHtml(n + ' B');
-  if (n < 1048576) return escapeHtml((n / 1024).toFixed(1) + ' KB');
-  return escapeHtml((n / 1048576).toFixed(1) + ' MB');
+  return escapeHtml(formatBytesText(n));
+}
+
+/** Plain-text size such as `512 B`, `1.5 KB` or `2.0 MB`. */
+function formatBytesText(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
 }
 
 function statusBadge(code) {
@@ -389,12 +395,181 @@ function formatReplayOutcome(result) {
   return `${verb} \u2192 ${status} in ${formatDurationText(durationMs)}`;
 }
 
-function decodeBase64Text(base64) {
-  if (!base64) return '';
+function decodeBase64Bytes(base64) {
+  if (!base64) return new Uint8Array(0);
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder('utf-8').decode(bytes);
+  return bytes;
+}
+
+function decodeBase64Text(base64) {
+  if (!base64) return '';
+  return new TextDecoder('utf-8').decode(decodeBase64Bytes(base64));
+}
+
+/** Above this many cells (lines of a × lines of b) the LCS table is skipped to keep the browser responsive. */
+const DIFF_LCS_MAX_CELLS = 4_000_000;
+
+/**
+ * Line diff of two texts. Common leading and trailing lines are matched first; the lines in between are aligned
+ * with a longest common subsequence. When that middle part is too large, it is reported as removed then added.
+ */
+function diffLines(a, b) {
+  const left = String(a ?? '').split('\n');
+  const right = String(b ?? '').split('\n');
+  let prefix = 0;
+  while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < left.length - prefix && suffix < right.length - prefix
+    && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix++;
+
+  const result = left.slice(0, prefix).map(text => ({ type: 'equal', text }));
+  const midA = left.slice(prefix, left.length - suffix);
+  const midB = right.slice(prefix, right.length - suffix);
+  if (midA.length * midB.length > DIFF_LCS_MAX_CELLS) {
+    result.push(...midA.map(text => ({ type: 'removed', text })), ...midB.map(text => ({ type: 'added', text })));
+  } else {
+    const n = midA.length;
+    const m = midB.length;
+    // lengths[i * (m + 1) + j] = LCS length of midA[i..] and midB[j..]
+    const lengths = new Uint32Array((n + 1) * (m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        lengths[i * (m + 1) + j] = midA[i] === midB[j]
+          ? lengths[(i + 1) * (m + 1) + j + 1] + 1
+          : Math.max(lengths[(i + 1) * (m + 1) + j], lengths[i * (m + 1) + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (midA[i] === midB[j]) {
+        result.push({ type: 'equal', text: midA[i] });
+        i++;
+        j++;
+      } else if (lengths[(i + 1) * (m + 1) + j] >= lengths[i * (m + 1) + j + 1]) {
+        result.push({ type: 'removed', text: midA[i++] });
+      } else {
+        result.push({ type: 'added', text: midB[j++] });
+      }
+    }
+    while (i < n) result.push({ type: 'removed', text: midA[i++] });
+    while (j < m) result.push({ type: 'added', text: midB[j++] });
+  }
+  result.push(...left.slice(left.length - suffix).map(text => ({ type: 'equal', text })));
+  return result;
+}
+
+function headerValuesByName(headers) {
+  const values = new Map();
+  for (const header of Array.isArray(headers) ? headers : []) {
+    if (!header?.name) continue;
+    const key = String(header.name).toLowerCase();
+    const current = values.get(key);
+    const value = String(header.value ?? '');
+    values.set(key, current
+      ? { name: current.name, value: current.value + ', ' + value }
+      : { name: String(header.name), value });
+  }
+  return values;
+}
+
+/**
+ * Header diff by case-insensitive name, sorted by name. Repeated headers are joined with ", ".
+ * `type` is `equal`, `changed`, `removed` (only in a) or `added` (only in b).
+ */
+function diffHeaders(a, b) {
+  const left = headerValuesByName(a);
+  const right = headerValuesByName(b);
+  const keys = [...new Set([...left.keys(), ...right.keys()])].sort();
+  return keys.map(key => {
+    const before = left.get(key);
+    const after = right.get(key);
+    let type = 'equal';
+    if (!before) type = 'added';
+    else if (!after) type = 'removed';
+    else if (before.value !== after.value) type = 'changed';
+    return { name: (before || after).name, type, a: before ? before.value : null, b: after ? after.value : null };
+  });
+}
+
+const WEBSOCKET_FRAME_TYPES = { 0: 'Continuation', 1: 'Text', 2: 'Binary', 8: 'Close', 9: 'Ping', 10: 'Pong' };
+const WEBSOCKET_CONTROL_OPCODES = new Set([8, 9, 10]);
+const WEBSOCKET_FRAME_FILTERS = [['all', 'All'], ['data', 'Data'], ['control', 'Control']];
+
+/** Label of a frame for the Frames table: `Text`, `Binary`, `Continuation`, `Ping`, `Pong` or `Close {code} {reason}`. */
+function websocketFrameTypeLabel(frame) {
+  const opcode = Number(frame?.opcode);
+  const label = WEBSOCKET_FRAME_TYPES[opcode] || `Opcode 0x${opcode.toString(16).toUpperCase()}`;
+  if (opcode !== 8) return label;
+  return [label, frame.closeCode, frame.closeReason].filter(part => part != null && part !== '').join(' ');
+}
+
+function isWebSocketControlFrame(frame) {
+  return WEBSOCKET_CONTROL_OPCODES.has(Number(frame?.opcode));
+}
+
+/** Frames shown for a filter chip: `all`, `data` (text, binary, continuation) or `control` (close, ping, pong). */
+function filterWebSocketFrames(frames, filter) {
+  if (filter === 'data') return frames.filter(frame => !isWebSocketControlFrame(frame));
+  if (filter === 'control') return frames.filter(isWebSocketControlFrame);
+  return frames;
+}
+
+function websocketDirectionLabel(direction) {
+  return direction === 'CLIENT_TO_TARGET' ? 'Client → Target' : 'Target → Client';
+}
+
+/** The hex view shows this many bytes until the user asks for the whole body. */
+const HEX_VIEW_LIMIT_BYTES = 64 * 1024;
+
+/**
+ * Hex dump in the `hexdump -C` layout: 16 bytes per row as an 8-digit offset, two groups of 8 hex bytes and the
+ * printable ASCII characters, with every other byte shown as a dot. Offsets start at {@code startOffset}.
+ */
+function formatHexDump(bytes, startOffset = 0) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  const rows = [];
+  for (let rowStart = 0; rowStart < data.length; rowStart += 16) {
+    const row = data.subarray(rowStart, Math.min(rowStart + 16, data.length));
+    const hexCells = [];
+    let ascii = '';
+    for (let index = 0; index < 16; index++) {
+      if (index < row.length) {
+        const byte = row[index];
+        hexCells.push(byte.toString(16).padStart(2, '0'));
+        ascii += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : '.';
+      } else {
+        hexCells.push('  ');
+      }
+    }
+    const offset = (startOffset + rowStart).toString(16).padStart(8, '0');
+    const hex = hexCells.slice(0, 8).join(' ') + '  ' + hexCells.slice(8).join(' ');
+    rows.push(`${offset}  ${hex}  |${ascii}|`);
+  }
+  return rows.join('\n');
+}
+
+const TEXTUAL_CONTENT_TYPE_PATTERN = /^text\/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv|html|svg/i;
+
+/**
+ * Whether a body should open in the hex view: it has a non-text content type, or it is not valid UTF-8.
+ * With bytes the UTF-8 check is exact; with only the decoded text it relies on the replacement characters
+ * (U+FFFD) the server inserts for invalid sequences.
+ */
+function isBinaryBody({ contentType = '', bytes = null, text = '' } = {}) {
+  const type = String(contentType || '').split(';')[0].trim();
+  if (type && !TEXTUAL_CONTENT_TYPE_PATTERN.test(type)) return true;
+  if (bytes) {
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+  return String(text || '').includes('\uFFFD');
 }
 
 function splitHttpMessage(text) {
@@ -694,6 +869,8 @@ function activeFilterSummary() {
   if (query) parts.push(`query "${query}"`);
   if (method) parts.push(`method ${method}`);
   if (status) parts.push(`status ${status}`);
+  const timeRange = typeof describeTimeRange === 'function' ? describeTimeRange() : '';
+  if (timeRange) parts.push(`time range ${timeRange}`);
   return parts.join(', ');
 }
 

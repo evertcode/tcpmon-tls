@@ -11,7 +11,9 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
   const selectedSessionId = getState('activeSession');
   const selectedExchangeIndex = getState('activeExchangeIndex');
 
-  if (!sessions.length) {
+  const routes = groupedRoutes();
+  if (!sessions.length || !routes.length) {
+    // Sessions may all belong to routes that are no longer configured: nothing to select.
     renderApp({
       detail: true,
       detailEmptyMessage: 'No sessions yet.'
@@ -19,7 +21,6 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     return;
   }
 
-  const routes = groupedRoutes();
   const needsRouteChange = !preserveSelection || !selectedRouteId || !routes.some(r => r.routeId === selectedRouteId);
   const targetRouteId = needsRouteChange ? routes[0].routeId : selectedRouteId;
 
@@ -62,18 +63,18 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
 }
 
 async function loadRequestsForRoute(routeId) {
-  const method = getState('requestMethodFilterValue');
-  const statusCode = getState('requestStatusCodeFilterValue');
-  const q = getState('requestSearchValue').trim();
-  const limit = String(getState('requestPageSize') || 10);
-  const params = new URLSearchParams({ limit });
-  if (routeId) params.set('routeId', routeId);
-  if (method) params.set('method', method);
-  if (statusCode) params.set('statusCode', statusCode);
-  if (q) params.set('q', q);
-
-  const facetsParams = new URLSearchParams();
-  if (routeId) facetsParams.set('routeId', routeId);
+  // Relative presets are resolved once here, so every page of this result uses the same window.
+  const range = resolveTimeRange(getState('requestTimeRange'));
+  setState('requestResolvedRange', range);
+  const params = buildRequestQueryParams({
+    routeId,
+    limit: getState('requestPageSize') || 10,
+    method: getState('requestMethodFilterValue'),
+    statusCode: getState('requestStatusCodeFilterValue'),
+    q: getState('requestSearchValue'),
+    range
+  });
+  const facetsParams = buildRequestQueryParams({ routeId, range });
 
   const [requestsData, facetsData] = await Promise.all([
     fetchJson('/api/requests?' + params),
@@ -98,16 +99,15 @@ function showRequestTableSkeleton() {
 
 async function loadRequestsPage(routeId, cursor, resetStack) {
   showRequestTableSkeleton();
-  const method = getState('requestMethodFilterValue');
-  const statusCode = getState('requestStatusCodeFilterValue');
-  const q = getState('requestSearchValue').trim();
-  const limit = String(getState('requestPageSize') || 10);
-  const params = new URLSearchParams({ limit });
-  if (routeId) params.set('routeId', routeId);
-  if (cursor) params.set('cursor', cursor);
-  if (method) params.set('method', method);
-  if (statusCode) params.set('statusCode', statusCode);
-  if (q) params.set('q', q);
+  const params = buildRequestQueryParams({
+    routeId,
+    limit: getState('requestPageSize') || 10,
+    cursor,
+    method: getState('requestMethodFilterValue'),
+    statusCode: getState('requestStatusCodeFilterValue'),
+    q: getState('requestSearchValue'),
+    range: getState('requestResolvedRange')
+  });
 
   let requestsData;
   try {
@@ -186,6 +186,152 @@ function buildToolbarSelectField(id, labelText, options, titleText) {
   return field;
 }
 
+const REQUEST_TIME_RANGE_STORAGE_KEY = 'tcpmon-request-time-range';
+const REQUEST_TIME_RANGE_PRESETS = [
+  { value: '15m', label: 'Last 15 min', minutes: 15 },
+  { value: '1h', label: 'Last hour', minutes: 60 },
+  { value: '24h', label: 'Last 24 h', minutes: 24 * 60 },
+  { value: 'all', label: 'All time', minutes: null },
+  { value: 'custom', label: 'Custom…', minutes: null }
+];
+
+/** Query string for /api/requests and /api/request-facets. Empty values are left out. */
+function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, q, range } = {}) {
+  const params = new URLSearchParams();
+  if (limit) params.set('limit', String(limit));
+  if (routeId) params.set('routeId', routeId);
+  if (cursor) params.set('cursor', cursor);
+  if (method) params.set('method', method);
+  if (statusCode) params.set('statusCode', statusCode);
+  const query = String(q || '').trim();
+  if (query) params.set('q', query);
+  if (range?.from) params.set('from', range.from);
+  if (range?.to) params.set('to', range.to);
+  return params;
+}
+
+function normalizeTimeRange(raw) {
+  const preset = REQUEST_TIME_RANGE_PRESETS.some(option => option.value === raw?.preset) ? raw.preset : 'all';
+  if (preset !== 'custom') return { preset, from: null, to: null };
+  const validIso = value => (value && !Number.isNaN(Date.parse(value)) ? new Date(value).toISOString() : null);
+  return { preset, from: validIso(raw.from), to: validIso(raw.to) };
+}
+
+/** Turns a preset into absolute ISO bounds; relative presets end at {@code now} and leave {@code to} open. */
+function resolveTimeRange(range, now = Date.now()) {
+  const normalized = normalizeTimeRange(range);
+  if (normalized.preset === 'custom') return { from: normalized.from, to: normalized.to };
+  const preset = REQUEST_TIME_RANGE_PRESETS.find(option => option.value === normalized.preset);
+  if (!preset || preset.minutes == null) return { from: null, to: null };
+  return { from: new Date(now - preset.minutes * 60_000).toISOString(), to: null };
+}
+
+function isTimeRangeActive(range = getState('requestTimeRange')) {
+  return normalizeTimeRange(range).preset !== 'all';
+}
+
+function describeTimeRange(range = getState('requestTimeRange')) {
+  const normalized = normalizeTimeRange(range);
+  if (normalized.preset === 'all') return '';
+  if (normalized.preset !== 'custom') {
+    const label = REQUEST_TIME_RANGE_PRESETS.find(option => option.value === normalized.preset).label;
+    return label.charAt(0).toLowerCase() + label.slice(1);
+  }
+  const format = iso => new Date(iso).toLocaleString();
+  if (normalized.from && normalized.to) return `${format(normalized.from)} – ${format(normalized.to)}`;
+  if (normalized.from) return `from ${format(normalized.from)}`;
+  if (normalized.to) return `until ${format(normalized.to)}`;
+  return 'custom';
+}
+
+function initializeRequestTimeRange() {
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(REQUEST_TIME_RANGE_STORAGE_KEY) || 'null');
+  } catch (_) {
+    stored = null;
+  }
+  setState('requestTimeRange', normalizeTimeRange(stored));
+}
+
+function setRequestTimeRange(range) {
+  const normalized = normalizeTimeRange(range);
+  setState('requestTimeRange', normalized);
+  try {
+    localStorage.setItem(REQUEST_TIME_RANGE_STORAGE_KEY, JSON.stringify(normalized));
+  } catch (_) {
+    // A browser that blocks storage still applies the range for this page load.
+  }
+}
+
+/** Value for a datetime-local input (local time, minute precision). */
+function toLocalInputValue(iso) {
+  if (!iso) return '';
+  const date = new Date(iso);
+  const pad = value => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
+function fromLocalInputValue(value) {
+  if (!value) return null;
+  const parsed = new Date(value);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function selectRequestTimeRangePreset(preset, now = Date.now()) {
+  if (preset === 'custom') {
+    const current = normalizeTimeRange(getState('requestTimeRange'));
+    // Start the custom range from what is on screen, so switching to Custom does not change the rows.
+    const seed = current.preset === 'custom' ? current : resolveTimeRange(current, now);
+    setRequestTimeRange({
+      preset: 'custom',
+      from: seed.from || new Date(now - 60 * 60_000).toISOString(),
+      to: seed.to || new Date(now).toISOString()
+    });
+    return;
+  }
+  setRequestTimeRange({ preset });
+}
+
+/** Clears every request filter, including the stored time range. Used by Clear filters. */
+function resetRequestFilterState() {
+  patchState({
+    requestSearchValue: '',
+    requestMethodFilterValue: '',
+    requestStatusCodeFilterValue: ''
+  });
+  setRequestTimeRange({ preset: 'all' });
+}
+
+/** The inputs have minute precision, so "To" covers its whole minute (10:05 means up to 10:05:59.999). */
+function updateCustomTimeRange(fromValue, toValue) {
+  const toStart = fromLocalInputValue(toValue);
+  const to = toStart ? new Date(Date.parse(toStart) + 59_999).toISOString() : null;
+  setRequestTimeRange({ preset: 'custom', from: fromLocalInputValue(fromValue), to });
+}
+
+function renderTimeRangeOptions() {
+  const current = normalizeTimeRange(getState('requestTimeRange')).preset;
+  return REQUEST_TIME_RANGE_PRESETS.map(option => ({ value: option.value, label: option.label, selected: option.value === current }));
+}
+
+function buildToolbarDateTimeField(id, labelText, value, titleText) {
+  const field = document.createElement('label');
+  field.className = 'toolbar-field';
+  field.setAttribute('for', id);
+  field.title = titleText;
+  const caption = document.createElement('span');
+  caption.className = 'toolbar-field-label';
+  caption.textContent = labelText;
+  const input = document.createElement('input');
+  input.id = id;
+  input.type = 'datetime-local';
+  input.value = value;
+  input.setAttribute('aria-label', titleText);
+  field.append(caption, input);
+  return field;
+}
+
 function buildRequestToolbar(searchVal, hasActiveFilters) {
   const toolbar = document.createElement('div');
   toolbar.className = 'request-toolbar';
@@ -201,6 +347,16 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   toolbar.append(
     buildToolbarSelectField('request-method-filter', 'Method', renderMethodOptions(), 'Filter by HTTP method'),
     buildToolbarSelectField('request-status-code-filter', 'Status', renderStatusCodeOptions(), 'Filter by response status'),
+    buildToolbarSelectField('request-time-range', 'Time', renderTimeRangeOptions(), 'Filter by request start time')
+  );
+  const timeRange = normalizeTimeRange(getState('requestTimeRange'));
+  if (timeRange.preset === 'custom') {
+    toolbar.append(
+      buildToolbarDateTimeField('request-time-from', 'From', toLocalInputValue(timeRange.from), 'Requests started at or after'),
+      buildToolbarDateTimeField('request-time-to', 'To', toLocalInputValue(timeRange.to), 'Requests started at or before')
+    );
+  }
+  toolbar.append(
     buildToolbarSelectField('request-page-size', 'Rows', renderPageSizeOptions(), 'Requests per page'),
     buildToolbarSelectField('request-density', 'Density', renderDensityOptions(), 'Table row density')
   );
@@ -213,6 +369,18 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
     clearBtn.dataset.action = 'clear-request-filters';
     toolbar.appendChild(clearBtn);
   }
+  if ((getState('compareSelection') || []).length) {
+    toolbar.appendChild(buildCompareButton());
+  }
+  if (requestRowsForActiveRoute().length) {
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className = 'utility';
+    exportBtn.dataset.action = 'export-filtered-har';
+    exportBtn.title = 'Export every request that matches the current filters, across all pages';
+    setButtonContent(exportBtn, 'Export filtered as HAR', 'download');
+    toolbar.appendChild(exportBtn);
+  }
   return toolbar;
 }
 
@@ -220,6 +388,9 @@ const REQUEST_TABLE_CONTROL_IDS = new Set([
   'request-search-all-routes',
   'request-method-filter',
   'request-status-code-filter',
+  'request-time-range',
+  'request-time-from',
+  'request-time-to',
   'request-page-size',
   'request-density'
 ]);
@@ -293,7 +464,7 @@ function renderRequestTable() {
   const searchVal = getState('requestSearchValue');
   const methodVal = getState('requestMethodFilterValue');
   const statusVal = getState('requestStatusCodeFilterValue');
-  const hasActiveFilters = Boolean(searchVal || methodVal || statusVal);
+  const hasActiveFilters = Boolean(searchVal || methodVal || statusVal || isTimeRangeActive());
   const searchAllRoutes = getState('searchAllRoutes');
   const toggleRow = buildAllRoutesToggleRow(searchAllRoutes);
   const focusSnapshot = captureRequestTableFocus();
@@ -655,7 +826,8 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     const row = document.createElement('tr');
     const exchangeIndex = Number(request.exchangeIndex || 0);
     const isActive = request.sessionId === activeSession && exchangeIndex === activeExchangeIndex;
-    row.className = `session-entry${isActive ? ' active' : ''}`;
+    const isCompared = isInCompareSelection(request.sessionId, exchangeIndex);
+    row.className = `session-entry${isActive ? ' active' : ''}${isCompared ? ' compare-selected' : ''}`;
     row.dataset.action = 'select-session';
     row.dataset.sessionId = request.sessionId;
     row.dataset.exchangeIndex = String(exchangeIndex);
@@ -663,6 +835,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.tabIndex = i === tabbableIndex ? 0 : -1;
     if (isActive) {
       row.setAttribute('aria-current', 'true');
+    }
+    if (isCompared) {
+      row.setAttribute('aria-selected', 'true');
     }
 
     if (showRoute) {
@@ -790,6 +965,12 @@ function buildStatusCell(request) {
     mockedBadge.textContent = 'Mocked';
     mockedBadge.title = "This response was served by the route's mock, not the target";
     cell.appendChild(mockedBadge);
+  }
+  if (request.captureTruncated && typeof buildCaptureTruncatedBadge === 'function') {
+    cell.appendChild(buildCaptureTruncatedBadge());
+  }
+  if (request.websocket && typeof buildWebSocketBadge === 'function') {
+    cell.appendChild(buildWebSocketBadge());
   }
   return cell;
 }

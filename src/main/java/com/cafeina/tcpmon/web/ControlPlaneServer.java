@@ -17,6 +17,8 @@ import com.cafeina.tcpmon.replay.ReplayService;
 import com.cafeina.tcpmon.session.SessionChangeEvent;
 import com.cafeina.tcpmon.session.SessionChangeListener;
 import com.cafeina.tcpmon.session.SessionEvent;
+import com.cafeina.tcpmon.session.ExportBundle;
+import com.cafeina.tcpmon.session.ImportResult;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.util.JsonSupport;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -61,6 +63,10 @@ import java.util.regex.Pattern;
 
 public final class ControlPlaneServer implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(ControlPlaneServer.class);
+    static final String CONTENT_SECURITY_POLICY = "default-src 'self'; script-src 'self'; style-src 'self'; "
+            + "img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; "
+            + "form-action 'self'; frame-ancestors 'none'";
+    private static final java.util.Set<String> MUTATING_METHODS = java.util.Set.of("POST", "PUT", "PATCH", "DELETE");
     private static final Logger accessLog = LoggerFactory.getLogger("com.cafeina.tcpmon.access");
     private static final Logger metricsLog = LoggerFactory.getLogger("com.cafeina.tcpmon.metrics");
     private static final Pattern SAFE_HOSTNAME = Pattern.compile("^[a-zA-Z0-9.\\-_:\\[\\]%*]+$");
@@ -70,6 +76,11 @@ public final class ControlPlaneServer implements AutoCloseable {
     private static final String AUTH_COOKIE_NAME = "tcpmon_auth";
     private static final int MAX_JSON_BODY_BYTES = 256 * 1024;
     private static final int MAX_REPLAY_PAYLOAD_BYTES = 1024 * 1024;
+    static final int MAX_IMPORT_BODY_BYTES = 50 * 1024 * 1024;
+    private static final String WS_FRAMES_SUFFIX = "/ws-frames";
+    private static final int DEFAULT_WS_FRAMES_LIMIT = 200;
+    private static final int MAX_WS_FRAMES_LIMIT = 1000;
+    private static final String INVALID_TIME_RANGE_MESSAGE = "from and to must be ISO-8601 instants, e.g. 2026-12-17T10:00:00Z";
     private static final int MAX_SSE_CLIENTS = 32;
     private static final int HTTP_EXECUTOR_THREADS = Math.max(4, Math.min(16, Runtime.getRuntime().availableProcessors() * 2));
     private static final int HTTP_EXECUTOR_QUEUE_CAPACITY = 256;
@@ -80,6 +91,11 @@ public final class ControlPlaneServer implements AutoCloseable {
     private final RouteRegistry registry;
     private final TcpMonProxy proxy;
     private final UiConfig config;
+    private final HeaderRedactor headerRedactor;
+    private final MetricsRenderer metricsRenderer = new MetricsRenderer();
+    private int maxImportBodyBytes = MAX_IMPORT_BODY_BYTES;
+    private final java.time.Clock clock;
+    private volatile Instant startedAt;
     private final SessionStore sessionStore;
     private final ReplayService replayService;
     private final OverviewAggregator overviewAggregator;
@@ -97,10 +113,16 @@ public final class ControlPlaneServer implements AutoCloseable {
     private HttpServer server;
 
     public ControlPlaneServer(ProxyConfig proxyConfig, RouteRegistry registry, TcpMonProxy proxy, SessionStore sessionStore, ReplayService replayService) {
+        this(proxyConfig, registry, proxy, sessionStore, replayService, java.time.Clock.systemUTC());
+    }
+
+    ControlPlaneServer(ProxyConfig proxyConfig, RouteRegistry registry, TcpMonProxy proxy, SessionStore sessionStore, ReplayService replayService, java.time.Clock clock) {
+        this.clock = clock;
         this.proxyConfig = proxyConfig;
         this.registry = registry;
         this.proxy = proxy;
         this.config = proxyConfig.ui();
+        this.headerRedactor = new HeaderRedactor(config.redactHeaders());
         this.overviewAggregator = new OverviewAggregator(sessionStore);
         this.sessionStore = sessionStore;
         this.replayService = replayService;
@@ -119,22 +141,28 @@ public final class ControlPlaneServer implements AutoCloseable {
         } else {
             server = HttpServer.create(address, 0);
         }
+        server.createContext("/api/health", this::handleHealth);
         server.createContext("/assets/", this::handleAsset);
         server.createContext("/", this::handleRoot);
-        server.createContext("/api/events", this::handleEvents);
-        server.createContext("/api/sessions", this::handleSessions);
-        server.createContext("/api/requests", this::handleRequests);
-        server.createContext("/api/request-facets", this::handleRequestFacets);
-        server.createContext("/api/overview", this::handleOverview);
-        server.createContext("/api/pending/", this::handlePending);
-        server.createContext("/api/replay", this::handleReplay);
-        server.createContext("/api/config", this::handleConfig);
-        server.createContext("/api/runtime", this::handleRuntime);
-        server.createContext("/api/routes", this::handleRoutes);
-        server.createContext("/api/auth/session", this::handleAuthSession);
+        com.sun.net.httpserver.Filter originCheck = originCheckFilter();
+        server.createContext("/api/events", this::handleEvents).getFilters().add(originCheck);
+        server.createContext("/api/sessions", this::handleSessions).getFilters().add(originCheck);
+        server.createContext("/api/requests", this::handleRequests).getFilters().add(originCheck);
+        server.createContext("/api/request-facets", this::handleRequestFacets).getFilters().add(originCheck);
+        server.createContext("/api/overview", this::handleOverview).getFilters().add(originCheck);
+        server.createContext("/api/pending/", this::handlePending).getFilters().add(originCheck);
+        server.createContext("/api/replay", this::handleReplay).getFilters().add(originCheck);
+        server.createContext("/api/config", this::handleConfig).getFilters().add(originCheck);
+        server.createContext("/api/runtime", this::handleRuntime).getFilters().add(originCheck);
+        server.createContext("/api/metrics", this::handleMetrics).getFilters().add(originCheck);
+        server.createContext("/api/export", this::handleExport).getFilters().add(originCheck);
+        server.createContext("/api/import", this::handleImport).getFilters().add(originCheck);
+        server.createContext("/api/routes", this::handleRoutes).getFilters().add(originCheck);
+        server.createContext("/api/auth/session", this::handleAuthSession).getFilters().add(originCheck);
         server.setExecutor(httpExecutor);
         sessionStore.addChangeListener(changeListener);
         server.start();
+        startedAt = clock.instant();
         log.info("Control plane started on {}:{} tlsEnabled={} authEnabled={}",
                 config.host(), config.port(), config.tlsMaterial() != null,
                 config.apiToken() != null && !config.apiToken().isBlank());
@@ -208,6 +236,10 @@ public final class ControlPlaneServer implements AutoCloseable {
 
         if ("GET".equalsIgnoreCase(exchange.getRequestMethod()) && path.startsWith("/api/sessions/")) {
             String remainder = path.substring("/api/sessions/".length());
+            if (remainder.endsWith(WS_FRAMES_SUFFIX)) {
+                handleWebSocketFrames(exchange, remainder.substring(0, remainder.length() - WS_FRAMES_SUFFIX.length()));
+                return;
+            }
             int exchangesMarker = remainder.indexOf("/exchanges/");
             if (exchangesMarker >= 0 && remainder.endsWith("/body")) {
                 String sessionId = remainder.substring(0, exchangesMarker);
@@ -233,12 +265,22 @@ public final class ControlPlaneServer implements AutoCloseable {
                     sendJson(exchange, 404, Map.of("error", "exchange not found"));
                     return;
                 }
-                Map<String, Object> msg = messages.get(exchangeIndex);
+                Map<String, Object> msg = headerRedactor.redactMessage(messages.get(exchangeIndex), true);
                 Map<String, Object> decoded = msg.get("decoded") instanceof Map<?, ?> d
                         ? (Map<String, Object>) d : Map.of();
-                sendJson(exchange, 200, Map.of(
-                        "bodyText", decoded.getOrDefault("bodyText", ""),
-                        "bodyTruncated", false));
+                byte[] bodyBytes = msg.get("base64") instanceof String encoded
+                        ? PayloadInspector.bodyBytes(Base64.getDecoder().decode(encoded))
+                        : new byte[0];
+                // maxBytes limits only the bytes for the hex view; bodyText stays complete.
+                int maxBytes = parseIntParam(params.getOrDefault("maxBytes", String.valueOf(bodyBytes.length)),
+                        bodyBytes.length, 0, Integer.MAX_VALUE);
+                byte[] returnedBytes = bodyBytes.length > maxBytes ? java.util.Arrays.copyOf(bodyBytes, maxBytes) : bodyBytes;
+                Map<String, Object> bodyPayload = new LinkedHashMap<>();
+                bodyPayload.put("bodyText", decoded.getOrDefault("bodyText", ""));
+                bodyPayload.put("bodyTruncated", false);
+                bodyPayload.put("bodyBase64", Base64.getEncoder().encodeToString(returnedBytes));
+                bodyPayload.put("bodyByteLength", bodyBytes.length);
+                sendJson(exchange, 200, bodyPayload);
                 return;
             }
             String sessionId = remainder;
@@ -271,6 +313,33 @@ public final class ControlPlaneServer implements AutoCloseable {
         sendJson(exchange, 405, Map.of("error", "method not allowed"));
     }
 
+    /** {@code GET /api/sessions/{id}/ws-frames?afterSeq=&limit=}: frames in order, {@code limit} up to 1000. */
+    private void handleWebSocketFrames(HttpExchange exchange, String sessionId) throws IOException {
+        Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+        Long afterSeq = null;
+        String afterSeqParam = params.get("afterSeq");
+        if (afterSeqParam != null && !afterSeqParam.isBlank()) {
+            try {
+                afterSeq = Long.parseLong(afterSeqParam);
+            } catch (NumberFormatException ignored) {
+                sendJson(exchange, 400, Map.of("error", "afterSeq must be a frame sequence number"));
+                return;
+            }
+        }
+        int limit = parseIntParam(params.getOrDefault("limit", String.valueOf(DEFAULT_WS_FRAMES_LIMIT)),
+                DEFAULT_WS_FRAMES_LIMIT, 1, MAX_WS_FRAMES_LIMIT);
+        List<com.cafeina.tcpmon.session.StoredWebSocketFrame> frames;
+        try {
+            frames = sessionStore.listWebSocketFrames(sessionId, limit + 1, afterSeq);
+        } catch (IllegalArgumentException exception) {
+            sendJson(exchange, 404, Map.of("error", "session not found"));
+            return;
+        }
+        boolean hasMore = frames.size() > limit;
+        List<WebSocketFrameView> views = frames.stream().limit(limit).map(WebSocketFrameView::from).toList();
+        sendJson(exchange, 200, new WebSocketFramesPage(views, hasMore));
+    }
+
     private void handleRequests(HttpExchange exchange) throws IOException {
         if (!requireAuth(exchange)) return;
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -284,8 +353,17 @@ public final class ControlPlaneServer implements AutoCloseable {
         String method = params.getOrDefault("method", null);
         String statusCode = params.getOrDefault("statusCode", null);
         String q = params.getOrDefault("q", null);
+        Instant from;
+        Instant to;
+        try {
+            from = parseInstantParam(params.get("from"));
+            to = parseInstantParam(params.get("to"));
+        } catch (java.time.format.DateTimeParseException exception) {
+            sendJson(exchange, 400, Map.of("error", INVALID_TIME_RANGE_MESSAGE));
+            return;
+        }
         long t0 = System.currentTimeMillis();
-        Map<String, Object> result = sessionStore.listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q);
+        Map<String, Object> result = sessionStore.listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q, from, to);
         long t1 = System.currentTimeMillis();
         if (metricsLog.isInfoEnabled()) {
             Object rows = result.get("requests");
@@ -304,7 +382,12 @@ public final class ControlPlaneServer implements AutoCloseable {
         }
         Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
         String routeId = params.getOrDefault("routeId", "").trim();
-        sendJson(exchange, 200, sessionStore.requestFacets(routeId));
+        try {
+            sendJson(exchange, 200, sessionStore.requestFacets(routeId,
+                    parseInstantParam(params.get("from")), parseInstantParam(params.get("to"))));
+        } catch (java.time.format.DateTimeParseException exception) {
+            sendJson(exchange, 400, Map.of("error", INVALID_TIME_RANGE_MESSAGE));
+        }
     }
 
     private void handleOverview(HttpExchange exchange) throws IOException {
@@ -398,6 +481,12 @@ public final class ControlPlaneServer implements AutoCloseable {
             } else if (body.hasNonNull("content")) {
                 replacement = decodePayload(body.path("encoding").asText("utf8"), body.path("content").asText(""));
             }
+            if (replacement != null) {
+                byte[] edited = replacement;
+                replacement = sessionStore.findPending(pendingId)
+                        .map(pending -> headerRedactor.restore(edited, pending.originalBytes()))
+                        .orElse(edited);
+            }
             enforcePayloadLimit(replacement);
             boolean released = sessionStore.releasePending(pendingId, replacement);
             if (!released) {
@@ -441,7 +530,8 @@ public final class ControlPlaneServer implements AutoCloseable {
                     sendJson(exchange, 400, Map.of("error", "routeId is required when replaying edited HTTP payloads"));
                     return;
                 }
-                byte[] payload = HttpMessageEditor.buildHttpMessage(body.path("http"));
+                byte[] payload = restoreFromReplaySource(
+                        HttpMessageEditor.buildHttpMessage(body.path("http")), body.path("source"));
                 enforcePayloadLimit(payload);
                 Map<String, Object> result = replayService.replay(payload, routeId, destination, targetId);
                 sendJson(exchange, 200, result);
@@ -529,6 +619,26 @@ public final class ControlPlaneServer implements AutoCloseable {
         sendJson(exchange, 200, buildConfigPayload());
     }
 
+    /** Liveness probe for Docker and orchestrators. Unauthenticated on purpose: it exposes no traffic data. */
+    private void handleHealth(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", "UP");
+        payload.put("version", applicationVersion());
+        payload.put("uptimeSeconds", startedAt == null ? 0
+                : Math.max(0, java.time.Duration.between(startedAt, clock.instant()).toSeconds()));
+        sendJson(exchange, 200, payload);
+    }
+
+    /** Version from the jar manifest ({@code Implementation-Version}); {@code dev} when running from classes. */
+    static String applicationVersion() {
+        String version = ControlPlaneServer.class.getPackage().getImplementationVersion();
+        return version == null || version.isBlank() ? "dev" : version;
+    }
+
     private void handleRuntime(HttpExchange exchange) throws IOException {
         if (!requireAuth(exchange)) return;
         if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
@@ -536,6 +646,101 @@ public final class ControlPlaneServer implements AutoCloseable {
             return;
         }
         sendJson(exchange, 200, buildRuntimePayload());
+    }
+
+    /** Lowers the import body cap so tests can exercise it without sending 50 MB. */
+    void maxImportBodyBytes(int maxBytes) {
+        this.maxImportBodyBytes = maxBytes;
+    }
+
+    private void handleExport(HttpExchange exchange) throws IOException {
+        if (!requireAuth(exchange)) return;
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+        Instant from;
+        Instant to;
+        try {
+            from = parseInstantParam(params.get("from"));
+            to = parseInstantParam(params.get("to"));
+        } catch (java.time.format.DateTimeParseException exception) {
+            sendJson(exchange, 400, Map.of("error", INVALID_TIME_RANGE_MESSAGE));
+            return;
+        }
+        String routeId = params.get("routeId");
+        ExportBundle bundle = sessionStore.exportSessions(routeId == null || routeId.isBlank() ? null : routeId, from, to);
+        if (!"true".equalsIgnoreCase(params.get("includeSecrets"))) {
+            bundle = redactBundle(bundle);
+        }
+        String fileName = "tcpmon-export-" + java.time.LocalDate.ofInstant(clock.instant(), java.time.ZoneOffset.UTC) + ".json";
+        exchange.getResponseHeaders().set("Content-Disposition", "attachment; filename=\"" + fileName + "\"");
+        sendJson(exchange, 200, bundle);
+    }
+
+    private static Instant parseInstantParam(String value) {
+        return value == null || value.isBlank() ? null : Instant.parse(value.trim());
+    }
+
+    /** Applies header redaction to every payload so exported files do not carry credentials by default. */
+    private ExportBundle redactBundle(ExportBundle bundle) {
+        List<ExportBundle.ExportedSession> sessions = new ArrayList<>();
+        for (ExportBundle.ExportedSession session : bundle.sessions()) {
+            List<ExportBundle.ExportedEvent> events = new ArrayList<>();
+            for (ExportBundle.ExportedEvent event : session.events()) {
+                if (event.payloadBase64() == null) {
+                    events.add(event);
+                } else {
+                    events.add(event.withPayload(headerRedactor.redact(Base64.getDecoder().decode(event.payloadBase64()))));
+                }
+            }
+            sessions.add(new ExportBundle.ExportedSession(session.session(), events));
+        }
+        return new ExportBundle(bundle.format(), bundle.exportedAt(), sessions);
+    }
+
+    private void handleImport(HttpExchange exchange) throws IOException {
+        if (!requireAuth(exchange)) return;
+        if (!"POST".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        try {
+            byte[] body = readRequestBody(exchange, maxImportBodyBytes);
+            ExportBundle bundle;
+            try {
+                bundle = objectMapper.readValue(body, ExportBundle.class);
+            } catch (com.fasterxml.jackson.core.JsonProcessingException exception) {
+                sendJson(exchange, 400, Map.of("error", "invalid export bundle: " + exception.getOriginalMessage()));
+                return;
+            }
+            ImportResult result = sessionStore.importSessions(bundle);
+            sendJson(exchange, 200, result);
+        } catch (RequestTooLargeException exception) {
+            sendJson(exchange, 413, Map.of("error", exception.getMessage()));
+        } catch (IllegalArgumentException exception) {
+            sendJson(exchange, 400, Map.of("error", exception.getMessage()));
+        }
+    }
+
+    private void handleMetrics(HttpExchange exchange) throws IOException {
+        if (!requireAuth(exchange)) return;
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        send(exchange, 200, MetricsRenderer.CONTENT_TYPE, metricsRenderer.render(buildMetricsSnapshot()));
+    }
+
+    private MetricsSnapshot buildMetricsSnapshot() {
+        List<String> routeIds = registry.routes().stream().map(route -> route.id()).toList();
+        if (proxy == null) {
+            return MetricsSnapshot.empty(routeIds, sessionStore.pendingCount(), sessionStore.countSessions());
+        }
+        var metrics = proxy.metrics();
+        return new MetricsSnapshot(routeIds, metrics.activeConnections(), metrics.totalConnections(),
+                metrics.bytes(), metrics.exchanges(), sessionStore.pendingCount(), sessionStore.countSessions());
     }
 
     private void handleRoutes(HttpExchange exchange) throws IOException {
@@ -572,7 +777,7 @@ public final class ControlPlaneServer implements AutoCloseable {
                     sendJson(exchange, 400, Map.of("error", "API token auth is not enabled"));
                     return;
                 }
-                if (!configuredToken.equals(submittedToken)) {
+                if (!tokensMatch(configuredToken, submittedToken)) {
                     sendJson(exchange, 401, Map.of("error", "Unauthorized"));
                     return;
                 }
@@ -1010,7 +1215,28 @@ public final class ControlPlaneServer implements AutoCloseable {
             routes.add(buildRoutePayload(route));
         }
         result.put("routes", routes);
+        result.put("retention", buildRetentionPayload());
+        result.put("capture", buildCapturePayload());
         return result;
+    }
+
+    private Map<String, Object> buildProxyLimitsPayload() {
+        com.cafeina.tcpmon.ProxyLimitsConfig limits = proxyConfig.limits();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("idleTimeout", com.cafeina.tcpmon.RetentionConfig.formatDuration(limits.idleTimeout()));
+        payload.put("connectTimeout", com.cafeina.tcpmon.RetentionConfig.formatDuration(limits.connectTimeout()));
+        payload.put("maxConnections", limits.maxConnections());
+        payload.put("activeConnections", proxy == null ? null : proxy.activeConnections());
+        payload.put("rejectedConnections", proxy == null ? null : proxy.rejectedConnections());
+        return payload;
+    }
+
+    private Map<String, Object> buildCapturePayload() {
+        Long maxBytes = proxyConfig.capture().maxBytesPerSession();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("maxBytesPerSession", maxBytes);
+        payload.put("maxBytesPerSessionLabel", com.cafeina.tcpmon.CaptureConfig.formatSize(maxBytes));
+        return payload;
     }
 
     private Map<String, Object> buildRuntimePayload() {
@@ -1025,6 +1251,21 @@ public final class ControlPlaneServer implements AutoCloseable {
         payload.put("liveUpdateClients", sseClients.size());
         payload.put("liveUpdateClientLimit", MAX_SSE_CLIENTS);
         payload.put("sessionsDir", proxyConfig.sessionsDir().toAbsolutePath().toString());
+        payload.put("retention", buildRetentionPayload());
+        payload.put("capture", buildCapturePayload());
+        payload.put("proxyLimits", buildProxyLimitsPayload());
+        return payload;
+    }
+
+    private Map<String, Object> buildRetentionPayload() {
+        com.cafeina.tcpmon.RetentionConfig retention = proxyConfig.retention();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("enabled", retention.enabled());
+        payload.put("maxAge", com.cafeina.tcpmon.RetentionConfig.formatDuration(retention.maxAge()));
+        payload.put("maxSessions", retention.maxSessions());
+        var lastPrune = sessionStore.lastPrune();
+        payload.put("lastPrunedAt", lastPrune.map(com.cafeina.tcpmon.session.PruneResult::prunedAt).orElse(null));
+        payload.put("lastPrunedCount", lastPrune.map(com.cafeina.tcpmon.session.PruneResult::count).orElse(null));
         return payload;
     }
 
@@ -1165,16 +1406,70 @@ public final class ControlPlaneServer implements AutoCloseable {
             return true;
         }
         String authHeader = exchange.getRequestHeaders().getFirst("Authorization");
-        if (authHeader != null && authHeader.equals("Bearer " + token)) {
+        if (authHeader != null && authHeader.startsWith("Bearer ")
+                && tokensMatch(token, authHeader.substring("Bearer ".length()))) {
             return true;
         }
         String cookieHeader = exchange.getRequestHeaders().getFirst("Cookie");
         String cookieToken = readCookie(cookieHeader, AUTH_COOKIE_NAME);
-        if (token.equals(cookieToken)) {
+        if (tokensMatch(token, cookieToken)) {
             return true;
         }
         sendJson(exchange, 401, Map.of("error", "Unauthorized"));
         return false;
+    }
+
+    private com.sun.net.httpserver.Filter originCheckFilter() {
+        boolean tls = config.tlsMaterial() != null;
+        return new com.sun.net.httpserver.Filter() {
+            @Override
+            public void doFilter(HttpExchange exchange, Chain chain) throws IOException {
+                if (isCrossOriginMutation(
+                        exchange.getRequestMethod(),
+                        exchange.getRequestHeaders().getFirst("Origin"),
+                        exchange.getRequestHeaders().getFirst("Host"),
+                        tls)) {
+                    log.warn("Rejected cross-origin {} {} origin={}", exchange.getRequestMethod(),
+                            exchange.getRequestURI().getPath(), exchange.getRequestHeaders().getFirst("Origin"));
+                    sendJson(exchange, 403, Map.of("error", "Cross-origin request rejected"));
+                    return;
+                }
+                chain.doFilter(exchange);
+            }
+
+            @Override
+            public String description() {
+                return "Rejects mutating requests whose Origin differs from the control plane origin";
+            }
+        };
+    }
+
+    /**
+     * Returns true for state-changing requests sent by a browser page served from another origin.
+     * Requests without an Origin header (curl, scripts) are allowed: they are not CSRF vectors.
+     */
+    static boolean isCrossOriginMutation(String method, String origin, String host, boolean tls) {
+        if (method == null || !MUTATING_METHODS.contains(method.toUpperCase(java.util.Locale.ROOT))) {
+            return false;
+        }
+        if (origin == null || origin.isBlank()) {
+            return false;
+        }
+        if (host == null || host.isBlank()) {
+            return true;
+        }
+        String expected = (tls ? "https://" : "http://") + host.trim();
+        return !expected.equalsIgnoreCase(origin.trim());
+    }
+
+    /** Compares tokens in constant time so response timing does not leak how many leading bytes match. */
+    static boolean tokensMatch(String expected, String provided) {
+        if (expected == null || provided == null) {
+            return false;
+        }
+        return java.security.MessageDigest.isEqual(
+                expected.getBytes(StandardCharsets.UTF_8),
+                provided.getBytes(StandardCharsets.UTF_8));
     }
 
     static String readCookie(String header, String name) {
@@ -1241,8 +1536,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         exchange.getResponseHeaders().set("Cache-Control", "no-store");
         exchange.getResponseHeaders().set("Referrer-Policy", "no-referrer");
         exchange.getResponseHeaders().set("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
-        exchange.getResponseHeaders().set("Content-Security-Policy",
-                "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+        exchange.getResponseHeaders().set("Content-Security-Policy", CONTENT_SECURITY_POLICY);
         if (useGzip) {
             exchange.getResponseHeaders().set("Content-Encoding", "gzip");
             exchange.getResponseHeaders().set("Vary", "Accept-Encoding");
@@ -1322,14 +1616,18 @@ public final class ControlPlaneServer implements AutoCloseable {
         for (Object rawEvent : rawEvents) {
             if (rawEvent instanceof SessionEvent event) {
                 typedEvents.add(event);
-                Map<String, Object> inspected = PayloadInspector.inspect(event);
+                Map<String, Object> inspected = PayloadInspector.inspect(headerRedactor.redact(event));
                 events.add(inspected);
             } else {
                 events.add(rawEvent);
             }
         }
-        List<Map<String, Object>> requests = SessionPayloadAggregator.aggregateMessages(typedEvents, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET);
-        List<Map<String, Object>> responses = SessionPayloadAggregator.aggregateMessages(typedEvents, com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT);
+        // Aggregate from the original bytes, then redact whole messages so header lines split across
+        // TCP chunks are still masked.
+        List<Map<String, Object>> requests = headerRedactor.redactMessages(SessionPayloadAggregator.aggregateMessages(
+                typedEvents, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET), false);
+        List<Map<String, Object>> responses = headerRedactor.redactMessages(SessionPayloadAggregator.aggregateMessages(
+                typedEvents, com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT), false);
         List<Map<String, Object>> exchanges = new ArrayList<>();
         int max = Math.max(requests.size(), responses.size());
         for (int index = 0; index < max; index++) {
@@ -1346,6 +1644,26 @@ public final class ControlPlaneServer implements AutoCloseable {
         enriched.put("latestRequest", requests.isEmpty() ? null : stripPayloadBase64(requests.getLast()));
         enriched.put("latestResponse", responses.isEmpty() ? null : stripPayloadBase64(responses.getLast()));
         return enriched;
+    }
+
+    /**
+     * Edited replays come from a redacted view. When the client names the exchange it started from, put the
+     * original values back for headers that still carry the redaction placeholder.
+     */
+    private byte[] restoreFromReplaySource(byte[] edited, JsonNode source) {
+        if (source == null || !source.hasNonNull("sessionId") || !source.hasNonNull("exchangeIndex")) {
+            return edited;
+        }
+        int exchangeIndex = source.path("exchangeIndex").asInt(-1);
+        List<SessionEvent> events = sessionStore.listPayloadEventsForDirection(
+                source.path("sessionId").asText(), com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET);
+        List<Map<String, Object>> messages = SessionPayloadAggregator.aggregateMessages(
+                events, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET, true);
+        if (exchangeIndex < 0 || exchangeIndex >= messages.size()
+                || !(messages.get(exchangeIndex).get("base64") instanceof String base64)) {
+            return edited;
+        }
+        return headerRedactor.restore(edited, Base64.getDecoder().decode(base64));
     }
 
     private static Map<String, Object> stripPayloadBase64(Map<String, Object> payload) {

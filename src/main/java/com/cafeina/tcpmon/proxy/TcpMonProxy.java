@@ -15,12 +15,15 @@ import io.netty.channel.nio.NioEventLoopGroup;
 import io.netty.channel.socket.SocketChannel;
 import io.netty.channel.socket.nio.NioServerSocketChannel;
 import io.netty.handler.ssl.SslContext;
+import io.netty.handler.timeout.IdleStateHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 
 public final class TcpMonProxy implements AutoCloseable {
     private static final Logger log = LoggerFactory.getLogger(TcpMonProxy.class);
@@ -31,6 +34,9 @@ public final class TcpMonProxy implements AutoCloseable {
     private final EventLoopGroup workerGroup = new NioEventLoopGroup();
     private final Map<String, Channel> channelsByRouteId = new ConcurrentHashMap<>();
     private final Map<String, Map<String, SslContext>> outboundTlsByRouteId = new ConcurrentHashMap<>();
+    private final AtomicInteger activeConnections = new AtomicInteger();
+    private final AtomicLong rejectedConnections = new AtomicLong();
+    private final ProxyMetrics metrics = new ProxyMetrics();
 
     public TcpMonProxy(ProxyConfig config, RouteRegistry registry, SessionStore sessionStore) {
         this.config = config;
@@ -67,6 +73,13 @@ public final class TcpMonProxy implements AutoCloseable {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel channel) {
+                        if (!admitConnection(channel, route.id())) {
+                            return;
+                        }
+                        if (config.limits().idleTimeout() != null) {
+                            channel.pipeline().addLast("idle", new IdleStateHandler(
+                                    0, 0, config.limits().idleTimeout().toMillis(), TimeUnit.MILLISECONDS));
+                        }
                         if (inboundTlsContext != null) {
                             channel.pipeline().addLast("ssl", inboundTlsContext.newHandler(channel.alloc()));
                         }
@@ -75,7 +88,7 @@ public final class TcpMonProxy implements AutoCloseable {
                         SslContext outboundTlsContext = activeTarget.transportMode() == TransportMode.TLS
                                 ? targetTlsContexts.get(activeTarget.id())
                                 : null;
-                        channel.pipeline().addLast("frontend", new FrontendHandler(config, activeRoute, registry, sessionStore, outboundTlsContext));
+                        channel.pipeline().addLast("frontend", new FrontendHandler(config, activeRoute, registry, sessionStore, outboundTlsContext, metrics));
                     }
                 });
 
@@ -83,6 +96,41 @@ public final class TcpMonProxy implements AutoCloseable {
         channelsByRouteId.put(route.id(), channel);
         outboundTlsByRouteId.put(route.id(), targetTlsContexts);
         log.info("Bound route {} on {}:{}", route.id(), route.listener().host(), route.listener().port());
+    }
+
+    /**
+     * Enforces {@code maxConnections}. Rejected connections are closed immediately and only counted and logged:
+     * creating a session for each would let a connection flood fill the session store.
+     */
+    private boolean admitConnection(SocketChannel channel, String routeId) {
+        Integer limit = config.limits().maxConnections();
+        int active = activeConnections.incrementAndGet();
+        if (limit != null && active > limit) {
+            activeConnections.decrementAndGet();
+            long rejected = rejectedConnections.incrementAndGet();
+            log.warn("Rejected connection from {}: connection limit reached limit={} rejectedTotal={}",
+                    channel.remoteAddress(), limit, rejected);
+            channel.close();
+            return false;
+        }
+        metrics.connectionOpened(routeId);
+        channel.closeFuture().addListener(future -> {
+            activeConnections.decrementAndGet();
+            metrics.connectionClosed(routeId);
+        });
+        return true;
+    }
+
+    public ProxyMetrics metrics() {
+        return metrics;
+    }
+
+    public int activeConnections() {
+        return activeConnections.get();
+    }
+
+    public long rejectedConnections() {
+        return rejectedConnections.get();
     }
 
     public void unbindRoute(String routeId) {

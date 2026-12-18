@@ -116,7 +116,8 @@ function renderApp(options = {}) {
   const hasFilters = Boolean(
     getState('requestSearchValue') ||
     getState('requestMethodFilterValue') ||
-    getState('requestStatusCodeFilterValue')
+    getState('requestStatusCodeFilterValue') ||
+    isTimeRangeActive()
   );
   const workspaceShowsEmptyState = !requestRowsForActiveRoute().length && !hasFilters;
   renderDetailEmpty(workspaceShowsEmptyState ? '' : settings.detailEmptyMessage);
@@ -328,6 +329,16 @@ function bindUiEvents() {
   const bodyViewModalCloseBtn = document.getElementById('body-view-modal-close-btn');
   if (bodyViewModalCloseBtn) bodyViewModalCloseBtn.addEventListener('click', () => closeBodyViewModal());
 
+  const compareModal = document.getElementById('compare-modal');
+  if (compareModal) {
+    compareModal.addEventListener('click', event => {
+      if (event.target === compareModal) {
+        closeCompareModal();
+      }
+    });
+  }
+  document.getElementById('compare-modal-close-btn')?.addEventListener('click', () => closeCompareModal());
+
   const replayEditModal = document.getElementById('replay-edit-modal');
   if (replayEditModal) {
     replayEditModal.addEventListener('click', event => {
@@ -399,6 +410,15 @@ function bindUiEvents() {
 
   const importHarBtn = document.getElementById('import-har-btn');
   if (importHarBtn) importHarBtn.addEventListener('click', () => openHarImportPicker());
+
+  const exportSessionsBtn = document.getElementById('export-sessions-btn');
+  if (exportSessionsBtn) exportSessionsBtn.addEventListener('click', () => exportSessions());
+
+  const importSessionsBtn = document.getElementById('import-sessions-btn');
+  if (importSessionsBtn) importSessionsBtn.addEventListener('click', () => openSessionImportPicker());
+
+  const sessionImportFileInput = document.getElementById('session-import-file-input');
+  if (sessionImportFileInput) sessionImportFileInput.addEventListener('change', event => handleSessionImportFileSelected(event));
 
   const harImportFileInput = document.getElementById('har-import-file-input');
   if (harImportFileInput) harImportFileInput.addEventListener('change', event => handleHarFileSelected(event));
@@ -619,7 +639,30 @@ function bindUiEvents() {
         renderConfigButton();
         break;
       case 'select-session':
+        if (event.metaKey || event.ctrlKey) {
+          toggleCompareSelection(compareItemFromRowElement(actionEl));
+          renderRequestTable();
+          break;
+        }
         await selectRequestRowAndKeepFocus(actionEl);
+        break;
+      case 'select-detail-tab':
+        selectDetailTab(actionEl.dataset.detailTab);
+        break;
+      case 'select-ws-frame':
+        selectWebSocketFrame(actionEl.dataset.seq);
+        break;
+      case 'filter-ws-frames':
+        setWebSocketFrameFilter(actionEl.dataset.filter);
+        break;
+      case 'load-more-ws-frames':
+        await loadWebSocketFrames(getState('webSocketFrames').sessionId);
+        break;
+      case 'open-compare-modal':
+        await openCompareModal();
+        break;
+      case 'compare-tab':
+        selectCompareTab(actionEl.dataset.compareTab);
         break;
       case 'change-request-page':
         await changeRequestPage(Number(actionEl.dataset.delta || 0));
@@ -697,6 +740,9 @@ function bindUiEvents() {
         break;
       case 'clear-request-filters':
         await clearRequestFilters();
+        break;
+      case 'export-filtered-har':
+        await exportFilteredHar();
         break;
       case 'exit-search-all-routes':
         await toggleSearchAllRoutes(false);
@@ -814,6 +860,8 @@ function bindUiEvents() {
           closeConfirmModal();
         } else if (modal.id === 'body-view-modal') {
           closeBodyViewModal();
+        } else if (modal.id === 'compare-modal') {
+          closeCompareModal();
         } else if (modal.id === 'replay-edit-modal') {
           requestCloseReplayEditModal();
         } else if (modal.id === 'request-builder-modal') {
@@ -875,6 +923,19 @@ function bindUiEvents() {
     }
     if (event.target.id === 'request-density') {
       setTableDensity(event.target.value);
+      return;
+    }
+    if (event.target.id === 'request-time-range') {
+      selectRequestTimeRangePreset(event.target.value);
+      resetRequestPageAndRender();
+      return;
+    }
+    if (event.target.id === 'request-time-from' || event.target.id === 'request-time-to') {
+      updateCustomTimeRange(
+        document.getElementById('request-time-from')?.value,
+        document.getElementById('request-time-to')?.value
+      );
+      resetRequestPageAndRender();
       return;
     }
     if (event.target.id === 'request-method-filter' || event.target.id === 'request-status-code-filter' || event.target.id === 'request-page-size') {
@@ -971,6 +1032,15 @@ async function connectEventStream() {
   nextEventSource.addEventListener('session-closed', handleSessionChange);
   nextEventSource.addEventListener('pending-released', handleSessionChange);
   nextEventSource.addEventListener('pending-dropped', handleSessionChange);
+  nextEventSource.addEventListener('sessions-pruned', handleSessionChange);
+  nextEventSource.addEventListener('sessions-imported', handleSessionChange);
+  nextEventSource.addEventListener('ws-frame', event => {
+    try {
+      handleWebSocketFrameEvent(JSON.parse(event.data || '{}').sessionId);
+    } catch (_) {
+      // Ignore malformed events; the next frame or a manual refresh catches up.
+    }
+  });
 }
 
 async function handleSessionChange(event) {
@@ -982,6 +1052,13 @@ async function handleSessionChange(event) {
   }
   if (getState('activeView') === 'overview') {
     scheduleOverviewRefresh();
+    return;
+  }
+  if (payload.type === 'sessions-pruned' || payload.type === 'sessions-imported') {
+    // Retention removed old sessions or an import added new ones: refresh lists.
+    // The active session is never pruned while open.
+    scheduleListRefresh();
+    scheduleRequestTableRefresh();
     return;
   }
   const activeSession = getState('activeSession');
@@ -1191,11 +1268,7 @@ async function initApp() {
 }
 
 async function clearRequestFilters() {
-  patchState({
-    requestSearchValue: '',
-    requestMethodFilterValue: '',
-    requestStatusCodeFilterValue: ''
-  });
+  resetRequestFilterState();
   const activeRoute = getState('activeRoute');
   const searchAllRoutes = getState('searchAllRoutes');
   if (!activeRoute && !searchAllRoutes) return;
@@ -1212,6 +1285,7 @@ initializeTheme();
 initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
+initializeRequestTimeRange();
 initializePayloadLayout();
 initializeBodyWrap();
 initializeStaticButtonIcons();

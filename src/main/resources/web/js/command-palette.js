@@ -39,6 +39,24 @@ function buildPaletteCommands(state = {}) {
       run: () => document.getElementById('har-import-file-input')?.click()
     },
     {
+      id: 'export-sessions',
+      label: 'Export sessions',
+      hint: 'Sessions',
+      run: () => exportSessions()
+    },
+    {
+      id: 'import-sessions',
+      label: 'Import sessions',
+      hint: 'Sessions',
+      run: () => openSessionImportPicker()
+    },
+    {
+      id: 'compare-exchanges',
+      label: 'Compare selected exchanges',
+      hint: 'Request',
+      run: () => openCompareModal()
+    },
+    {
       id: 'clear-filters',
       label: 'Clear filters',
       hint: 'Request',

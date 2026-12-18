@@ -553,6 +553,8 @@ button.action-edit {
 .status-pending { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .status-no-response { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
 .status-mocked { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); margin-left: 4px; }
+.status-websocket { background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 25%, transparent); margin-left: 4px; cursor: help; }
+.status-truncated { background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); margin-left: 4px; cursor: help; }
 .latency-neutral { color: var(--text); }
 .latency-warn { color: var(--warn); font-weight: 600; }
 .latency-danger { color: var(--danger); font-weight: 600; }
@@ -651,6 +653,10 @@ button.action-edit {
   border-radius: var(--radius-xs);
   overflow: hidden;
 }
+[data-hidden-on-load] {
+  display: none !important;
+}
+
 .wf-bar {
   position: absolute;
   top: 0;
@@ -1127,6 +1133,9 @@ tr.session-entry:hover {
 tr.session-entry.active {
   background: var(--accent-soft);
 }
+tr.session-entry.compare-selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .payload-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1259,6 +1268,12 @@ tr.session-entry.active {
 .header-value-text {
   min-width: 0;
   flex: 1;
+}
+
+.header-value-redacted {
+  color: var(--text-muted);
+  font-style: italic;
+  cursor: help;
 }
 .header-copy-btn {
   flex: 0 0 auto;
@@ -1602,11 +1617,11 @@ pre {
   background: var(--surface);
 }
 @media (max-width: 1180px) {
-  .layout,
   .payloads-layout-bar {
     display: none;
   }
 
+  .layout,
   .payload-grid {
     grid-template-columns: 1fr;
   }
@@ -2124,7 +2139,8 @@ pre {
   color: var(--text);
   transform: none;
 }
-.segmented-option[aria-pressed="true"] {
+.segmented-option[aria-pressed="true"],
+.segmented-option[aria-selected="true"] {
   background: var(--surface);
   color: var(--text);
   border-color: var(--border);
@@ -2851,6 +2867,27 @@ tr.session-entry:focus-visible {
   box-shadow: var(--elevation-1);
 }
 
+/* Hex dump: the offset column replaces line numbers, and rows never wrap so columns stay aligned. */
+.body-viewer[data-mode="hex"] .body-viewer-scroll {
+  grid-template-columns: minmax(0, 1fr);
+}
+.body-viewer[data-mode="hex"] .body-viewer-gutter {
+  display: none;
+}
+.body-viewer[data-mode="hex"] .body-viewer-code,
+.body-viewer.is-wrapped[data-mode="hex"] .body-viewer-code {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.body-hex-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
 .body-wrap-toggle.active,
 .body-find-toggle.active {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);
@@ -3033,6 +3070,99 @@ mark.body-search-match {
 
 .diff-added {
   color: var(--ok);
+}
+
+.compare-modal-box {
+  width: min(1200px, 100%);
+  max-width: 1200px;
+  height: min(88vh, 960px);
+  max-height: 92vh;
+}
+
+.compare-modal-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.compare-sides {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.compare-side {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.compare-side .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-side-tag {
+  flex: 0 0 auto;
+  min-width: 1.6em;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+.compare-side-a .compare-side-tag {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
+.compare-side-b .compare-side-tag {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+}
+
+.compare-modal-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.compare-section-title {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.compare-empty {
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-2);
+}
+
+.compare-body-diff {
+  margin: 0;
+  padding: var(--space-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--text-xs);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.compare-line {
+  padding: 0 var(--space-3);
+  min-height: 1.4em;
+}
+
+.compare-line-removed {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.compare-line-added {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
 .empty-state {
@@ -3980,4 +4110,96 @@ kbd {
 /* Placeholders are examples, so they must not read like values that are already filled in. */
 .modal-box input::placeholder {
   font-style: italic;
+}
+
+.detail-tabs {
+  margin-bottom: var(--space-3);
+}
+
+.ws-frames {
+  display: grid;
+  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+  gap: var(--space-3);
+  min-height: 360px;
+}
+
+.ws-frames-list {
+  min-width: 0;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ws-frames-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+.ws-frames-table th,
+.ws-frames-table td {
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ws-frames-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ws-frame-row {
+  cursor: pointer;
+}
+
+.ws-frame-row:hover {
+  background: var(--surface-2);
+}
+
+.ws-frame-row.active {
+  background: var(--accent-soft);
+}
+
+.ws-frame-out td:nth-child(2) {
+  color: var(--accent);
+}
+
+.ws-frame-in td:nth-child(2) {
+  color: var(--ok);
+}
+
+.ws-frames-filter {
+  margin: var(--space-2);
+}
+
+.ws-frame-tag {
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+  font-size: 0.85em;
+  cursor: help;
+}
+
+.ws-frames-more {
+  margin: var(--space-2);
+}
+
+.ws-frame-preview {
+  min-width: 0;
+}
+
+.ws-frames-empty {
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 900px) {
+  .ws-frames {
+    grid-template-columns: 1fr;
+  }
 }

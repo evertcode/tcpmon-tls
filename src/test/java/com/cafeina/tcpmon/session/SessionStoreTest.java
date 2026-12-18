@@ -6,6 +6,7 @@ import com.cafeina.tcpmon.ListenerConfig;
 import com.cafeina.tcpmon.RouteConfig;
 import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TransportMode;
+import com.cafeina.tcpmon.WebSocketFrame;
 import com.cafeina.tcpmon.util.JsonSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -30,6 +31,321 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class SessionStoreTest {
     @TempDir
     Path tempDir;
+
+    @Test
+    void prunesClosedSessionsOlderThanMaxAge() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String closed = closedSession(store);
+            String open = store.openSession("default", "client", "listener", "target");
+
+            int removed = store.pruneSessions(java.time.Instant.now().plusSeconds(1), null);
+
+            assertEquals(1, removed);
+            assertNull(store.sessionDetails(closed));
+            assertNotNull(store.sessionDetails(open));
+            assertEquals(1, store.lastPrune().orElseThrow().count());
+        }
+    }
+
+    @Test
+    void keepsSessionsNewerThanMaxAge() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String closed = closedSession(store);
+
+            assertEquals(0, store.pruneSessions(java.time.Instant.now().minusSeconds(3600), null));
+            assertNotNull(store.sessionDetails(closed));
+        }
+    }
+
+    @Test
+    void prunesOldestSessionsBeyondMaxCount() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String oldest = closedSession(store);
+            Thread.sleep(5);
+            String middle = closedSession(store);
+            Thread.sleep(5);
+            String newest = closedSession(store);
+
+            int removed = store.pruneSessions(null, 1);
+
+            assertEquals(2, removed);
+            assertNull(store.sessionDetails(oldest));
+            assertNull(store.sessionDetails(middle));
+            assertNotNull(store.sessionDetails(newest));
+        }
+    }
+
+    @Test
+    void doesNotPruneSessionsWithPendingIntercepts() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String held = closedSession(store);
+            store.addPending(held, Direction.CLIENT_TO_TARGET, "GET / HTTP/1.1\r\n\r\n".getBytes(), bytes -> { });
+
+            assertEquals(0, store.pruneSessions(java.time.Instant.now().plusSeconds(1), 1));
+            assertNotNull(store.sessionDetails(held));
+        }
+    }
+
+    @Test
+    void pruneRemovesEventsAndExchangesInCascade() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = closedSession(store);
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(Direction.CLIENT_TO_TARGET,
+                    WebSocketFrame.OPCODE_TEXT, true, 1, new byte[]{'x'}, java.time.Instant.now()));
+            CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
+            store.addChangeListener(changes::add);
+
+            store.pruneSessions(java.time.Instant.now().plusSeconds(1), null);
+
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+                 Statement statement = connection.createStatement()) {
+                for (String table : List.of("session_events", "session_exchanges", "websocket_frames")) {
+                    try (ResultSet rows = statement.executeQuery(
+                            "select count(*) from " + table + " where session_id = '" + sessionId + "'")) {
+                        assertEquals(0, rows.getInt(1), table);
+                    }
+                }
+            }
+            SessionChangeEvent pruned = changes.stream()
+                    .filter(change -> "sessions-pruned".equals(change.type())).findFirst().orElseThrow();
+            assertEquals("1", pruned.reason());
+        }
+    }
+
+    @Test
+    void migratesSchemaToVersion18() throws Exception {
+        try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            // opening the store runs the migrations
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            try (ResultSet version = statement.executeQuery("pragma user_version")) {
+                assertEquals(18, version.getInt(1));
+            }
+            boolean hasColumn = false;
+            try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
+                while (columns.next()) {
+                    hasColumn |= "capture_truncated".equals(columns.getString("name"));
+                }
+            }
+            assertTrue(hasColumn, "sessions.capture_truncated column");
+            try (ResultSet table = statement.executeQuery(
+                    "select count(*) from sqlite_master where type = 'table' and name = 'websocket_frames'")) {
+                assertEquals(1, table.getInt(1), "websocket_frames table");
+            }
+            try (ResultSet index = statement.executeQuery(
+                    "select count(*) from sqlite_master where type = 'index' and name = 'idx_websocket_frames_session_seq'")) {
+                assertEquals(1, index.getInt(1), "websocket_frames (session_id, seq) index");
+            }
+            java.util.Set<String> frameColumns = new java.util.HashSet<>();
+            try (ResultSet columns = statement.executeQuery("pragma table_info(websocket_frames)")) {
+                while (columns.next()) {
+                    frameColumns.add(columns.getString("name"));
+                }
+            }
+            assertTrue(frameColumns.containsAll(List.of("compressed", "payload_length", "message_opcode", "message", "message_length")),
+                    frameColumns.toString());
+        }
+    }
+
+    @Test
+    void storesAndListsWebSocketFramesInOrder() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
+            store.addChangeListener(changes::add);
+            java.time.Instant now = java.time.Instant.parse("2026-12-18T10:00:00Z");
+
+            StoredWebSocketFrame first = store.recordWebSocketFrame(sessionId, new WebSocketFrame(
+                    Direction.CLIENT_TO_TARGET, WebSocketFrame.OPCODE_TEXT, true, 5, "hello".getBytes(StandardCharsets.UTF_8), now));
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(
+                    Direction.TARGET_TO_CLIENT, WebSocketFrame.OPCODE_BINARY, true, 2, new byte[]{1, 2}, now.plusMillis(5)));
+
+            assertEquals(1, first.seq());
+            List<StoredWebSocketFrame> frames = store.listWebSocketFrames(sessionId, 10, null);
+            assertEquals(List.of(1L, 2L), frames.stream().map(StoredWebSocketFrame::seq).toList());
+            assertEquals("hello", new String(frames.get(0).frame().payload(), StandardCharsets.UTF_8));
+            assertEquals(Direction.TARGET_TO_CLIENT, frames.get(1).frame().direction());
+            assertEquals(now.plusMillis(5), frames.get(1).frame().timestamp());
+            assertEquals(List.of(2L), store.listWebSocketFrames(sessionId, 10, 1L).stream().map(StoredWebSocketFrame::seq).toList());
+            assertEquals(1, store.listWebSocketFrames(sessionId, 1, null).size());
+            assertEquals(List.of("1", "2"), changes.stream()
+                    .filter(change -> "ws-frame".equals(change.type())).map(SessionChangeEvent::reason).toList());
+        }
+    }
+
+    @Test
+    void storesCompressedFlagReassembledMessageAndOriginalSizes() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(8L);
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(Direction.TARGET_TO_CLIENT, WebSocketFrame.OPCODE_CONTINUATION,
+                    true, 3, "def".getBytes(StandardCharsets.UTF_8), java.time.Instant.now(), true,
+                    new WebSocketFrame.WebSocketMessage(WebSocketFrame.OPCODE_TEXT, "abcdefghij".getBytes(StandardCharsets.UTF_8))));
+
+            StoredWebSocketFrame stored = store.listWebSocketFrames(sessionId, 10, null).get(0);
+            assertTrue(stored.frame().compressed());
+            assertEquals(3, stored.payloadBytes());
+            assertEquals(WebSocketFrame.OPCODE_TEXT, stored.frame().message().opcode());
+            assertEquals("abcde", new String(stored.frame().message().payload(), StandardCharsets.UTF_8));
+            assertEquals(10, stored.messageBytes());
+            assertEquals(true, store.sessionDetails(sessionId).get("captureTruncated"));
+        }
+    }
+
+    @Test
+    void flagsSessionAsWebSocketAfterUpgrade() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            assertEquals(false, store.sessionDetails(sessionId).get("websocket"));
+
+            store.recordLifecycle(sessionId, SessionStore.WEBSOCKET_UPGRADED_EVENT, Map.of());
+
+            assertEquals(true, store.sessionDetails(sessionId).get("websocket"));
+            assertEquals(true, store.listSessions().get(0).get("websocket"));
+        }
+    }
+
+    @Test
+    void marksSessionCaptureAsTruncated() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(10L);
+            String sessionId = store.openSession("default", "client", "listener", "target");
+
+            assertNotNull(store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, "123456".getBytes(), null, Map.of()));
+            SessionEvent partial = store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT, "abcdefgh".getBytes(), null, Map.of());
+            assertNull(store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, "dropped".getBytes(), null, Map.of()));
+
+            assertEquals(4, partial.size());
+            assertEquals(8, partial.details().get("truncatedFromBytes"));
+            Map<String, Object> details = store.sessionDetails(sessionId);
+            assertEquals(true, details.get("captureTruncated"));
+            @SuppressWarnings("unchecked")
+            List<SessionEvent> events = (List<SessionEvent>) details.get("events");
+            List<SessionEvent> truncationEvents = events.stream()
+                    .filter(event -> "CAPTURE_TRUNCATED".equals(event.type())).toList();
+            assertEquals(1, truncationEvents.size());
+            assertEquals(10L, ((Number) truncationEvents.getFirst().details().get("limitBytes")).longValue());
+        }
+    }
+
+    @Test
+    void storesInterceptedPayloadsInFullBeyondCaptureLimit() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            store.configureCaptureLimit(4L);
+            String sessionId = store.openSession("default", "client", "listener", "target");
+
+            SessionEvent held = store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, "GET / HTTP/1.1".getBytes(), "p-1", Map.of());
+
+            assertEquals(14, held.size());
+            assertEquals(false, store.sessionDetails(sessionId).get("captureTruncated"));
+        }
+    }
+
+    @Test
+    void storesEverythingWhenCaptureIsUnlimited() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            byte[] payload = new byte[64 * 1024];
+
+            assertEquals(payload.length, store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET, payload, null, Map.of()).size());
+            assertEquals(false, store.sessionDetails(sessionId).get("captureTruncated"));
+        }
+    }
+
+    @Test
+    void exportThenImportRoundTripsPayloadBytes() throws Exception {
+        byte[] binary = new byte[256];
+        for (int index = 0; index < binary.length; index++) {
+            binary[index] = (byte) index;
+        }
+        com.fasterxml.jackson.databind.ObjectMapper mapper = JsonSupport.objectMapper();
+        String json;
+        String originalId;
+        try (SessionStore source = new SessionStore(tempDir.resolve("source"), mapper)) {
+            source.insertRoute(testRoute("route-a", false));
+            originalId = closedSession(source);
+            String rawId = source.openSession("route-a", "client", "listener", "target");
+            source.recordPayload(rawId, Direction.CLIENT_TO_TARGET, binary, null, Map.of());
+            source.closeSession(rawId, "CLIENT_CLOSED");
+
+            ExportBundle bundle = source.exportSessions(null, null, null);
+            assertEquals(ExportBundle.FORMAT, bundle.format());
+            assertEquals(2, bundle.sessions().size());
+            json = mapper.writeValueAsString(bundle);
+        }
+
+        try (SessionStore target = new SessionStore(tempDir.resolve("target"), mapper)) {
+            target.insertRoute(testRoute("route-a", false));
+            ImportResult result = target.importSessions(mapper.readValue(json, ExportBundle.class));
+            assertEquals(new ImportResult(2, 0), result);
+
+            List<Map<String, Object>> sessions = target.listSessions();
+            Map<String, Object> raw = sessions.stream()
+                    .filter(session -> "route-a".equals(session.get("routeId"))).findFirst().orElseThrow();
+            Map<String, Object> http = sessions.stream()
+                    .filter(session -> SessionStore.IMPORTED_ROUTE_ID.equals(session.get("routeId"))).findFirst().orElseThrow();
+            assertEquals("CLIENT_CLOSED", raw.get("status"));
+
+            List<SessionStore.PayloadChunk> rawChunks = target.payloadChunks((String) raw.get("sessionId"));
+            assertEquals(1, rawChunks.size());
+            assertTrue(java.util.Arrays.equals(binary, rawChunks.getFirst().bytes()));
+
+            List<SessionStore.PayloadChunk> httpChunks = target.payloadChunks((String) http.get("sessionId"));
+            assertEquals("GET / HTTP/1.1\r\nHost: a\r\n\r\n", new String(httpChunks.get(0).bytes(), StandardCharsets.ISO_8859_1));
+            assertEquals("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n", new String(httpChunks.get(1).bytes(), StandardCharsets.ISO_8859_1));
+            assertFalse(originalId.equals(http.get("sessionId")));
+            // Exchange summaries are rebuilt from the imported payloads.
+            assertTrue(target.listRequestRows().stream()
+                    .anyMatch(row -> http.get("sessionId").equals(row.get("sessionId"))));
+        }
+    }
+
+    @Test
+    void importAssignsNewSessionIds() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String originalId = closedSession(store);
+            ExportBundle bundle = store.exportSessions(null, null, null);
+
+            assertEquals(new ImportResult(1, 0), store.importSessions(bundle));
+            assertEquals(new ImportResult(1, 0), store.importSessions(bundle));
+
+            List<String> ids = store.listSessions().stream().map(session -> (String) session.get("sessionId")).toList();
+            assertEquals(3, ids.size());
+            assertEquals(3, new java.util.HashSet<>(ids).size());
+            assertTrue(ids.contains(originalId));
+        }
+    }
+
+    @Test
+    void importRejectsUnknownFormatVersion() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            ExportBundle unknown = new ExportBundle("tcpmon-export/v2", java.time.Instant.now(), List.of());
+            IllegalArgumentException error = org.junit.jupiter.api.Assertions.assertThrows(
+                    IllegalArgumentException.class, () -> store.importSessions(unknown));
+            assertTrue(error.getMessage().contains("tcpmon-export/v2"), error.getMessage());
+
+            // A malformed session inside a valid bundle is skipped and leaves nothing behind.
+            ExportBundle.ExportedEvent badPayload = new ExportBundle.ExportedEvent(
+                    "e-1", "PAYLOAD", java.time.Instant.now(), Direction.CLIENT_TO_TARGET, 3, null, Map.of(), "not base64!");
+            ExportBundle mixed = new ExportBundle(ExportBundle.FORMAT, java.time.Instant.now(), List.of(
+                    new ExportBundle.ExportedSession(null, List.of()),
+                    new ExportBundle.ExportedSession(new ExportBundle.SessionInfo("s-x", "default", java.time.Instant.now(),
+                            null, "CLOSED", null, null, null, Map.of(), Map.of(), null, false), List.of(badPayload))));
+            assertEquals(new ImportResult(0, 2), store.importSessions(mixed));
+            assertTrue(store.listSessions().isEmpty());
+        }
+    }
+
+    private static String closedSession(SessionStore store) {
+        String sessionId = store.openSession("default", "client", "listener", "target");
+        store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.closeSession(sessionId, "CLOSED");
+        return sessionId;
+    }
 
     @Test
     void releasesPendingPayloadWithEditedContent() throws Exception {
@@ -114,7 +430,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(15, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -353,6 +669,77 @@ class SessionStoreTest {
     }
 
     @Test
+    void filtersRequestRowsByTimeRange() throws Exception {
+        Path dir = tempDir.resolve("time-range");
+        try (SessionStore store = new SessionStore(dir, JsonSupport.objectMapper())) {
+            String early = timedExchange(store, dir, "route-t", "GET /early", "200", "2026-01-01T10:00:00Z");
+            String second = timedExchange(store, dir, "route-t", "GET /second", "200", "2026-01-01T10:00:01Z");
+            String subSecond = timedExchange(store, dir, "route-t", "GET /sub-second", "200", "2026-01-01T10:00:01.500Z");
+
+            // As text, "...:01Z" sorts after "...:01.2Z"; the range must compare instants instead.
+            assertEquals(List.of(subSecond), requestSessionIds(store.listRequestRowsPaginated(
+                    "route-t", 10, null, null, null, null, java.time.Instant.parse("2026-01-01T10:00:01.200Z"), null)));
+            assertEquals(List.of(second, early), requestSessionIds(store.listRequestRowsPaginated(
+                    "route-t", 10, null, null, null, null, null, java.time.Instant.parse("2026-01-01T10:00:01Z"))));
+            assertEquals(List.of(second), requestSessionIds(store.listRequestRowsPaginated(
+                    "route-t", 10, null, null, null, null,
+                    java.time.Instant.parse("2026-01-01T10:00:00.500Z"), java.time.Instant.parse("2026-01-01T10:00:01.100Z"))));
+            assertEquals(3, requestSessionIds(store.listRequestRowsPaginated("route-t", 10, null, null, null, null, null, null)).size());
+
+            // The cursor keeps the time range: page through the two rows up to 10:00:01Z.
+            java.time.Instant upTo = java.time.Instant.parse("2026-01-01T10:00:01Z");
+            Map<String, Object> page1 = store.listRequestRowsPaginated("route-t", 1, null, null, null, null, null, upTo);
+            assertEquals(List.of(second), requestSessionIds(page1));
+            Map<String, Object> page2 = store.listRequestRowsPaginated(
+                    "route-t", 1, (String) page1.get("nextCursor"), null, null, null, null, upTo);
+            assertEquals(List.of(early), requestSessionIds(page2));
+            assertEquals(false, page2.get("hasMore"));
+        }
+    }
+
+    @Test
+    void facetsRespectTimeRange() throws Exception {
+        Path dir = tempDir.resolve("facets-range");
+        try (SessionStore store = new SessionStore(dir, JsonSupport.objectMapper())) {
+            timedExchange(store, dir, "route-r", "GET /old", "500", "2026-01-01T09:00:00Z");
+            timedExchange(store, dir, "route-r", "POST /new", "201", "2026-01-01T10:00:00Z");
+
+            Map<String, Object> recent = store.requestFacets("route-r", java.time.Instant.parse("2026-01-01T09:30:00Z"), null);
+            assertEquals(List.of("POST"), recent.get("methods"));
+            assertEquals(List.of("201"), recent.get("statusCodes"));
+            assertEquals(1L, recent.get("totalRequests"));
+            assertEquals(0L, recent.get("errorCount"));
+
+            Map<String, Object> older = store.requestFacets("route-r", null, java.time.Instant.parse("2026-01-01T09:30:00Z"));
+            assertEquals(List.of("GET"), older.get("methods"));
+            assertEquals(1L, older.get("errorCount"));
+
+            assertEquals(2L, store.requestFacets("route-r").get("totalRequests"));
+        }
+    }
+
+    /** Records one request/response exchange and pins its start time, which the store otherwise takes from the clock. */
+    private static String timedExchange(SessionStore store, Path dir, String routeId, String requestLine, String status,
+                                        String startedAt) throws Exception {
+        String sessionId = store.openSession(routeId, "c", "l", "t");
+        store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                (requestLine + " HTTP/1.1\r\nHost: h\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                ("HTTP/1.1 " + status + " X\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + dir.resolve("sessions.db"));
+             var statement = connection.prepareStatement("update session_exchanges set started_at = ? where session_id = ?")) {
+            statement.setString(1, startedAt);
+            statement.setString(2, sessionId);
+            assertEquals(1, statement.executeUpdate());
+        }
+        return sessionId;
+    }
+
+    private static List<Object> requestSessionIds(Map<String, Object> page) {
+        return ((List<?>) page.get("requests")).stream().map(row -> ((Map<?, ?>) row).get("sessionId")).map(Object.class::cast).toList();
+    }
+
+    @Test
     void listSessionsOmitsBodyDataFromSummaryRows() throws Exception {
         try (SessionStore store = new SessionStore(tempDir.resolve("no-body-test"), JsonSupport.objectMapper())) {
             String sid = store.openSession("route-b", "c", "l", "t");
@@ -468,7 +855,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(15, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -688,7 +1075,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(15, version.getInt(1));
+                assertEquals(18, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

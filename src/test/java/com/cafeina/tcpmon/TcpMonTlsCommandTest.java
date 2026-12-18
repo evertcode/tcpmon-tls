@@ -34,6 +34,199 @@ class TcpMonTlsCommandTest {
     }
 
     @Test
+    void readsUiTokenFromEnvironmentWhenFlagIsAbsent() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> TcpMonTlsCommand.UI_TOKEN_ENV.equals(name) ? "env-token" : null);
+        new CommandLine(command).parseArgs();
+
+        ProxyConfig config = command.toConfig();
+        assertEquals("env-token", config.ui().apiToken());
+        assertFalse(config.ui().apiTokenGenerated());
+    }
+
+    @Test
+    void cliFlagTokenOverridesEnvironmentToken() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> TcpMonTlsCommand.UI_TOKEN_ENV.equals(name) ? "env-token" : null);
+        new CommandLine(command).parseArgs("--ui-token", "cli-token");
+
+        assertEquals("cli-token", command.toConfig().ui().apiToken());
+    }
+
+    @Test
+    void generatesTokenWhenUiHostIsNotLoopbackAndNoTokenIsSet() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> null);
+        command.tokenGenerator(() -> "generated-token");
+        new CommandLine(command).parseArgs("--ui-host", "0.0.0.0");
+
+        ProxyConfig config = command.toConfig();
+        assertEquals("generated-token", config.ui().apiToken());
+        assertTrue(config.ui().apiTokenGenerated());
+    }
+
+    @Test
+    void doesNotGenerateTokenForLoopbackHost() {
+        for (String host : new String[] {"127.0.0.1", "localhost", "::1", "[::1]"}) {
+            TcpMonTlsCommand command = new TcpMonTlsCommand();
+            command.environment(name -> null);
+            command.tokenGenerator(() -> "generated-token");
+            new CommandLine(command).parseArgs("--ui-host", host);
+
+            ProxyConfig config = command.toConfig();
+            assertNull(config.ui().apiToken(), host);
+            assertFalse(config.ui().apiTokenGenerated(), host);
+        }
+    }
+
+    @Test
+    void doesNotGenerateTokenWhenUiIsDisabled() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        command.environment(name -> null);
+        new CommandLine(command).parseArgs("--ui-host", "0.0.0.0", "--ui-enabled=false");
+
+        assertNull(command.toConfig().ui().apiToken());
+    }
+
+    @Test
+    void generatedApiTokenIsRandomAndUrlSafe() {
+        String first = TcpMonTlsCommand.generateApiToken();
+        String second = TcpMonTlsCommand.generateApiToken();
+
+        assertEquals(43, first.length());
+        assertTrue(first.matches("[A-Za-z0-9_-]+"));
+        assertFalse(first.equals(second));
+    }
+
+    @Test
+    void redactsDefaultSensitiveHeaders() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        assertEquals(UiConfig.DEFAULT_REDACT_HEADERS, command.toConfig().ui().redactHeaders());
+    }
+
+    @Test
+    void cliFlagOverridesRedactHeaders() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--ui-redact-headers", "X-Api-Key, Authorization");
+
+        assertEquals(java.util.List.of("X-Api-Key", "Authorization"), command.toConfig().ui().redactHeaders());
+    }
+
+    @Test
+    void emptyRedactHeadersFlagDisablesRedaction() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--ui-redact-headers=");
+
+        assertTrue(command.toConfig().ui().redactHeaders().isEmpty());
+    }
+
+    @Test
+    void retentionIsDisabledByDefault() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        assertFalse(command.toConfig().retention().enabled());
+    }
+
+    @Test
+    void parsesRetentionFlags() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--retention-max-age", "7d", "--retention-max-sessions", "10000");
+
+        RetentionConfig retention = command.toConfig().retention();
+        assertEquals(java.time.Duration.ofDays(7), retention.maxAge());
+        assertEquals(10000, retention.maxSessions());
+    }
+
+    @Test
+    void parsesRetentionDurations() {
+        assertEquals(java.time.Duration.ofSeconds(45), RetentionConfig.parseDuration("45s"));
+        assertEquals(java.time.Duration.ofMinutes(30), RetentionConfig.parseDuration("30m"));
+        assertEquals(java.time.Duration.ofHours(12), RetentionConfig.parseDuration("12H"));
+        assertEquals(java.time.Duration.ofHours(12), RetentionConfig.parseDuration("PT12H"));
+        assertNull(RetentionConfig.parseDuration(" "));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> RetentionConfig.parseDuration("one week"));
+        assertEquals("7d", RetentionConfig.formatDuration(java.time.Duration.ofDays(7)));
+        assertEquals("90m", RetentionConfig.formatDuration(java.time.Duration.ofMinutes(90)));
+    }
+
+    @Test
+    void readsRetentionFromConfigFile() throws Exception {
+        Path config = tempDir.resolve("tcpmon.yml");
+        Files.writeString(config, """
+                retention:
+                  maxAge: 12h
+                  maxSessions: 500
+                """);
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--config", config.toString());
+
+        RetentionConfig retention = command.toConfig().retention();
+        assertEquals(java.time.Duration.ofHours(12), retention.maxAge());
+        assertEquals(500, retention.maxSessions());
+    }
+
+    @Test
+    void parsesCaptureMaxBytes() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--capture-max-bytes", "10MB");
+
+        assertEquals(10L * 1024 * 1024, command.toConfig().capture().maxBytesPerSession());
+    }
+
+    @Test
+    void captureIsUnlimitedByDefault() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        assertNull(command.toConfig().capture().maxBytesPerSession());
+    }
+
+    @Test
+    void parsesAndFormatsCaptureSizes() {
+        assertEquals(512L, CaptureConfig.parseSize("512"));
+        assertEquals(512L * 1024, CaptureConfig.parseSize("512kb"));
+        assertEquals(1024L * 1024 * 1024, CaptureConfig.parseSize("1 GB"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> CaptureConfig.parseSize("ten megs"));
+        assertEquals("10 MB", CaptureConfig.formatSize(10L * 1024 * 1024));
+        assertEquals("300 B", CaptureConfig.formatSize(300L));
+    }
+
+    @Test
+    void proxyLimitsDefaultToFiveMinuteIdleAndTenSecondConnect() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        ProxyLimitsConfig limits = command.toConfig().limits();
+        assertEquals(java.time.Duration.ofMinutes(5), limits.idleTimeout());
+        assertEquals(java.time.Duration.ofSeconds(10), limits.connectTimeout());
+        assertNull(limits.maxConnections());
+    }
+
+    @Test
+    void parsesProxyLimitFlags() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs(
+                "--proxy-idle-timeout", "30s", "--proxy-connect-timeout", "2s", "--proxy-max-connections", "50");
+
+        ProxyLimitsConfig limits = command.toConfig().limits();
+        assertEquals(java.time.Duration.ofSeconds(30), limits.idleTimeout());
+        assertEquals(java.time.Duration.ofSeconds(2), limits.connectTimeout());
+        assertEquals(50, limits.maxConnections());
+    }
+
+    @Test
+    void zeroIdleTimeoutDisablesIt() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--proxy-idle-timeout", "0");
+
+        assertNull(command.toConfig().limits().idleTimeout());
+    }
+
+    @Test
     void cliFlagsOverrideDefaults() {
         TcpMonTlsCommand command = new TcpMonTlsCommand();
         new CommandLine(command).parseArgs(

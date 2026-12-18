@@ -46,8 +46,13 @@ jobs:
           echo "clean_version=${clean_version}" >> "$GITHUB_OUTPUT"
           echo "tag_name=${tag_name}" >> "$GITHUB_OUTPUT"
 
-      - name: Run backend and frontend tests
-        run: npm run test:all
+      - name: Run frontend tests
+        run: npm run test:web
+
+      - name: Run backend unit and integration tests
+        # verify runs the unit tests (surefire) and the proxy integration tests (*IntegrationTest, failsafe),
+        # which `npm run test:all` skips because it only runs `mvn test`.
+        run: mvn -q verify
 
       - name: Build shaded jar
         run: mvn -q package -DskipTests

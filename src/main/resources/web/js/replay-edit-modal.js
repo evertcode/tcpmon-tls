@@ -88,6 +88,9 @@ async function openReplayEditModal() {
 
   const modal = document.getElementById('replay-edit-modal');
   modal.dataset.routeId = routeId;
+  // Lets the server restore redacted header values from the captured exchange.
+  modal.dataset.sourceSessionId = lastLoadedSession.sessionId || '';
+  modal.dataset.sourceExchangeIndex = String(getState('activeExchangeIndex') || 0);
   const config = getState('proxyConfig');
   const route = config ? (config.routes || []).find(r => r.id === routeId) : null;
   populateReplayEditTargets(route);
@@ -173,6 +176,13 @@ async function submitReplayEdit(destination = 'listener') {
     };
     if (selectedTargetId) {
       requestPayload.targetId = selectedTargetId;
+    }
+    const modalEl = document.getElementById('replay-edit-modal');
+    if (modalEl?.dataset.sourceSessionId) {
+      requestPayload.source = {
+        sessionId: modalEl.dataset.sourceSessionId,
+        exchangeIndex: Number(modalEl.dataset.sourceExchangeIndex || 0)
+      };
     }
     const result = await fetchJson('/api/replay', {
       method: 'POST',

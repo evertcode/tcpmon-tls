@@ -1,3 +1,6 @@
+/** Route id of imported sessions whose original route does not exist here (SessionStore.IMPORTED_ROUTE_ID). */
+const IMPORTED_ROUTE_ID = 'imported';
+
 function groupedRoutes() {
   const sessions = getState('allSessions');
   const routeStats = getState('routeStats') || {};
@@ -6,7 +9,7 @@ function groupedRoutes() {
   const map = new Map();
   for (const session of sessions) {
     const routeId = session.routeId || 'default';
-    if (configRouteIds && !configRouteIds.has(routeId)) continue;
+    if (configRouteIds && !configRouteIds.has(routeId) && routeId !== IMPORTED_ROUTE_ID) continue;
     const current = map.get(routeId) || {
       routeId,
       sessions: [],
@@ -420,6 +423,10 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
     requestPath: activeSession.requestPath || '',
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
     startedAt: activeSession.startedAt || '',
+    captureTruncated: Boolean(activeSession.captureTruncated
+      || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.captureTruncated)),
+    websocket: Boolean(activeSession.websocket
+      || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.websocket)),
     notes
   };
 }
@@ -688,7 +695,9 @@ function buildRouteListItem(route, selectedRouteId) {
     side.appendChild(statusPill);
   }
 
-  side.appendChild(buildRouteActions(route.routeId));
+  if (isConfiguredRoute(route.routeId)) {
+    side.appendChild(buildRouteActions(route.routeId));
+  }
 
   row.append(buildRouteDragHandle(route.routeId), select, side);
   return row;
@@ -706,6 +715,11 @@ function buildRouteDragHandle(routeId) {
   });
   handle.addEventListener('click', event => event.stopPropagation());
   return handle;
+}
+
+/** Session groups such as imported sessions have no route on the server, so route actions do not apply. */
+function isConfiguredRoute(routeId, config = getState('proxyConfig')) {
+  return Boolean(config && (config.routes || []).some(route => route.id === routeId));
 }
 
 function buildRouteActions(routeId) {
@@ -960,7 +974,10 @@ function buildRouteHeaderIdentity(routeId, listenerAddress, targetAddress) {
 function buildRouteHeaderActions(routeId, pending, showExport) {
   const actions = document.createElement('div');
   actions.className = 'route-header-actions';
-  actions.appendChild(buildInterceptToggle(routeId, isRouteInterceptEnabled(routeId)));
+  const configured = isConfiguredRoute(routeId);
+  if (configured) {
+    actions.appendChild(buildInterceptToggle(routeId, isRouteInterceptEnabled(routeId)));
+  }
 
   const statusCluster = document.createElement('div');
   statusCluster.className = 'route-status-cluster';
@@ -978,6 +995,10 @@ function buildRouteHeaderActions(routeId, pending, showExport) {
     exportButton.dataset.action = 'export-har';
     setButtonContent(exportButton, 'Export HAR', 'download');
     actions.appendChild(exportButton);
+  }
+
+  if (!configured) {
+    return actions;
   }
 
   const routeCrud = document.createElement('div');
@@ -1154,6 +1175,8 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   duration.textContent = formatDurationText(selection.durationMs);
   request.append(status);
   if (selection.durationMs != null) request.append(duration);
+  if (selection.captureTruncated) request.append(buildCaptureTruncatedBadge());
+  if (selection.websocket) request.append(buildWebSocketBadge());
 
   const controls = document.createElement('div');
   controls.className = 'exchange-header-actions';
@@ -1165,6 +1188,26 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   top.append(request, controls);
   panel.append(top);
   return panel;
+}
+
+function buildCaptureTruncatedBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'status-badge status-truncated';
+  badge.textContent = 'Capture truncated';
+  const config = typeof getState === 'function' ? getState('proxyConfig') : null;
+  const limit = config && config.capture && config.capture.maxBytesPerSessionLabel;
+  badge.title = limit
+    ? `Traffic beyond ${limit} was forwarded but not stored.`
+    : 'Traffic beyond the capture limit was forwarded but not stored.';
+  return badge;
+}
+
+function buildWebSocketBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'status-badge status-websocket';
+  badge.textContent = 'WebSocket';
+  badge.title = 'The connection was upgraded to WebSocket; its frames are in the Frames tab.';
+  return badge;
 }
 
 function buildSessionNotesSection(notes) {

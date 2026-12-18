@@ -13,6 +13,20 @@ async function fetchJson(url, options, allowAuthRetry = true) {
   return data;
 }
 
+/** Fetches a binary response (such as a file download), signing in once on 401 like {@link fetchJson}. */
+async function fetchBlob(url, options, allowAuthRetry = true) {
+  const response = await fetch(url, options);
+  if (response.status === 401 && allowAuthRetry) {
+    await ensureAuthSession();
+    return fetchBlob(url, options, false);
+  }
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({}));
+    throw new Error(data.error || 'Request failed');
+  }
+  return response.blob();
+}
+
 let authTokenModalResolver = null;
 let authTokenModalOpenerEl = null;
 let authTokenModalOnSubmit = null;

@@ -76,6 +76,112 @@ async function fetchFullBodyText(sessionId, exchangeIndex, direction, decoded) {
   }
 }
 
+/**
+ * Builds one HAR 1.2 entry from a decoded exchange of /api/sessions/{id}.
+ * Body texts default to the decoded preview when the full body was not fetched.
+ */
+function buildHarEntry({ exchange, targetAddress, events, startedAt, durationMs, requestBodyText, responseBodyText }) {
+  const req = exchange.request;
+  const res = exchange.response;
+  const reqDecoded = req.decoded || {};
+  const resDecoded = res ? (res.decoded || {}) : {};
+  const reqHeaders = Array.isArray(reqDecoded.headers) ? reqDecoded.headers : [];
+  const resHeaders = Array.isArray(resDecoded.headers) ? resDecoded.headers : [];
+  const reqMeta = reqDecoded.request || {};
+  const resStart = resDecoded.startLine || '';
+  const statusCode = parseInt((resStart.split(' ')[1] || '0'), 10) || 0;
+  const ttfb = calcTtfb(events || []);
+  const totalMs = durationMs != null ? Number(durationMs) : 0;
+  const reqBodyText = requestBodyText ?? reqDecoded.bodyText ?? '';
+  const resBodyText = responseBodyText ?? resDecoded.bodyText ?? '';
+  const url = 'https://' + (targetAddress || 'unknown') + (reqMeta.path || '/') + (reqMeta.query ? '?' + reqMeta.query : '');
+  return {
+    startedDateTime: new Date(startedAt || Date.now()).toISOString(),
+    time: totalMs,
+    request: {
+      method: reqMeta.method || 'GET',
+      url,
+      httpVersion: reqMeta.version || 'HTTP/1.1',
+      headers: reqHeaders.map(h => ({ name: h.name || '', value: h.value || '' })),
+      queryString: [],
+      cookies: [],
+      headersSize: -1,
+      bodySize: req.size || 0,
+      postData: reqBodyText ? { mimeType: '', text: reqBodyText } : undefined
+    },
+    response: res ? {
+      status: statusCode,
+      statusText: resStart.split(' ').slice(2).join(' ') || '',
+      httpVersion: (resStart.split(' ')[0]) || 'HTTP/1.1',
+      headers: resHeaders.map(h => ({ name: h.name || '', value: h.value || '' })),
+      cookies: [],
+      content: {
+        size: res.size || 0,
+        mimeType: (resHeaders.find(h => String(h.name || '').toLowerCase() === 'content-type') || {}).value || '',
+        text: resBodyText
+      },
+      redirectURL: '',
+      headersSize: -1,
+      bodySize: res.size || 0
+    } : { status: 0, statusText: '', httpVersion: 'HTTP/1.1', headers: [], cookies: [], content: { size: 0, mimeType: '', text: '' }, redirectURL: '', headersSize: -1, bodySize: -1 },
+    cache: {},
+    timings: { send: 0, wait: ttfb != null ? ttfb : totalMs, receive: 0 }
+  };
+}
+
+function buildHarDocument(entries) {
+  return {
+    log: {
+      version: '1.2',
+      creator: { name: 'tcpmon-tls', version: '1.0' },
+      entries
+    }
+  };
+}
+
+function findSessionExchange(details, exchangeIndex) {
+  const exchanges = Array.isArray(details?.exchanges) ? details.exchanges : [];
+  return exchanges.find(exchange => Number(exchange.index ?? 0) === Number(exchangeIndex ?? 0)) || null;
+}
+
+function harBodyKey(sessionId, exchangeIndex) {
+  return `${sessionId}:${Number(exchangeIndex ?? 0)}`;
+}
+
+/**
+ * HAR with one entry per request row, in row order. Rows whose session details or exchange are missing are left out,
+ * so the file holds only the requests of the filtered view.
+ */
+function buildHarFromRows(rows, detailsBySessionId, bodyTextsByKey = {}) {
+  const entries = [];
+  for (const row of rows || []) {
+    const details = detailsBySessionId[row.sessionId];
+    const exchange = findSessionExchange(details, row.exchangeIndex);
+    if (!exchange || !exchange.request) continue;
+    const bodies = bodyTextsByKey[harBodyKey(row.sessionId, row.exchangeIndex)] || {};
+    entries.push(buildHarEntry({
+      exchange,
+      targetAddress: details.targetAddress || row.targetAddress,
+      events: details.events || [],
+      startedAt: row.startedAt,
+      durationMs: row.durationMs,
+      requestBodyText: bodies.request,
+      responseBodyText: bodies.response
+    }));
+  }
+  return buildHarDocument(entries);
+}
+
+function downloadHar(har, fileStem) {
+  const blob = new Blob([JSON.stringify(har, null, 2)], { type: 'application/json' });
+  const link = document.createElement('a');
+  const dateStr = new Date().toISOString().slice(0, 10);
+  link.href = URL.createObjectURL(blob);
+  link.download = `tcpmon-${fileStem || 'export'}-${dateStr}.har`;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
 async function exportHar() {
   const sessions = sessionsForActiveRoute();
   const activeRoute = getState('activeRoute');
@@ -87,78 +193,141 @@ async function exportHar() {
       const data = await fetchJson('/api/sessions/' + session.sessionId);
       const exchanges = data.exchanges || [];
       for (const exchange of exchanges) {
-        const req = exchange.request;
-        const res = exchange.response;
-        if (!req) continue;
-        const reqDecoded = req.decoded || {};
-        const resDecoded = res ? (res.decoded || {}) : {};
+        if (!exchange.request) continue;
         const exchangeIndex = exchange.index ?? 0;
-        const [reqBodyText, resBodyText] = await Promise.all([
-          fetchFullBodyText(session.sessionId, exchangeIndex, 'request', reqDecoded),
-          res ? fetchFullBodyText(session.sessionId, exchangeIndex, 'response', resDecoded) : Promise.resolve('')
+        const [requestBodyText, responseBodyText] = await Promise.all([
+          fetchFullBodyText(session.sessionId, exchangeIndex, 'request', exchange.request.decoded || {}),
+          exchange.response
+            ? fetchFullBodyText(session.sessionId, exchangeIndex, 'response', exchange.response.decoded || {})
+            : Promise.resolve('')
         ]);
-        const reqHeaders = Array.isArray(reqDecoded.headers) ? reqDecoded.headers : [];
-        const resHeaders = Array.isArray(resDecoded.headers) ? resDecoded.headers : [];
-        const reqMeta = reqDecoded.request || {};
-        const resStart = resDecoded.startLine || '';
-        const statusCode = parseInt((resStart.split(' ')[1] || '0'), 10) || 0;
-        const startedAt = new Date(session.startedAt || Date.now()).toISOString();
-        const ttfb = calcTtfb(data.events || []);
-        const totalMs = session.durationMs != null ? Number(session.durationMs) : 0;
-        const url = 'https://' + (data.targetAddress || 'unknown') + (reqMeta.path || '/') + (reqMeta.query ? '?' + reqMeta.query : '');
-        const entry = {
-          startedDateTime: startedAt,
-          time: totalMs,
-          request: {
-            method: reqMeta.method || 'GET',
-            url,
-            httpVersion: reqMeta.version || 'HTTP/1.1',
-            headers: reqHeaders.map(h => ({ name: h.name || '', value: h.value || '' })),
-            queryString: [],
-            cookies: [],
-            headersSize: -1,
-            bodySize: req.size || 0,
-            postData: reqBodyText ? { mimeType: '', text: reqBodyText } : undefined
-          },
-          response: res ? {
-            status: statusCode,
-            statusText: resStart.split(' ').slice(2).join(' ') || '',
-            httpVersion: (resStart.split(' ')[0]) || 'HTTP/1.1',
-            headers: resHeaders.map(h => ({ name: h.name || '', value: h.value || '' })),
-            cookies: [],
-            content: {
-              size: res.size || 0,
-              mimeType: (resHeaders.find(h => String(h.name || '').toLowerCase() === 'content-type') || {}).value || '',
-              text: resBodyText
-            },
-            redirectURL: '',
-            headersSize: -1,
-            bodySize: res.size || 0
-          } : { status: 0, statusText: '', httpVersion: 'HTTP/1.1', headers: [], cookies: [], content: { size: 0, mimeType: '', text: '' }, redirectURL: '', headersSize: -1, bodySize: -1 },
-          cache: {},
-          timings: { send: 0, wait: ttfb != null ? ttfb : totalMs, receive: 0 }
-        };
-        entries.push(entry);
+        entries.push(buildHarEntry({
+          exchange,
+          targetAddress: data.targetAddress,
+          events: data.events || [],
+          startedAt: session.startedAt,
+          durationMs: session.durationMs,
+          requestBodyText,
+          responseBodyText
+        }));
       }
     } catch (e) {
       // Skip failed sessions.
     }
   }
-  const har = {
-    log: {
-      version: '1.2',
-      creator: { name: 'tcpmon-tls', version: '1.0' },
-      entries
-    }
-  };
-  const blob = new Blob([JSON.stringify(har, null, 2)], { type: 'application/json' });
-  const link = document.createElement('a');
-  const dateStr = new Date().toISOString().slice(0, 10);
-  link.href = URL.createObjectURL(blob);
-  link.download = `tcpmon-${activeRoute || 'export'}-${dateStr}.har`;
-  link.click();
-  URL.revokeObjectURL(link.href);
+  downloadHar(buildHarDocument(entries), activeRoute);
   setStatus('success', `HAR exported: ${entries.length} request${entries.length !== 1 ? 's' : ''}`);
+}
+
+/** Upper bound on rows in a filtered HAR export, so a broad filter cannot trigger thousands of detail requests. */
+const FILTERED_HAR_MAX_ROWS = 1000;
+const FILTERED_HAR_PAGE_SIZE = 200;
+
+/** Reads every row matching the current filters (all pages), with the same time window as the table. */
+async function fetchAllFilteredRequestRows() {
+  const routeId = getState('searchAllRoutes') ? null : getState('activeRoute');
+  const rows = [];
+  let cursor = null;
+  do {
+    const params = buildRequestQueryParams({
+      routeId,
+      limit: FILTERED_HAR_PAGE_SIZE,
+      cursor,
+      method: getState('requestMethodFilterValue'),
+      statusCode: getState('requestStatusCodeFilterValue'),
+      q: getState('requestSearchValue'),
+      range: getState('requestResolvedRange')
+    });
+    const page = await fetchJson('/api/requests?' + params);
+    rows.push(...(Array.isArray(page.requests) ? page.requests : []));
+    cursor = page.hasMore ? page.nextCursor : null;
+  } while (cursor && rows.length < FILTERED_HAR_MAX_ROWS);
+  return { rows: rows.slice(0, FILTERED_HAR_MAX_ROWS), capped: Boolean(cursor) || rows.length > FILTERED_HAR_MAX_ROWS };
+}
+
+async function exportFilteredHar() {
+  setStatus('info', 'Building HAR export of the filtered requests...');
+  try {
+    const { rows, capped } = await fetchAllFilteredRequestRows();
+    if (!rows.length) { setStatus('error', 'No requests match the current filters'); return; }
+    const detailsBySessionId = {};
+    for (const sessionId of new Set(rows.map(row => row.sessionId))) {
+      try {
+        detailsBySessionId[sessionId] = await fetchJson('/api/sessions/' + encodeURIComponent(sessionId));
+      } catch (_) {
+        // A session removed since the listing (for example by retention) is left out of the export.
+      }
+    }
+    const bodyTextsByKey = {};
+    for (const row of rows) {
+      const exchange = findSessionExchange(detailsBySessionId[row.sessionId], row.exchangeIndex);
+      if (!exchange || !exchange.request) continue;
+      const exchangeIndex = exchange.index ?? 0;
+      const [request, response] = await Promise.all([
+        fetchFullBodyText(row.sessionId, exchangeIndex, 'request', exchange.request.decoded || {}),
+        exchange.response ? fetchFullBodyText(row.sessionId, exchangeIndex, 'response', exchange.response.decoded || {}) : Promise.resolve('')
+      ]);
+      bodyTextsByKey[harBodyKey(row.sessionId, row.exchangeIndex)] = { request, response };
+    }
+    const har = buildHarFromRows(rows, detailsBySessionId, bodyTextsByKey);
+    const routeId = getState('searchAllRoutes') ? 'all-routes' : getState('activeRoute');
+    downloadHar(har, `${routeId || 'export'}-filtered`);
+    const count = har.log.entries.length;
+    const suffix = capped ? ` (first ${FILTERED_HAR_MAX_ROWS} matches)` : '';
+    setStatus('success', `HAR exported: ${count} request${count !== 1 ? 's' : ''}${suffix}`);
+  } catch (error) {
+    setStatus('error', 'HAR export failed: ' + error.message);
+  }
+}
+
+/** Export URL for the server-side session bundle; scoped to a route when one is selected. */
+function buildSessionExportUrl(routeId) {
+  return routeId ? '/api/export?routeId=' + encodeURIComponent(routeId) : '/api/export';
+}
+
+function formatImportResult(result) {
+  const imported = Number(result?.imported) || 0;
+  const skipped = Number(result?.skipped) || 0;
+  return `Imported ${imported} session${imported !== 1 ? 's' : ''} (${skipped} skipped)`;
+}
+
+async function exportSessions() {
+  const routeId = getState('activeRoute');
+  setStatus('info', routeId ? `Exporting sessions of ${routeId}...` : 'Exporting all sessions...');
+  try {
+    const blob = await fetchBlob(buildSessionExportUrl(routeId));
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `tcpmon-export-${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(link.href);
+    setStatus('success', 'Sessions exported');
+  } catch (error) {
+    setStatus('error', 'Export failed: ' + error.message);
+  }
+}
+
+function openSessionImportPicker() {
+  const input = document.getElementById('session-import-file-input');
+  if (!input) return;
+  input.value = '';
+  input.click();
+}
+
+async function handleSessionImportFileSelected(event) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  setStatus('info', 'Importing sessions...');
+  try {
+    const result = await fetchJson('/api/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: await file.text()
+    });
+    setStatus('success', formatImportResult(result));
+  } catch (error) {
+    setStatus('error', 'Import failed: ' + error.message);
+  }
 }
 
 function resolvePayload(isRequest) {
@@ -450,6 +619,12 @@ function renderHeadersTable(headers, decoded, isRequest, filterQuery = '') {
 
     const valueCell = document.createElement('td');
     valueCell.className = 'header-value-cell';
+    if (isRedactedHeaderValue(value)) {
+      valueCell.appendChild(buildRedactedHeaderValue());
+      row.append(buildHeaderCell(name), valueCell);
+      tbody.appendChild(row);
+      continue;
+    }
     const valueText = document.createElement('span');
     valueText.className = 'header-value-text';
     valueText.textContent = value;
@@ -471,6 +646,21 @@ function renderHeadersTable(headers, decoded, isRequest, filterQuery = '') {
 
   fragment.appendChild(table);
   return fragment;
+}
+
+// Must match HeaderRedactor.PLACEHOLDER on the server.
+const REDACTED_HEADER_PLACEHOLDER = '[redacted]';
+
+function isRedactedHeaderValue(value) {
+  return String(value || '').trim() === REDACTED_HEADER_PLACEHOLDER;
+}
+
+function buildRedactedHeaderValue() {
+  const placeholder = document.createElement('span');
+  placeholder.className = 'header-value-text header-value-redacted';
+  placeholder.textContent = '••• (redacted)';
+  placeholder.title = 'Hidden by ui.redactHeaders. Replay uses the original value.';
+  return placeholder;
 }
 
 function showEdit(pendingId, decodedPayload, base64Value) {

@@ -4,7 +4,7 @@
 
 `tcpmon-tls` is a Java tool for debugging local and remote integrations over TCP, TLS, and HTTP/HTTPS.
 
-Current release: `0.6.16`
+Current release: `0.7.0`
 
 ![tcpmon-tls control plane](docs/images/tcpmon-tls.png) It lets you inspect `request/response` traffic, intercept payloads, edit HTTP requests, resend them to the target, recapture them through the local listener, and run multiple routes in a single process.
 
@@ -23,8 +23,12 @@ Current release: `0.6.16`
 - a Request Builder to compose and send arbitrary requests to a route, including from an imported HAR entry
 - cross-route search across all captured traffic, and free-text notes per session
 - `TLS` and `mTLS` support for inbound and outbound connections, with per-route protocol and cipher suite overrides
-- optional Bearer token authentication for the web UI
+- secure-by-default control plane — Bearer token required on any non-loopback host, cross-origin writes rejected, a strict Content Security Policy, and credentials masked in API responses
 - optional HTTPS for the control plane
+- WebSocket frame capture — text, binary, fragmented, control and `permessage-deflate` frames, live in a `Frames` tab
+- inspection tools — `Hex` view for binary bodies, side-by-side comparison of two exchanges, and a time range filter with filtered HAR export
+- operations — `GET /api/health` for probes, Prometheus metrics at `/api/metrics`, session retention, a per-session capture limit, proxy timeouts and a connection limit
+- session export and import between `tcpmon-tls` instances, including raw TCP sessions
 - `JSON` or `YAML` config file for application-level settings only
 
 ## Typical use cases
@@ -76,6 +80,30 @@ http://localhost:8080/
 
 Session data is persisted in a named Docker volume (`sessions_data`). Routes survive container restarts.
 
+The container binds the control plane to `0.0.0.0`, so the API always requires a token. Set your own with `TCPMON_UI_TOKEN`:
+
+```bash
+TCPMON_UI_TOKEN=your-secret-token docker compose up --build
+```
+
+If `TCPMON_UI_TOKEN` is not set, a random token is generated at startup and printed once in the container logs (`docker compose logs tcpmon | grep "generated API token"`).
+
+The image runs as the unprivileged user `tcpmon` (UID/GID `10001`) and declares a `HEALTHCHECK` against `GET /api/health`, so `docker ps` reports `healthy` once the control plane is up. The check uses plain HTTP on port 8080: adjust it if you change `--ui-port` or enable `--ui-tls-keystore`.
+
+Upgrading from an image older than 0.7.0: files in an existing `sessions_data` volume are owned by root. Hand them over to the new user once:
+
+```bash
+docker compose run --rm --user root --entrypoint chown tcpmon -R 10001:10001 /app/sessions
+```
+
+### Health endpoint
+
+`GET /api/health` needs no token and returns no traffic data:
+
+```json
+{"status":"UP","version":"0.7.0","uptimeSeconds":42}
+```
+
 To pass additional CLI flags:
 
 ```bash
@@ -91,7 +119,7 @@ mvn -q package -DskipTests
 Resulting jar:
 
 ```text
-target/tcpmon-tls-0.6.16.jar
+target/tcpmon-tls-0.7.0.jar
 ```
 
 ## Quick start
@@ -99,7 +127,7 @@ target/tcpmon-tls-0.6.16.jar
 Start the proxy:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar
+java -jar target/tcpmon-tls-0.7.0.jar
 ```
 
 Open the UI and create routes from there:
@@ -217,15 +245,15 @@ The config file manages **application-level settings only**. Routes are stored i
 Generate an example:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar --init-config tcpmon.json
+java -jar target/tcpmon-tls-0.7.0.jar --init-config tcpmon.json
 # or
-java -jar target/tcpmon-tls-0.6.16.jar --init-config tcpmon.yaml
+java -jar target/tcpmon-tls-0.7.0.jar --init-config tcpmon.yaml
 ```
 
 Start with a config file:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
+java -jar target/tcpmon-tls-0.7.0.jar --config tcpmon.json
 ```
 
 ### Config file fields
@@ -239,7 +267,8 @@ java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
     "apiToken": "your-secret-token",
     "tlsKeystore": "./ui-keystore.p12",
     "tlsKeystorePassword": "changeit",
-    "tlsKeystoreType": "PKCS12"
+    "tlsKeystoreType": "PKCS12",
+    "redactHeaders": ["Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"]
   },
   "sessionsDir": "./sessions",
   "interceptMode": "NONE",
@@ -250,6 +279,18 @@ java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
     "format": "text",
     "accessLog": false,
     "metricsLog": false
+  },
+  "retention": {
+    "maxAge": "7d",
+    "maxSessions": 10000
+  },
+  "capture": {
+    "maxBytesPerSession": "10MB"
+  },
+  "proxy": {
+    "idleTimeout": "5m",
+    "connectTimeout": "10s",
+    "maxConnections": 200
   }
 }
 ```
@@ -264,6 +305,7 @@ ui:
   port: 8080
   enabled: true
   apiToken: your-secret-token
+  redactHeaders: [Authorization, Proxy-Authorization, Cookie, Set-Cookie]
 sessionsDir: ./sessions
 interceptMode: NONE
 tlsProtocols:
@@ -274,12 +316,21 @@ logging:
   format: text
   accessLog: false
   metricsLog: false
+retention:
+  maxAge: 7d
+  maxSessions: 10000
+capture:
+  maxBytesPerSession: 10MB
+proxy:
+  idleTimeout: 5m
+  connectTimeout: 10s
+  maxConnections: 200
 ```
 
 ### CLI flags
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar \
+java -jar target/tcpmon-tls-0.7.0.jar \
   --ui-host 127.0.0.1 \
   --ui-port 8080 \
   --ui-enabled=true \
@@ -298,12 +349,19 @@ java -jar target/tcpmon-tls-0.6.16.jar \
 | `--ui-host` | Bind address for the web UI |
 | `--ui-port` | Port for the web UI |
 | `--ui-enabled` | Enable or disable the web UI |
-| `--ui-token` | Bearer token required on all `/api/*` requests; omit to disable auth |
+| `--ui-token` | Bearer token required on all `/api/*` requests. Falls back to `TCPMON_UI_TOKEN`. When omitted, auth is disabled on loopback hosts and a token is generated on any other host |
+| `--ui-redact-headers` | Comma-separated header names masked in API responses (default `Authorization,Proxy-Authorization,Cookie,Set-Cookie`); `--ui-redact-headers=` disables redaction |
 | `--ui-tls-keystore` | Keystore path to enable HTTPS for the control plane |
 | `--ui-tls-keystore-password` | Password for the UI TLS keystore |
 | `--ui-tls-keystore-type` | Keystore type (`PKCS12` by default) |
 | `--sessions-dir` | Directory for the SQLite session database |
 | `--intercept-mode` | `NONE`, `REQUEST`, `RESPONSE`, or `BOTH` |
+| `--proxy-idle-timeout` | Close proxied connections with no traffic for this long (default `5m`; `0` disables). Connections holding an intercepted payload are never closed for idleness |
+| `--proxy-connect-timeout` | Timeout to open the upstream connection (default `10s`) |
+| `--proxy-max-connections` | Maximum concurrent client connections across all listeners (unlimited by default) |
+| `--capture-max-bytes` | Store at most this many payload bytes per session (`1048576`, `512KB`, `10MB`, `1GB`); traffic beyond it is still forwarded. Unlimited by default |
+| `--retention-max-age` | Remove closed sessions older than this (`45s`, `30m`, `12h`, `7d` or ISO-8601 `PT12H`); disabled by default |
+| `--retention-max-sessions` | Keep at most this many sessions, removing the oldest closed ones first; disabled by default |
 | `--log-level` | Logging level: `TRACE`, `DEBUG`, `INFO`, `WARN`, or `ERROR` |
 | `--log-format` | Console log format: `text` or `json` |
 | `--access-log` | Enable control plane access logs |
@@ -378,6 +436,34 @@ For intercepted payloads:
 - `Edit and forward`
 - `Drop` — discards the request without forwarding it and closes the client connection
 
+### Hex view
+
+Request and response bodies, and raw TCP payloads, have a `Hex` view next to `Pretty`/`Raw` (`Text` for bodies that are not JSON or XML). It shows 16 bytes per row as offset, hex and ASCII, in the `hexdump -C` layout, with non-printable bytes shown as dots. The bytes are the body after chunked and `Content-Encoding` decoding; a non-HTTP payload is shown whole.
+
+Bodies with a non-text `Content-Type` (for example `image/png` or `application/octet-stream`) or that are not valid UTF-8 open in `Hex` by default. The view loads the first 64 KiB and shows `Showing first 64 KiB` with `Load all` for larger bodies.
+
+The bytes come from `GET /api/sessions/{id}/exchanges/{index}/body?direction=request|response`, which returns `bodyBase64` and `bodyByteLength` next to `bodyText`. Add `maxBytes=N` to limit `bodyBase64` to the first N bytes.
+
+### Compare exchanges
+
+To compare two requests, for example an original call and its replay, Cmd+click (Ctrl+click on Linux and Windows) both rows in the request table. Selected rows get a marker on the left, and the toolbar shows `Compare (N)`; picking a third row drops the oldest one, and clicking a selected row again removes it. `Compare (2)`, or the `Compare selected exchanges` palette command, opens the `Compare exchanges` dialog.
+
+`A` is always the exchange that started first. The `Request` and `Response` tabs each show the start line, a header table (matched by name, ignoring case, with changed, added and removed headers highlighted) and a line diff of the body. JSON and XML bodies are pretty-printed before the diff, so a changed field shows up as its own line. Bodies cut off by the capture preview are loaded in full first.
+
+### WebSocket frames
+
+When the target answers a request with `101 Switching Protocols` and `Upgrade: websocket`, the connection is treated as WebSocket from then on. The upgrade request and the `101` response stay in the request table as one exchange with a `WebSocket` badge; every frame after it is stored separately, with client frames unmasked. Mock rules, interception and Host rewriting only apply to the HTTP part.
+
+For those sessions the detail panel shows `Exchange` and `Frames` tabs. `Frames` lists each frame with `#`, `Direction`, `Type`, `Size` and `Time`, and adds new frames live while the connection is open. The type is `Text`, `Binary`, `Continuation`, `Ping`, `Pong` or `Close {code} {reason}`, and the `All`, `Data` and `Control` chips filter the list. Selecting a frame shows its payload with the same `Pretty`/`Raw`/`Hex` viewer as HTTP bodies; binary and control frames open in `Hex`.
+
+- **Fragmented messages:** every fragment is listed, and the final one shows the whole message reassembled from its fragments.
+- **Compression:** when the handshake negotiates `permessage-deflate`, compressed messages are inflated (with or without context takeover) and tagged `compressed`; `Size` stays the size on the wire.
+- **Frames split across TCP reads** are joined before they are stored.
+
+Frame payloads count towards the [capture limit](#capture-limit). A protocol error (for example a control frame longer than 125 bytes or a continuation without a first fragment), a frame or message larger than 16 MiB, or a payload that does not inflate stops frame capture for that direction and records a `WEBSOCKET_CAPTURE_STOPPED` event with the reason; the traffic is still forwarded.
+
+The frames are also available from `GET /api/sessions/{id}/ws-frames?afterSeq=N&limit=N` (`limit` defaults to 200, up to 1000). Each frame has `seq`, `direction`, `opcode`, `fin`, `length` (wire size), `payloadBytes`, `storedBytes`, `payloadBase64`, `compressed`, `closeCode`, `closeReason`, `message` (`opcode`, `payloadBytes`, `storedBytes`, `payloadBase64` on the final fragment of a fragmented message) and `timestamp`, and `hasMore` tells whether more frames follow. The SSE stream sends a `ws-frame` event for each stored frame. Session export and import (`/api/export`) does not include frames yet.
+
 ### Request Builder
 
 The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it with `Send to target` or `Send via proxy`. The builder stays open after sending and shows the response status, headers and body below the form, so you can tweak the request and send it again. Bodies larger than 1 MiB are truncated in this view. Imported HAR entries prefill the same modal.
@@ -387,7 +473,27 @@ The `New request` button in the sidebar opens a Request Builder modal: pick a ro
 ### HAR export and import
 
 - `Export HAR` — exports all sessions in the active route as a HAR 1.2 file, importable in Chrome DevTools or Postman
+- `Export filtered as HAR` (request table toolbar) — exports only the requests that match the current filters (search, method, status and time range), across all pages, up to 1,000 requests
 - `Import HAR` — the sidebar's import button loads a HAR file and opens the Request Builder prefilled with a chosen entry (method, path, query, headers, body); if the file has multiple entries, a picker lets you choose which one to load
+
+### Time range filter
+
+The request table toolbar has a `Time` selector: `Last 15 min`, `Last hour`, `Last 24 h`, `All time` and `Custom…`. `Custom…` shows `From` and `To` fields in local time; `To` includes its whole minute. The selection is kept in the browser (localStorage) and `Clear filters` resets it to `All time`. Relative ranges are computed when the table loads, so paging through results keeps the same window.
+
+`GET /api/requests` and `GET /api/request-facets` accept the same range as `from` and `to` ISO-8601 instants (for example `2026-12-18T10:00:00Z`), compared with the start of each request. Both bounds are inclusive and optional. An invalid value returns `400`.
+
+### Session export and import
+
+A HAR file only keeps HTTP requests. To move captured sessions between tcpmon instances, including raw TCP traffic, use a session export. In the UI, use the sidebar buttons `Export sessions` and `Import sessions`, or the command palette entries with the same names. `Export sessions` exports the selected route, or every route when none is selected.
+
+- `GET /api/export?routeId=&from=&to=` downloads `tcpmon-export-{date}.json` in the `tcpmon-export/v1` format. Every session comes with its events and the payload bytes in base64. `from` and `to` are ISO-8601 instants (`2026-12-17T10:00:00Z`) compared with the session start, and both bounds are inclusive. All parameters are optional.
+- By default the headers listed in `ui.redactHeaders` are replaced with `[redacted]` in the exported payloads, like in every other control plane response. Add `includeSecrets=true` to export the original bytes. The file then contains credentials, so treat it as a secret.
+- `POST /api/import` takes the exported file (up to 50 MB) and returns `{"imported": n, "skipped": m}`:
+  - imported sessions get new ids, so importing the same file twice stores the sessions twice;
+  - a session keeps its route when a route with that id exists, otherwise it appears under the `imported` group;
+  - sessions that were still open at export time are stored as `CLOSED`;
+  - malformed sessions are skipped;
+  - a file with another format version is rejected with `400`.
 
 ### Overview and route health
 
@@ -401,34 +507,91 @@ The `Overview` view shows every route at once for the last 15 minutes, hour or 2
   - `idle`: no requests in the window.
 - Each route row and the totals include `requests`, `errors`, `noResponses` (already included in `errors`), `clientErrors`, `errorRate`, `p50Ms` and `p95Ms`.
 
+### Prometheus metrics
+
+`GET /api/metrics` returns the Prometheus text format (`text/plain; version=0.0.4`). When a token is configured it requires the token, like the rest of `/api/*`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `tcpmon_connections_active` | gauge | `route` | Client connections open right now |
+| `tcpmon_connections_total` | counter | `route` | Client connections accepted since start (rejected ones are not counted) |
+| `tcpmon_bytes_total` | counter | `route`, `direction` (`client_to_target`, `target_to_client`) | Bytes forwarded, including mock responses and bytes beyond the capture limit |
+| `tcpmon_exchanges_total` | counter | `route`, `status_class` (`1xx` to `5xx`) | HTTP responses seen, counted when a chunk from the target starts with a status line |
+| `tcpmon_pending_intercepts` | gauge | none | Payloads held for interception |
+| `tcpmon_sessions_stored` | gauge | none | Sessions in the session database |
+
+The counters are kept in memory. They reset when the process restarts and are not affected by retention. Every configured route is listed, with zero values when it has no traffic.
+
+Sample scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: tcpmon
+    metrics_path: /api/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/tcpmon-token
+    static_configs:
+      - targets: ["tcpmon:8080"]
+```
+
 ### Configuration panel
 
 The topbar exposes a `Config` button that shows the active proxy configuration: routes, listener and target addresses, transport modes, and intercept mode. This reads from `GET /api/config`.
 
 ## Security
 
+Defaults in 0.7.0:
+
+- **Token on exposed hosts** — on a loopback host the API is open; on any other host (for example `0.0.0.0` in Docker) a token is always required, and one is generated when none is set. See [Authentication](#authentication).
+- **No cross-site writes** — `POST`, `PUT`, `PATCH` and `DELETE` requests whose `Origin` header does not match the control plane are rejected with `403`. Clients that send no `Origin` (curl, scripts) are not affected.
+- **Strict Content Security Policy** — the UI loads scripts and styles only from its own origin, with no inline code.
+- **Credentials masked** — `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` values are redacted in API responses and exports. See [Sensitive header redaction](#sensitive-header-redaction).
+- **Unprivileged container** — the Docker image runs as UID `10001`.
+
 ### Authentication
 
-When `--ui-token` is set, every `/api/*` request must include:
+The token is resolved in this order: `--ui-token`, the `TCPMON_UI_TOKEN` environment variable, then `ui.apiToken` in the config file. Prefer the environment variable over the flag so the token does not show up in `ps` output.
+
+When a token is set, every `/api/*` request must include:
 
 ```
 Authorization: Bearer your-secret-token
 ```
 
-The SSE endpoint (`/api/events`) also accepts the token as a query parameter for browser `EventSource` clients that cannot set custom headers:
+The web UI asks for the token once and stores it in an `HttpOnly` session cookie, which the browser also sends on the live updates stream (`/api/events`). Scripts and other clients send the `Authorization` header, including on the SSE stream:
 
-```
-GET /api/events?token=your-secret-token
+```bash
+curl -N -H "Authorization: Bearer your-secret-token" http://127.0.0.1:8080/api/events
 ```
 
-When the flag is omitted, the API is open (default for local use).
+The token is never accepted as a URL query parameter, because URLs end up in logs, browser history and `Referer` headers.
+
+When no token is configured:
+
+- on a loopback host (`127.0.0.1`, `localhost`, `::1`), the API is open (default for local use);
+- on any other host (for example `0.0.0.0`), a random token is generated at startup and logged once as `Control plane exposed on <host>:<port>; generated API token: <token>`. The token changes on every restart, so set your own for stable access.
+
+Tokens are compared in constant time.
+
+### Sensitive header redaction
+
+Values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` are masked in every API response: parsed headers, raw payloads used by the intercept editor, and exchange bodies. The UI shows them as `••• (redacted)`. Change the list with `ui.redactHeaders` or `--ui-redact-headers`; an empty list disables redaction.
+
+Captured traffic is stored unmodified, so:
+
+- replaying a captured request sends the original values;
+- editing an intercepted request or using **Edit & send** keeps the original value for any header still showing the placeholder (`[redacted]`), while values you type are sent as typed;
+- **Copy as cURL**, HAR export and JSON/XML downloads contain the placeholder, not the secret.
+
+Redaction applies to HTTP header blocks only; raw TCP payloads and HTTP bodies are shown as captured.
 
 ### HTTPS for the control plane
 
 Provide a PKCS12 or JKS keystore to serve the UI over HTTPS:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar \
+java -jar target/tcpmon-tls-0.7.0.jar \
   --ui-tls-keystore ./ui.p12 \
   --ui-tls-keystore-password changeit
 ```
@@ -443,14 +606,18 @@ Do not delete or move `db.key` while routes with TLS passwords exist in the data
 
 ### HTTP security headers
 
-All responses include:
+The UI page and API responses include:
 
 | Header | Value |
 |---|---|
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
 | `X-Frame-Options` | `DENY` |
 | `X-Content-Type-Options` | `nosniff` |
-| `X-XSS-Protection` | `1; mode=block` |
+| `Referrer-Policy` | `no-referrer` |
+| `Permissions-Policy` | `geolocation=(), microphone=(), camera=()` |
 | `Cache-Control` | `no-store` |
+
+Static assets (`/assets/*`) and the live updates stream (`/api/events`) send `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-cache`.
 
 ## Persistence
 
@@ -472,6 +639,37 @@ sessions/
 - event details used by the local UI
 
 `pending payloads` remain in memory only and are not restored after restart.
+
+### Retention
+
+By default every session is kept and `sessions.db` grows without limit. Set a retention policy to bound it:
+
+```bash
+java -jar target/tcpmon-tls-0.7.0.jar --retention-max-age 7d --retention-max-sessions 10000
+```
+
+- A background job runs every minute and removes closed sessions, with their events and exchanges.
+- `--retention-max-age` removes sessions that started before `now - maxAge`.
+- `--retention-max-sessions` removes the oldest closed sessions until the total is within the limit.
+- Open sessions and sessions with a pending intercept are never removed, so the total can briefly exceed the limit.
+- The policy and the last run appear in `GET /api/runtime` (`retention`) and in the Overview strip (`Retention`).
+
+SQLite reuses the freed pages for new traffic but does not shrink the file. Run `sqlite3 sessions/sessions.db 'VACUUM'` while tcpmon-tls is stopped to reclaim disk space.
+
+### Connection limits
+
+- **Idle timeout** (`--proxy-idle-timeout`, default `5m`): a connection with no reads or writes for this long is closed. The session ends with status `IDLE_TIMEOUT` and shows `Closed: idle timeout` in its timeline. Connections holding an intercepted payload stay open while you decide. Raise it or pass `0` for long-polling, SSE or WebSocket clients that stay quiet for longer.
+- **Connect timeout** (`--proxy-connect-timeout`, default `10s`): an upstream that does not accept the connection in time fails the session with `TARGET_CONNECT_FAILED`.
+- **Max connections** (`--proxy-max-connections`): extra connections are closed right away. They are logged and counted in `GET /api/runtime` (`proxyLimits.rejectedConnections`) but do not create sessions, so a connection flood cannot fill the session store.
+
+### Capture limit
+
+Long-lived connections (downloads, streaming, large uploads) can store a lot of data. `--capture-max-bytes 10MB` caps the payload bytes stored per session, counting both directions:
+
+- the proxy keeps forwarding all traffic; only storage stops;
+- the payload that crosses the limit is stored up to the limit, and later payloads are skipped;
+- the session gets a `CAPTURE_TRUNCATED` event and a `Capture truncated` badge in the request table and the exchange header;
+- intercepted (held) payloads are always stored in full, because the UI needs them to forward or edit the message.
 
 ## Interception
 
@@ -509,9 +707,9 @@ Time a request spends held by the interceptor is recorded separately as `heldMs`
 ## Current limitations
 
 - the UI HTTP parser supports `Content-Length`, `Transfer-Encoding: chunked`, `gzip`, `deflate`, and `br`
-- it still does not interpret:
-  - WebSocket
-  - incremental HTTP streaming
+- it does not interpret HTTP/2 or incremental HTTP streaming
+- WebSocket capture decodes `permessage-deflate` but no other extension; a connection using another one stops
+  frame capture after the upgrade (the traffic is still forwarded)
 - the tool is optimized for local debugging, not high throughput
 - the UI is focused on HTTP; generic TCP traffic falls back to raw view
 
@@ -525,7 +723,7 @@ mvn -q test
 npm run test:web
 ```
 
-`npm run test:all` runs both suites. `mvn -q test` covers the Java backend and control plane. `npm run test:web` runs the lightweight frontend helper suite with Node's built-in test runner, without extra dependencies.
+`npm run test:all` runs both suites. `mvn -q test` covers the Java backend and control plane. Proxy integration tests (`*IntegrationTest`) are excluded from `mvn test` and run with `mvn -q verify`. `npm run test:web` runs the lightweight frontend helper suite with Node's built-in test runner, without extra dependencies.
 
 ## License
 

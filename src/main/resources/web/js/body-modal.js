@@ -21,7 +21,10 @@ function renderBodyViewModalViewer(decoded, bodyText) {
         rawText,
         structuredMode: mode,
         directionKey: bodyModalIsRequest ? 'Request' : 'Response',
-        alwaysShowSearch: true
+        alwaysShowSearch: true,
+        loadBodyBytes: buildBodyBytesLoader(
+          getState('activeSession') || '', getState('activeExchangeIndex') || 0, bodyModalIsRequest),
+        binary: isBinaryBody({ contentType: bodyContentType(merged), text: rawText })
       });
     }
   }

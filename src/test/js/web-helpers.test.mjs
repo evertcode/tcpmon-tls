@@ -343,6 +343,7 @@ function loadWebHelpers() {
   loadScript(context, 'overview.js');
   loadScript(context, 'command-palette.js');
   loadScript(context, 'actions.js');
+  loadScript(context, 'compare-modal.js');
   loadScript(context, 'workspace-split.js');
   return context;
 }
@@ -1750,6 +1751,87 @@ test('waterfall shows a held segment', () => {
   assert.match(html, /wf-row-total[\s\S]*>120 ms<\/span>/);
 });
 
+test('waterfall bars carry geometry as data attributes instead of inline styles', () => {
+  const ctx = loadWebHelpers();
+  const html = ctx.renderWaterfall({
+    startedAt: '2026-12-17T01:00:00.000Z',
+    endedAt: '2026-12-17T01:00:00.100Z',
+    events: [
+      { type: 'CLIENT_CONNECTED', timestamp: '2026-12-17T01:00:00.000Z' },
+      { type: 'TARGET_CONNECTED', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-17T01:00:00.020Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-17T01:00:00.100Z' }
+    ]
+  });
+  assert.doesNotMatch(html, /style=/);
+  assert.match(html, /class="wf-bar wf-bar-total" data-left="0" data-width="100"/);
+});
+
+test('applyWaterfallGeometry moves bar geometry into CSSOM styles', () => {
+  const ctx = loadWebHelpers();
+  const bar = { dataset: { left: '12.50', width: '40.00' }, style: {} };
+  const fragment = { querySelectorAll: selector => (selector === '.wf-bar[data-left]' ? [bar] : []) };
+  assert.equal(ctx.applyWaterfallGeometry(fragment), fragment);
+  assert.equal(bar.style.left, '12.50%');
+  assert.equal(bar.style.width, '40.00%');
+});
+
+test('applyInitialVisibility hides marked elements through the CSSOM', () => {
+  const context = createBrowserLikeContext();
+  const removed = [];
+  const element = { style: {}, removeAttribute: name => removed.push(name) };
+  context.document.querySelectorAll = selector => (selector === '[data-hidden-on-load]' ? [element] : []);
+  loadScript(context, 'initial-visibility.js');
+  assert.equal(element.style.display, 'none');
+  assert.deepEqual(removed, ['data-hidden-on-load']);
+});
+
+test('index.html has no inline scripts or style attributes so the CSP can forbid them', () => {
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.doesNotMatch(html, /<script(?![^>]*\bsrc=)[^>]*>/);
+  assert.doesNotMatch(html, /\sstyle="/);
+  assert.match(html, /<script src="\/assets\/js\/theme-bootstrap\.js"><\/script>/);
+  assert.match(html, /<script defer src="\/assets\/js\/initial-visibility\.js"><\/script>\s*<script defer src="\/assets\/js\/state\.js">/);
+});
+
+test('renders redacted header placeholder without a copy button', () => {
+  const ctx = loadWebHelpers();
+  const fragment = ctx.renderHeadersTable(
+    [{ name: 'Authorization', value: '[redacted]' }, { name: 'Host', value: 'api' }],
+    { isHttp: true },
+    true
+  );
+  const rows = fragment.querySelectorAll('tr');
+  const redacted = rows[0].querySelector('.header-value-redacted');
+  assert.ok(redacted, 'expected redacted placeholder');
+  assert.equal(redacted.textContent, '••• (redacted)');
+  assert.equal(redacted.title, 'Hidden by ui.redactHeaders. Replay uses the original value.');
+  assert.equal(rows[0].querySelector('.header-copy-btn'), null);
+  assert.ok(rows[1].querySelector('.header-copy-btn'), 'non-redacted header keeps copy button');
+});
+
+test('status cell shows capture truncated badge with configured limit', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('proxyConfig', { routes: [], capture: { maxBytesPerSession: 10485760, maxBytesPerSessionLabel: '10 MB' } });
+  const cell = ctx.buildStatusCell({ responseStatusCode: '200', captureTruncated: true });
+  const badge = cell.querySelector('.status-truncated');
+  assert.ok(badge, 'expected capture truncated badge');
+  assert.equal(badge.textContent, 'Capture truncated');
+  assert.equal(badge.title, 'Traffic beyond 10 MB was forwarded but not stored.');
+  assert.equal(ctx.buildStatusCell({ responseStatusCode: '200' }).querySelector('.status-truncated'), null);
+});
+
+test('idle timeout closes are explained in the no-response text and timeline', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'IDLE_TIMEOUT', details: { idleTimeoutMs: 300000 } }] }),
+    'No response \u00b7 closed by idle timeout'
+  );
+  const config = ctx.timelineConfig({ type: 'IDLE_TIMEOUT', details: { idleTimeoutMs: 300000 } });
+  assert.equal(config.label, 'Closed: idle timeout');
+  assert.equal(config.detail, 'No traffic for 300.0 s');
+});
+
 test('duration cell marks held requests', () => {
   const ctx = loadWebHelpers();
   const heldCell = ctx.buildDurationCell(120, 15600);
@@ -2005,6 +2087,28 @@ test('overview renders a compact telemetry strip instead of hero cards', () => {
   assert.match(strip.textContent, /1\.5 s/);
 });
 
+test('overview strip shows the retention policy when config is loaded', () => {
+  const ctx = loadWebHelpers();
+  ctx.setState('proxyConfig', { routes: [], retention: { enabled: true, maxAge: '7d', maxSessions: 10000 } });
+  ctx.setState('overviewData', {
+    windowMinutes: 60,
+    totals: { requests: 1, errors: 0, errorRate: 0, p50Ms: 5, p95Ms: 9 },
+    routes: [],
+    slowestPaths: []
+  });
+  ctx.renderOverview();
+  const strip = ctx.document.getElementById('overview').querySelector('.overview-telemetry-strip');
+  assert.equal(strip.querySelectorAll('.overview-telemetry-item').length, 5);
+  assert.match(strip.textContent, /Retention7d · 10,000 sessions/);
+});
+
+test('formats retention policy labels', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.formatRetentionPolicy({ enabled: false }), 'off');
+  assert.equal(ctx.formatRetentionPolicy({ enabled: true, maxAge: '12h', maxSessions: null }), '12h');
+  assert.equal(ctx.formatRetentionPolicy({ enabled: true, maxAge: null, maxSessions: 500 }), '500 sessions');
+});
+
 test('slowest paths rows open the route filtered to that path', () => {
   const ctx = loadWebHelpers();
   const card = ctx.buildSlowestPathsTable({
@@ -2045,6 +2149,7 @@ test('loadSessionDetails clears loading overlay and shows retry state on error',
 
 test('route header exposes edit, duplicate and delete actions for narrow viewports', () => {
   const ctx = loadWebHelpers();
+  ctx.patchState({ proxyConfig: { routes: [{ id: 'orders-api' }] } });
   const actions = ctx.buildRouteHeaderActions('orders-api', 0, true);
   const editBtn = actions.querySelector('[data-action="edit-route"]');
   const dupBtn = actions.querySelector('[data-action="duplicate-route"]');
@@ -2620,17 +2725,18 @@ test('idle route and zero-route states avoid triple redundant empty-state boxes 
   assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
 });
 
-test('buildRequestToolbar renders labeled controls for Method, Status, Rows, and Density', () => {
+test('buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density', () => {
   const ctx = loadWebHelpers();
   const toolbar = ctx.buildRequestToolbar('', false);
   const fields = toolbar.querySelectorAll('label.toolbar-field');
-  assert.equal(fields.length, 4);
+  assert.equal(fields.length, 5);
   const labels = fields.map(field => field.querySelector('.toolbar-field-label').textContent);
-  assert.deepEqual(labels, ['Method', 'Status', 'Rows', 'Density']);
+  assert.deepEqual(labels, ['Method', 'Status', 'Time', 'Rows', 'Density']);
   assert.equal(fields[0].getAttribute('for'), 'request-method-filter');
   assert.equal(fields[1].getAttribute('for'), 'request-status-code-filter');
-  assert.equal(fields[2].getAttribute('for'), 'request-page-size');
-  assert.equal(fields[3].getAttribute('for'), 'request-density');
+  assert.equal(fields[2].getAttribute('for'), 'request-time-range');
+  assert.equal(fields[3].getAttribute('for'), 'request-page-size');
+  assert.equal(fields[4].getAttribute('for'), 'request-density');
 });
 
 test('buildRequestSortHeader renders semantic button inside th with aria-sort state', () => {
@@ -3273,4 +3379,508 @@ test('request builder summary and overview route health reflect active target na
   const table = ctx.buildRouteHealthTable(viewModel);
   const flowEl = table.querySelector('.overview-flow');
   assert.equal(flowEl.textContent, '127.0.0.1:9001 → Staging (staging.local:8443) (+1)');
+});
+
+test('palette offers session export and import commands', () => {
+  const ctx = loadWebHelpers();
+  const commands = ctx.buildPaletteCommands({});
+  const exportCommand = commands.find(command => command.id === 'export-sessions');
+  const importCommand = commands.find(command => command.id === 'import-sessions');
+  assert.equal(exportCommand?.label, 'Export sessions');
+  assert.equal(importCommand?.label, 'Import sessions');
+  assert.equal(typeof exportCommand.run, 'function');
+  assert.equal(typeof importCommand.run, 'function');
+});
+
+test('session export url is scoped to the selected route', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.buildSessionExportUrl(null), '/api/export');
+  assert.equal(ctx.buildSessionExportUrl('payments api'), '/api/export?routeId=payments%20api');
+});
+
+test('import result toast reports imported and skipped sessions', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.formatImportResult({ imported: 3, skipped: 1 }), 'Imported 3 sessions (1 skipped)');
+  assert.equal(ctx.formatImportResult({ imported: 1, skipped: 0 }), 'Imported 1 session (0 skipped)');
+  assert.equal(ctx.formatImportResult({}), 'Imported 0 sessions (0 skipped)');
+});
+
+test('imported sessions appear as a route group without route actions', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({
+    proxyConfig: { routes: [{ id: 'route-a' }] },
+    allSessions: [
+      { sessionId: 's-1', routeId: 'route-a', status: 'CLOSED' },
+      { sessionId: 's-2', routeId: 'imported', status: 'CLOSED' },
+      { sessionId: 's-3', routeId: 'deleted-route', status: 'CLOSED' }
+    ],
+    routeStats: {}
+  });
+
+  assert.deepEqual(Array.from(ctx.groupedRoutes(), route => route.routeId).sort(), ['imported', 'route-a']);
+
+  const imported = ctx.groupedRoutes().find(route => route.routeId === 'imported');
+  const row = ctx.buildRouteListItem(imported, 'imported');
+  assert.equal(row.querySelector('[data-action="edit-route"]'), null);
+  assert.equal(row.querySelector('[data-action="delete-route"]'), null);
+
+  const header = ctx.buildRouteHeaderActions('imported', 0, true);
+  assert.equal(header.querySelector('[data-action="toggle-route-intercept"]'), null);
+  assert.equal(header.querySelector('[data-action="delete-route"]'), null);
+  assert.ok(header.querySelector('[data-action="export-har"]'));
+
+  const configured = ctx.buildRouteListItem(ctx.groupedRoutes().find(route => route.routeId === 'route-a'), 'route-a');
+  assert.ok(configured.querySelector('[data-action="edit-route"]'));
+});
+
+test('builds request query with time range', () => {
+  const ctx = loadWebHelpers();
+  const now = Date.parse('2026-12-18T12:00:00Z');
+
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange({ preset: '15m' }, now))),
+    { from: '2026-12-18T11:45:00.000Z', to: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange({ preset: 'all' }, now))), { from: null, to: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange({ preset: 'bogus' }, now))), { from: null, to: null });
+  assert.deepEqual(JSON.parse(JSON.stringify(ctx.resolveTimeRange(
+    { preset: 'custom', from: '2026-12-18T08:00:00Z', to: '2026-12-18T09:00:00Z' }, now))),
+  { from: '2026-12-18T08:00:00.000Z', to: '2026-12-18T09:00:00.000Z' });
+
+  const params = ctx.buildRequestQueryParams({
+    routeId: 'api', limit: 25, cursor: 'c-1', method: 'GET', statusCode: '', q: '  orders ',
+    range: ctx.resolveTimeRange({ preset: '1h' }, now)
+  });
+  assert.equal(params.toString(),
+    'limit=25&routeId=api&cursor=c-1&method=GET&q=orders&from=2026-12-18T11%3A00%3A00.000Z');
+
+  const facets = ctx.buildRequestQueryParams({ routeId: 'api', range: { from: null, to: '2026-12-18T09:00:00.000Z' } });
+  assert.equal(facets.toString(), 'routeId=api&to=2026-12-18T09%3A00%3A00.000Z');
+});
+
+test('time range preset persists, shows custom fields and is reset by clear filters', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  ctx.selectRequestTimeRangePreset('custom', Date.parse('2026-12-18T12:00:00Z'));
+  const stored = JSON.parse(ctx.localStorage.getItem('tcpmon-request-time-range'));
+  assert.equal(stored.preset, 'custom');
+  assert.equal(stored.from, '2026-12-18T11:00:00.000Z');
+  assert.equal(stored.to, '2026-12-18T12:00:00.000Z');
+
+  const toolbar = ctx.buildRequestToolbar('', true);
+  assert.ok(toolbar.querySelector('#request-time-from'));
+  assert.ok(toolbar.querySelector('#request-time-to'));
+  assert.ok(ctx.isTimeRangeActive());
+  assert.match(ctx.activeFilterSummary(), /^time range .+ – .+$/);
+
+  ctx.updateCustomTimeRange('2026-12-18T10:00', '2026-12-18T10:05');
+  const edited = ctx.getState('requestTimeRange');
+  assert.equal(Date.parse(edited.to) - Date.parse(new Date('2026-12-18T10:05').toISOString()), 59_999);
+  assert.equal(edited.from, new Date('2026-12-18T10:00').toISOString());
+  ctx.updateCustomTimeRange('2026-12-18T10:00', '');
+  assert.equal(ctx.getState('requestTimeRange').to, null);
+
+  ctx.selectRequestTimeRangePreset('24h');
+  assert.equal(ctx.describeTimeRange(), 'last 24 h');
+  assert.equal(ctx.buildRequestToolbar('', true).querySelector('#request-time-from'), null);
+
+  ctx.patchState({ requestMethodFilterValue: 'GET' });
+  ctx.resetRequestFilterState();
+  assert.equal(ctx.getState('requestMethodFilterValue'), '');
+  assert.equal(ctx.isTimeRangeActive(), false);
+  assert.equal(JSON.parse(ctx.localStorage.getItem('tcpmon-request-time-range')).preset, 'all');
+});
+
+test('builds har from filtered rows only', () => {
+  const ctx = loadWebHelpers();
+  const exchange = (index, path, status) => ({
+    index,
+    request: { size: 30, decoded: { request: { method: 'GET', path, version: 'HTTP/1.1' }, headers: [{ name: 'Host', value: 'api' }], bodyText: '' } },
+    response: { size: 12, decoded: { startLine: `HTTP/1.1 ${status} X`, headers: [], bodyText: 'preview' } }
+  });
+  const details = {
+    's-1': { targetAddress: 'api.local:443', events: [], exchanges: [exchange(0, '/one', 200), exchange(1, '/two', 404)] },
+    's-2': { targetAddress: 'api.local:443', events: [], exchanges: [exchange(0, '/three', 500)] }
+  };
+  // The filter matched exchange 1 of s-1 and exchange 0 of s-2, but not exchange 0 of s-1.
+  const rows = [
+    { sessionId: 's-1', exchangeIndex: 1, startedAt: '2026-12-18T10:00:01Z', durationMs: 40 },
+    { sessionId: 's-2', exchangeIndex: 0, startedAt: '2026-12-18T10:00:02Z', durationMs: 25 },
+    { sessionId: 's-gone', exchangeIndex: 0, startedAt: '2026-12-18T10:00:03Z', durationMs: 5 }
+  ];
+
+  const har = ctx.buildHarFromRows(rows, details, { 's-2:0': { request: '', response: 'full body' } });
+
+  assert.equal(har.log.version, '1.2');
+  assert.deepEqual(Array.from(har.log.entries, entry => entry.request.url),
+    ['https://api.local:443/two', 'https://api.local:443/three']);
+  assert.deepEqual(Array.from(har.log.entries, entry => entry.response.status), [404, 500]);
+  assert.equal(har.log.entries[0].startedDateTime, '2026-12-18T10:00:01.000Z');
+  assert.equal(har.log.entries[0].time, 40);
+  assert.equal(har.log.entries[0].response.content.text, 'preview');
+  assert.equal(har.log.entries[1].response.content.text, 'full body');
+});
+
+test('request toolbar offers filtered HAR export only when rows are shown', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]'), null);
+  ctx.patchState({ requestRows: [{ sessionId: 's-1', exchangeIndex: 0 }] });
+  const button = ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]');
+  assert.ok(button);
+  assert.match(button.textContent, /Export filtered as HAR/);
+});
+
+test('formats hex dump rows with offset hex and ascii', () => {
+  const ctx = loadWebHelpers();
+  const bytes = new Uint8Array(Array.from('Hello, hex view!AB', ch => ch.charCodeAt(0)));
+  const rows = ctx.formatHexDump(bytes).split('\n');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0], '00000000  48 65 6c 6c 6f 2c 20 68  65 78 20 76 69 65 77 21  |Hello, hex view!|');
+  assert.equal(rows[1], '00000010  41 42                                             |AB|');
+  assert.equal(ctx.formatHexDump(new Uint8Array([0x41]), 0x1000), '00001000  41                                                |A|');
+  assert.equal(ctx.formatHexDump(new Uint8Array(0)), '');
+});
+
+test('replaces non printable bytes with dots', () => {
+  const ctx = loadWebHelpers();
+  const dump = ctx.formatHexDump(new Uint8Array([0x00, 0x0a, 0x1f, 0x20, 0x7e, 0x7f, 0x80, 0xff]));
+  // 8 bytes: three control bytes, space, tilde, DEL and two non-ASCII bytes.
+  assert.equal(dump, '00000000  00 0a 1f 20 7e 7f 80 ff                           |... ~...|');
+});
+
+test('detects binary payloads', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.isBinaryBody({ contentType: 'image/png' }), true);
+  assert.equal(ctx.isBinaryBody({ contentType: 'application/octet-stream; charset=binary', text: 'abc' }), true);
+  assert.equal(ctx.isBinaryBody({ contentType: 'application/json; charset=utf-8', text: '{}' }), false);
+  assert.equal(ctx.isBinaryBody({ contentType: 'application/vnd.api+json', text: '{}' }), false);
+  assert.equal(ctx.isBinaryBody({ contentType: 'text/plain' }), false);
+  // Without a content type, invalid UTF-8 decides.
+  assert.equal(ctx.isBinaryBody({ bytes: new Uint8Array([0xff, 0xfe, 0x00]) }), true);
+  assert.equal(ctx.isBinaryBody({ bytes: new Uint8Array([0x68, 0x69]) }), false);
+  assert.equal(ctx.isBinaryBody({ text: 'GIF89a\uFFFD\uFFFD' }), true);
+  assert.equal(ctx.isBinaryBody({ text: 'plain text' }), false);
+});
+
+test('binary body opens in hex view with a 64 KiB limit and load all', async () => {
+  const ctx = loadWebHelpers();
+  const requested = [];
+  const total = 70 * 1024;
+  ctx.fetchJson = async url => {
+    requested.push(url);
+    const limited = url.includes('maxBytes=');
+    const length = limited ? 64 * 1024 : total;
+    return { bodyBase64: Buffer.alloc(length, 0x41).toString('base64'), bodyByteLength: total };
+  };
+  const decoded = {
+    isHttp: true,
+    bodyText: '\uFFFD\uFFFDPNG',
+    headers: [{ name: 'Content-Type', value: 'image/png' }]
+  };
+  const section = ctx.buildPayloadBodySection('\uFFFD\uFFFDPNG', true, false, false, 's-9', 2, decoded, true);
+  const viewer = section.querySelector('.body-viewer');
+  const hexBtn = section.querySelector('[data-body-view="hex"]');
+  assert.ok(hexBtn);
+  assert.equal(hexBtn.getAttribute('aria-pressed'), 'true');
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  assert.equal(requested[0], '/api/sessions/s-9/exchanges/2/body?direction=response&maxBytes=65536');
+  assert.equal(viewer.dataset.mode, 'hex');
+  assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  41 41/);
+  const notice = section.querySelector('.body-hex-notice');
+  assert.notEqual(notice.style.display, 'none');
+  assert.match(notice.textContent, /Showing first 64 KiB/);
+
+  notice.querySelector('.body-hex-load-all').listeners.click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requested[1], '/api/sessions/s-9/exchanges/2/body?direction=response');
+  assert.equal(notice.style.display, 'none');
+
+  section.querySelector('[data-body-view="pretty"]').listeners.click();
+  assert.equal(viewer.dataset.mode, 'text');
+  assert.equal(section.querySelector('[data-body-view="pretty"]').textContent, 'Text');
+});
+
+test('diff lines marks added and removed lines', () => {
+  const ctx = loadWebHelpers();
+  const lines = ctx.diffLines('{\n  "a": 1,\n  "b": 2\n}', '{\n  "a": 1,\n  "b": 3,\n  "c": 4\n}');
+  assert.deepEqual(JSON.parse(JSON.stringify(lines)), [
+    { type: 'equal', text: '{' },
+    { type: 'equal', text: '  "a": 1,' },
+    { type: 'removed', text: '  "b": 2' },
+    { type: 'added', text: '  "b": 3,' },
+    { type: 'added', text: '  "c": 4' },
+    { type: 'equal', text: '}' }
+  ]);
+});
+
+test('diff lines keeps common lines between changes', () => {
+  const ctx = loadWebHelpers();
+  const types = Array.from(ctx.diffLines('x\nkeep\ny', 'keep\nz'), line => `${line.type}:${line.text}`);
+  assert.deepEqual(types, ['removed:x', 'equal:keep', 'removed:y', 'added:z']);
+});
+
+test('diff headers reports changed values', () => {
+  const ctx = loadWebHelpers();
+  const rows = ctx.diffHeaders(
+    [{ name: 'Content-Type', value: 'application/json' }, { name: 'X-Old', value: '1' }, { name: 'Accept', value: '*/*' }],
+    [{ name: 'content-type', value: 'text/plain' }, { name: 'X-New', value: '2' }, { name: 'Accept', value: '*/*' }]
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
+    { name: 'Accept', type: 'equal', a: '*/*', b: '*/*' },
+    { name: 'Content-Type', type: 'changed', a: 'application/json', b: 'text/plain' },
+    { name: 'X-New', type: 'added', a: null, b: '2' },
+    { name: 'X-Old', type: 'removed', a: '1', b: null }
+  ]);
+});
+
+test('diff headers joins repeated headers', () => {
+  const ctx = loadWebHelpers();
+  const rows = ctx.diffHeaders(
+    [{ name: 'Set-Cookie', value: 'a=1' }, { name: 'Set-Cookie', value: 'b=2' }],
+    [{ name: 'Set-Cookie', value: 'a=1, b=2' }]
+  );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].type, 'equal');
+});
+
+test('diff of identical bodies has only equal lines', () => {
+  const ctx = loadWebHelpers();
+  const body = '{\n  "id": 7\n}';
+  const lines = ctx.diffLines(body, body);
+  assert.equal(lines.length, 3);
+  assert.ok(lines.every(line => line.type === 'equal'));
+});
+
+test('compare selection keeps the last two rows and toggles a row off', () => {
+  const ctx = loadWebHelpers();
+  ctx.toggleCompareSelection({ sessionId: 's-1', exchangeIndex: 0 });
+  ctx.toggleCompareSelection({ sessionId: 's-2', exchangeIndex: 0 });
+  ctx.toggleCompareSelection({ sessionId: 's-3', exchangeIndex: 1 });
+  assert.deepEqual(Array.from(ctx.getState('compareSelection'), item => item.sessionId), ['s-2', 's-3']);
+  assert.equal(ctx.isInCompareSelection('s-3', 1), true);
+  assert.equal(ctx.isInCompareSelection('s-1', 0), false);
+  ctx.toggleCompareSelection({ sessionId: 's-2', exchangeIndex: 0 });
+  assert.deepEqual(Array.from(ctx.getState('compareSelection'), item => item.sessionId), ['s-3']);
+});
+
+test('request toolbar shows compare button enabled only with two selected rows', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.buildRequestToolbar('', false).querySelector('[data-action="open-compare-modal"]'), null);
+  ctx.toggleCompareSelection({ sessionId: 's-1', exchangeIndex: 0 });
+  let button = ctx.buildRequestToolbar('', false).querySelector('[data-action="open-compare-modal"]');
+  assert.equal(button.textContent, 'Compare (1)');
+  assert.equal(button.disabled, true);
+  ctx.toggleCompareSelection({ sessionId: 's-2', exchangeIndex: 0 });
+  button = ctx.buildRequestToolbar('', false).querySelector('[data-action="open-compare-modal"]');
+  assert.equal(button.textContent, 'Compare (2)');
+  assert.equal(button.disabled, false);
+});
+
+test('palette offers compare selected exchanges command', () => {
+  const ctx = loadWebHelpers();
+  const command = ctx.buildPaletteCommands({}).find(item => item.id === 'compare-exchanges');
+  assert.equal(command?.label, 'Compare selected exchanges');
+  assert.equal(typeof command.run, 'function');
+});
+
+test('compare part shows header changes and a pretty printed body diff', () => {
+  const ctx = loadWebHelpers();
+  const side = (status, body) => ({
+    payload: {
+      decoded: {
+        isHttp: true,
+        startLine: `HTTP/1.1 ${status}`,
+        headers: [{ name: 'Content-Type', value: 'application/json' }, { name: 'X-Run', value: status }],
+        bodyText: body
+      }
+    },
+    bodyText: null
+  });
+  const section = ctx.buildComparePart('response', side('200 OK', '{"id":1,"ok":true}'), side('500 Error', '{"id":1,"ok":false}'));
+  const changedHeaders = section.querySelectorAll('tr[data-diff-type="changed"]');
+  assert.equal(changedHeaders.length, 1);
+  const removed = section.querySelectorAll('.compare-line-removed').map(line => line.textContent);
+  const added = section.querySelectorAll('.compare-line-added').map(line => line.textContent);
+  assert.deepEqual(removed, ['- HTTP/1.1 200 OK', '-   "ok": true']);
+  assert.deepEqual(added, ['+ HTTP/1.1 500 Error', '+   "ok": false']);
+});
+
+test('compare orders the selection with the earlier exchange first', () => {
+  const ctx = loadWebHelpers();
+  const later = { sessionId: 's-2', startedAt: '2026-12-18T10:00:05Z' };
+  const earlier = { sessionId: 's-1', startedAt: '2026-12-18T10:00:01Z' };
+  assert.deepEqual(Array.from(ctx.orderCompareSelection([later, earlier]), item => item.sessionId), ['s-1', 's-2']);
+  assert.deepEqual(Array.from(ctx.orderCompareSelection([{ sessionId: 'x' }, { sessionId: 'y' }]), item => item.sessionId), ['x', 'y']);
+});
+
+const wsFrame = (seq, direction, opcode, text, extra = {}) => ({
+  seq,
+  direction,
+  opcode,
+  fin: true,
+  length: Buffer.byteLength(text),
+  storedBytes: Buffer.byteLength(text),
+  payloadBase64: Buffer.from(text).toString('base64'),
+  timestamp: '2026-12-18T10:00:00Z',
+  ...extra
+});
+
+test('websocket frame labels name every frame type and direction', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 1 }), 'Text');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 2 }), 'Binary');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 0 }), 'Continuation');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 9 }), 'Ping');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 10 }), 'Pong');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 8, closeCode: 1000, closeReason: 'bye' }), 'Close 1000 bye');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 8, closeCode: null, closeReason: null }), 'Close');
+  assert.equal(ctx.websocketFrameTypeLabel({ opcode: 3 }), 'Opcode 0x3');
+  assert.equal(ctx.websocketDirectionLabel('CLIENT_TO_TARGET'), 'Client → Target');
+  assert.equal(ctx.websocketDirectionLabel('TARGET_TO_CLIENT'), 'Target → Client');
+  assert.equal(ctx.formatBytesText(1536), '1.5 KB');
+});
+
+test('frames table lists seq direction type size and time with the selected row marked', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildWebSocketFramesTable([
+    wsFrame(1, 'CLIENT_TO_TARGET', 1, 'hi'),
+    wsFrame(2, 'TARGET_TO_CLIENT', 2, 'abc')
+  ], 2);
+  assert.deepEqual(Array.from(table.querySelectorAll('th'), th => th.textContent), ['#', 'Direction', 'Type', 'Size', 'Time']);
+  const rows = table.querySelectorAll('tr.ws-frame-row');
+  assert.equal(rows.length, 2);
+  assert.deepEqual(Array.from(rows[0].querySelectorAll('td'), td => td.textContent).slice(0, 4),
+    ['1', 'Client → Target', 'Text', '2 B']);
+  assert.equal(rows[1].dataset.action, 'select-ws-frame');
+  assert.equal(rows[1].dataset.seq, '2');
+  assert.ok(rows[1].className.includes('active'));
+  assert.ok(!rows[0].className.includes('active'));
+});
+
+test('frame preview pretty prints json text frames', () => {
+  const ctx = loadWebHelpers();
+  const preview = ctx.buildWebSocketFramePreview(wsFrame(3, 'TARGET_TO_CLIENT', 1, '{"type":"tick","n":1}'));
+  const viewer = preview.querySelector('.body-viewer');
+  assert.equal(viewer.dataset.mode, 'json');
+  assert.match(viewer.querySelector('.body-viewer-code').textContent, /"type": "tick"/);
+  assert.ok(preview.querySelector('[data-body-view="hex"]'));
+  assert.match(preview.querySelector('.payload-body-title').textContent, /Frame #3/);
+});
+
+test('frame preview opens binary frames in hex', async () => {
+  const ctx = loadWebHelpers();
+  const frame = { ...wsFrame(4, 'CLIENT_TO_TARGET', 2, ''), length: 3, storedBytes: 3, payloadBase64: Buffer.from([0, 1, 255]).toString('base64') };
+  const preview = ctx.buildWebSocketFramePreview(frame);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const viewer = preview.querySelector('.body-viewer');
+  assert.equal(viewer.dataset.mode, 'hex');
+  assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  00 01 ff/);
+});
+
+test('websocket sessions show exchange and frames tabs', () => {
+  const ctx = loadWebHelpers();
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false });
+  assert.equal(ctx.document.getElementById('payloads').querySelector('[data-action="select-detail-tab"]'), null);
+
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: true });
+  const tabs = ctx.document.getElementById('payloads').querySelectorAll('[data-action="select-detail-tab"]');
+  assert.deepEqual(Array.from(tabs, tab => tab.textContent), ['Exchange', 'Frames']);
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+});
+
+test('frames tab loads frames and appends new ones after the last seq', async () => {
+  const ctx = loadWebHelpers();
+  const requested = [];
+  ctx.fetchJson = async url => {
+    requested.push(url);
+    return url.includes('afterSeq=2')
+      ? { frames: [wsFrame(3, 'TARGET_TO_CLIENT', 1, 'later')], hasMore: false }
+      : { frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'hi'), wsFrame(2, 'TARGET_TO_CLIENT', 1, 'hello')], hasMore: false };
+  };
+  ctx.document.getElementById('ws-frames-panel');
+  ctx.patchState({ activeSession: 's-ws', detailTab: 'frames' });
+
+  ctx.showWebSocketFrames('s-ws');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requested[0], '/api/sessions/s-ws/ws-frames?limit=500');
+  assert.equal(ctx.getState('webSocketFrames').selectedSeq, 1);
+  assert.equal(ctx.document.getElementById('ws-frames-panel').querySelectorAll('tr.ws-frame-row').length, 2);
+
+  await ctx.loadWebSocketFrames('s-ws');
+  assert.equal(requested[1], '/api/sessions/s-ws/ws-frames?limit=500&afterSeq=2');
+  assert.deepEqual(Array.from(ctx.getState('webSocketFrames').frames, frame => frame.seq), [1, 2, 3]);
+
+  ctx.selectWebSocketFrame('3');
+  assert.match(ctx.document.getElementById('ws-frames-panel').querySelector('.payload-body-title').textContent, /Frame #3/);
+});
+
+test('request rows show a websocket badge for upgraded sessions', () => {
+  const ctx = loadWebHelpers();
+  const cell = ctx.buildStatusCell({ responseStatusCode: '101', websocket: true });
+  assert.ok(Array.from(cell.querySelectorAll('.status-badge'), badge => badge.textContent).includes('WebSocket'));
+});
+
+test('frames panel keeps the preview while the same frame stays selected', () => {
+  const ctx = loadWebHelpers();
+  const panel = ctx.document.getElementById('ws-frames-panel');
+  ctx.patchState({ webSocketFrames: { sessionId: 's', frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'a')], hasMore: false, selectedSeq: 1, loading: false, error: null } });
+  ctx.renderWebSocketFramesPanel();
+  const preview = panel.querySelector('.ws-frame-preview');
+
+  ctx.patchState({ webSocketFrames: { ...ctx.getState('webSocketFrames'), frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'a'), wsFrame(2, 'TARGET_TO_CLIENT', 1, 'b')] } });
+  ctx.renderWebSocketFramesPanel();
+  assert.equal(panel.querySelector('.ws-frame-preview'), preview);
+  assert.equal(panel.querySelectorAll('tr.ws-frame-row').length, 2);
+
+  ctx.selectWebSocketFrame(2);
+  assert.notEqual(panel.querySelector('.ws-frame-preview'), preview);
+});
+
+test('frame filter chips show all, data or control frames', () => {
+  const ctx = loadWebHelpers();
+  const frames = [
+    wsFrame(1, 'CLIENT_TO_TARGET', 1, 'a'),
+    wsFrame(2, 'TARGET_TO_CLIENT', 9, 'p'),
+    wsFrame(3, 'TARGET_TO_CLIENT', 0, 'b'),
+    wsFrame(4, 'TARGET_TO_CLIENT', 8, '', { closeCode: 1000, closeReason: 'done' })
+  ];
+  assert.deepEqual(Array.from(ctx.filterWebSocketFrames(frames, 'all'), frame => frame.seq), [1, 2, 3, 4]);
+  assert.deepEqual(Array.from(ctx.filterWebSocketFrames(frames, 'data'), frame => frame.seq), [1, 3]);
+  assert.deepEqual(Array.from(ctx.filterWebSocketFrames(frames, 'control'), frame => frame.seq), [2, 4]);
+
+  const panel = ctx.document.getElementById('ws-frames-panel');
+  ctx.patchState({ webSocketFrames: { sessionId: 's', frames, hasMore: false, selectedSeq: 1, loading: false, error: null } });
+  ctx.renderWebSocketFramesPanel();
+  const chips = panel.querySelectorAll('[data-action="filter-ws-frames"]');
+  assert.deepEqual(Array.from(chips, chip => chip.textContent), ['All', 'Data', 'Control']);
+  assert.equal(chips[0].getAttribute('aria-pressed'), 'true');
+
+  ctx.setWebSocketFrameFilter('control');
+  assert.deepEqual(Array.from(panel.querySelectorAll('tr.ws-frame-row'), row => row.dataset.seq), ['2', '4']);
+  assert.equal(panel.querySelectorAll('tr.ws-frame-row')[1].querySelectorAll('td')[2].textContent, 'Close 1000 done');
+  assert.match(panel.querySelector('.payload-body-title').textContent, /Frame #2/, 'selection falls back to the first visible frame');
+});
+
+test('compressed frames get a compressed tag in the table and preview', () => {
+  const ctx = loadWebHelpers();
+  const frame = wsFrame(5, 'TARGET_TO_CLIENT', 1, '{"a":1}', { compressed: true, length: 6, payloadBytes: 7 });
+  const table = ctx.buildWebSocketFramesTable([frame], 5);
+  assert.equal(table.querySelector('.ws-frame-tag').textContent, 'compressed');
+  const preview = ctx.buildWebSocketFramePreview(frame);
+  assert.equal(preview.querySelector('.ws-frame-tag').textContent, 'compressed');
+  assert.ok(!preview.querySelector('.payload-body-title').textContent.includes('stored'));
+});
+
+test('final fragment preview shows the reassembled message', () => {
+  const ctx = loadWebHelpers();
+  const frame = wsFrame(7, 'TARGET_TO_CLIENT', 0, '"}', {
+    message: { opcode: 1, payloadBytes: 15, storedBytes: 15, payloadBase64: Buffer.from('{"greeting":"hi"}').toString('base64') }
+  });
+  const preview = ctx.buildWebSocketFramePreview(frame);
+  assert.match(preview.querySelector('.payload-body-title').textContent, /Text message reassembled from fragments/);
+  assert.equal(preview.querySelector('.body-viewer').dataset.mode, 'json');
+  assert.match(preview.querySelector('.body-viewer-code').textContent, /"greeting": "hi"/);
 });

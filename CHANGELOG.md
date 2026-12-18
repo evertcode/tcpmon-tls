@@ -1,5 +1,38 @@
 # Changelog
 
+## [0.7.0] - 2026-12-18
+
+### Upgrade notes
+
+- **A token is required on exposed hosts** — when the control plane binds to a non-loopback address (for example `0.0.0.0` in Docker) and no token is set, a random token is generated at startup and logged once. Set `TCPMON_UI_TOKEN` (or `--ui-token`) for a stable token. Loopback hosts stay open by default
+- **Idle connections close after 5 minutes** — proxied connections with no traffic are closed after `--proxy-idle-timeout` (default `5m`; `0` restores the old behavior). Connections holding an intercepted payload are never closed for idleness
+- **API responses mask credentials** — `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` values are redacted in API responses and exports. Pass `--ui-redact-headers=` to turn redaction off, or `includeSecrets=true` on `/api/export`
+- **Docker runs as a non-root user** — the image runs as UID/GID `10001`. An existing `sessions_data` volume needs a one-time `chown`, described in the README
+- **Automatic database migration** — `sessions.db` moves from schema v15 to v18 on first start (capture truncation flag, WebSocket frames)
+
+### Features
+
+- **Secure-by-default control plane** — tokens are read from `TCPMON_UI_TOKEN` so they stay out of `ps` output and are compared in constant time. Cross-origin `POST`/`PUT`/`PATCH`/`DELETE` requests are rejected with `403`, and a strict Content Security Policy without `unsafe-inline` applies to the UI
+- **Sensitive header redaction** — credentials and cookies are masked in session details, request rows, HAR exports and session exports, configurable with `--ui-redact-headers`. Captured bytes stay intact, so replays and edited forwards keep sending the original values
+- **Health endpoint** — `GET /api/health` returns `{"status":"UP","version":…,"uptimeSeconds":…}` without a token and without traffic data. The Docker image declares a `HEALTHCHECK` against it
+- **Session retention** — `--retention-max-age` and `--retention-max-sessions` remove closed sessions in the background, oldest first, never touching open sessions or held intercepts
+- **Capture limit** — `--capture-max-bytes` stops storing a session's payloads beyond a size while all traffic is still forwarded. Truncated sessions show a `Capture truncated` badge
+- **Proxy timeouts and connection limit** — `--proxy-idle-timeout`, `--proxy-connect-timeout` (default `10s`) and `--proxy-max-connections`, which rejects extra connections without creating sessions
+- **Prometheus metrics** — `GET /api/metrics` exposes per-route connection, byte and HTTP status class counters, plus pending intercept and stored session gauges
+- **Session export and import** — move sessions, including raw TCP traffic, between instances as a versioned bundle with `GET /api/export` and `POST /api/import` or from the sidebar and command palette. Sessions whose route does not exist appear under an `imported` group
+- **Time range filter** — the request table filters by `Last 15 min`, `Last hour`, `Last 24 h` or a custom range, remembered between visits and backed by `from`/`to` on `/api/requests` and `/api/request-facets`. `Export filtered as HAR` writes exactly the rows that match the current filters
+- **Hex view** — request, response and raw TCP bodies have a `Hex` view (offset, hex and ASCII in the `hexdump -C` layout). Binary content types and invalid UTF-8 open in `Hex`, showing the first 64 KiB with `Load all`
+- **Compare two exchanges** — Cmd/Ctrl+click two requests and choose `Compare (2)` or `Compare selected exchanges` to see their start lines, headers and pretty-printed bodies diffed side by side, with the earlier exchange as `A`
+- **WebSocket frames** — after a `101 Switching Protocols` upgrade, frames are stored one by one and shown live in a `Frames` tab with `Text`, `Binary`, `Continuation`, `Ping`, `Pong` and `Close {code} {reason}` types, `All`/`Data`/`Control` filters and a `Pretty`/`Raw`/`Hex` preview. Fragmented messages are reassembled, `permessage-deflate` messages are inflated and tagged `compressed`, and frames are available from `GET /api/sessions/{id}/ws-frames` and the `ws-frame` live event. Upgraded sessions get a `WebSocket` badge
+
+### Bug fixes
+
+- **Released intercepts no longer race the idle timeout** — forwarding a held payload could let the next idle check close the client connection before the upstream response arrived
+- **The routes view shows again on screens 1180 px wide or narrower** — since 0.6.16 a misplaced CSS selector hid the whole route list, request table and exchange detail on tablets and phones
+- **WebSocket traffic is no longer parsed as HTTP** — bytes after the upgrade used to be stored as payloads of the `101` exchange
+- **Documentation matches the server** — the README no longer promises a `?token=` query parameter on `/api/events` (use the session cookie or the `Authorization` header) or an `X-XSS-Protection` header, and now lists the security headers actually sent
+- **CI runs the proxy integration tests** — the build and release workflows run `mvn verify`, so the tests that drive a real proxy over sockets (TLS, interception, timeouts, WebSocket) gate every change
+
 ## [0.6.16] - 2026-12-17
 
 ### Features
