@@ -84,6 +84,22 @@ TCPMON_UI_TOKEN=your-secret-token docker compose up --build
 
 If `TCPMON_UI_TOKEN` is not set, a random token is generated at startup and printed once in the container logs (`docker compose logs tcpmon | grep "generated API token"`).
 
+The image runs as the unprivileged user `tcpmon` (UID/GID `10001`) and declares a `HEALTHCHECK` against `GET /api/health`, so `docker ps` reports `healthy` once the control plane is up. The check uses plain HTTP on port 8080: adjust it if you change `--ui-port` or enable `--ui-tls-keystore`.
+
+Upgrading from an image older than 0.7.0: files in an existing `sessions_data` volume are owned by root. Hand them over to the new user once:
+
+```bash
+docker compose run --rm --user root --entrypoint chown tcpmon -R 10001:10001 /app/sessions
+```
+
+### Health endpoint
+
+`GET /api/health` needs no token and returns no traffic data:
+
+```json
+{"status":"UP","version":"0.7.0","uptimeSeconds":42}
+```
+
 To pass additional CLI flags:
 
 ```bash

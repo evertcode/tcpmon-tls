@@ -802,6 +802,76 @@ class ControlPlaneServerTest {
         }
     }
 
+    @Test
+    void healthEndpointRespondsWithoutToken(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> health = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/health")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, health.statusCode());
+            assertEquals("UP", JsonSupport.objectMapper().readTree(health.body()).path("status").asText());
+
+            java.net.http.HttpResponse<String> protectedApi = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/runtime")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, protectedApi.statusCode());
+
+            java.net.http.HttpResponse<String> post = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/health"))
+                            .POST(java.net.http.HttpRequest.BodyPublishers.noBody()).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(405, post.statusCode());
+        });
+    }
+
+    @Test
+    void healthEndpointReportsVersionAndUptime(@TempDir Path tempDir) throws Exception {
+        int port;
+        try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {
+            port = probe.getLocalPort();
+        }
+        ProxyConfig config = overviewConfig(tempDir, port, null);
+        RouteConfig route = overviewRoute("route-a", 9000, "example.com");
+        Instant start = Instant.parse("2026-12-17T10:00:00Z");
+        java.util.concurrent.atomic.AtomicReference<Instant> now = new java.util.concurrent.atomic.AtomicReference<>(start);
+        java.time.Clock clock = new java.time.Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return java.time.ZoneOffset.UTC;
+            }
+
+            @Override
+            public java.time.Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public Instant instant() {
+                return now.get();
+            }
+        };
+        try (SessionStore store = new SessionStore(tempDir.resolve("sessions"), JsonSupport.objectMapper())) {
+            ControlPlaneServer server = new ControlPlaneServer(
+                    config, new RouteRegistry(List.of(route), store), (TcpMonProxy) null, store,
+                    new ReplayService(config, new RouteRegistry(List.of(route), null)), clock);
+            server.start();
+            try {
+                now.set(start.plusSeconds(123));
+                java.net.http.HttpResponse<String> health = java.net.http.HttpClient.newHttpClient().send(
+                        java.net.http.HttpRequest.newBuilder(java.net.URI.create("http://127.0.0.1:" + port + "/api/health"))
+                                .GET().build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString());
+
+                var json = JsonSupport.objectMapper().readTree(health.body());
+                assertEquals(123, json.path("uptimeSeconds").asLong());
+                assertEquals(ControlPlaneServer.applicationVersion(), json.path("version").asText());
+                assertEquals("dev", ControlPlaneServer.applicationVersion());
+            } finally {
+                server.close();
+            }
+        }
+    }
+
     private interface AuthenticatedScenario {
         void run(java.net.http.HttpClient client, String base) throws Exception;
     }

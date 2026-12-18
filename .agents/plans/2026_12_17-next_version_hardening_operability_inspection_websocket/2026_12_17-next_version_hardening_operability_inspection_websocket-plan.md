@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T00:30:00Z"
+last_implementation_at: "2026-12-18T01:15:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -142,7 +142,7 @@ Mask credentials in API responses and in the UI. Raw bytes stay in storage so re
 - [x] Render the redacted placeholder in `renderHeadersTable` (`actions.js`). Generated cURL keeps the placeholder.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 4: Health endpoint and container hardening
 
@@ -150,18 +150,21 @@ Add an unauthenticated liveness endpoint and run the container as non-root with 
 
 **Public contracts**
 
-- `GET /api/health` (no auth): `200 {"status":"UP","version":"0.7.0-SNAPSHOT","uptimeSeconds":123}`.
-- `Dockerfile`: non-root `USER tcpmon` that owns `/app/sessions`, plus `HEALTHCHECK CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1`.
+- `GET /api/health` (no auth, GET only): `200 {"status":"UP","version":"0.6.16","uptimeSeconds":123}`. The version comes from the jar manifest `Implementation-Version` (added to the shade `ManifestResourceTransformer` in `pom.xml`), or `dev` when running from classes.
+- `ControlPlaneServer`: package-private constructor that accepts a `java.time.Clock` (the public constructor uses `Clock.systemUTC()`) and `static String applicationVersion()`.
+- `Dockerfile`: non-root `USER tcpmon` (UID/GID `10001`) that owns `/app`, plus `HEALTHCHECK --interval=30s --timeout=3s --start-period=20s --retries=3 CMD wget -qO- http://127.0.0.1:8080/api/health || exit 1`.
+- README: Docker user and healthcheck, migration command for root-owned volumes from earlier images, and the health endpoint.
 - Tests `ControlPlaneServerTest`:
-  - `health endpoint responds without token`
+  - `health endpoint responds without token` (also checks protected APIs still return 401 and POST returns 405)
   - `health endpoint reports version and uptime`
 
 **To-do**
 
-- [ ] Implement the health handler, exempt from `requireAuth`.
-- [ ] Update the Dockerfile and docker-compose, then build the image locally and confirm the container reports `healthy`.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Implement the health handler, exempt from `requireAuth`.
+- [x] Update the Dockerfile (non-root user, HEALTHCHECK) and document it in the README.
+- [ ] Build the image locally and confirm the container reports `healthy` and runs as UID 10001. Pending: the Docker daemon was not running during implementation, and the user chose to verify it later.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 5: Session retention policy
@@ -440,6 +443,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Implement Phase 4 (health endpoint and container hardening) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 5 (session retention policy) with `/implement-plan-phase`.
 
-Intruders bounced and secrets masked by [Codely](https://codely.com)'s Turbotuga™, who keeps the keys in its shell. 🧱 🛡️ 🔑 🐢 💨
+Intruders bounced, secrets masked and a heartbeat on the shell, thanks to [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🐢 💨

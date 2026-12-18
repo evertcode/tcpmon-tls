@@ -85,6 +85,8 @@ public final class ControlPlaneServer implements AutoCloseable {
     private final TcpMonProxy proxy;
     private final UiConfig config;
     private final HeaderRedactor headerRedactor;
+    private final java.time.Clock clock;
+    private volatile Instant startedAt;
     private final SessionStore sessionStore;
     private final ReplayService replayService;
     private final OverviewAggregator overviewAggregator;
@@ -102,6 +104,11 @@ public final class ControlPlaneServer implements AutoCloseable {
     private HttpServer server;
 
     public ControlPlaneServer(ProxyConfig proxyConfig, RouteRegistry registry, TcpMonProxy proxy, SessionStore sessionStore, ReplayService replayService) {
+        this(proxyConfig, registry, proxy, sessionStore, replayService, java.time.Clock.systemUTC());
+    }
+
+    ControlPlaneServer(ProxyConfig proxyConfig, RouteRegistry registry, TcpMonProxy proxy, SessionStore sessionStore, ReplayService replayService, java.time.Clock clock) {
+        this.clock = clock;
         this.proxyConfig = proxyConfig;
         this.registry = registry;
         this.proxy = proxy;
@@ -125,6 +132,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         } else {
             server = HttpServer.create(address, 0);
         }
+        server.createContext("/api/health", this::handleHealth);
         server.createContext("/assets/", this::handleAsset);
         server.createContext("/", this::handleRoot);
         com.sun.net.httpserver.Filter originCheck = originCheckFilter();
@@ -142,6 +150,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         server.setExecutor(httpExecutor);
         sessionStore.addChangeListener(changeListener);
         server.start();
+        startedAt = clock.instant();
         log.info("Control plane started on {}:{} tlsEnabled={} authEnabled={}",
                 config.host(), config.port(), config.tlsMaterial() != null,
                 config.apiToken() != null && !config.apiToken().isBlank());
@@ -541,6 +550,26 @@ public final class ControlPlaneServer implements AutoCloseable {
             return;
         }
         sendJson(exchange, 200, buildConfigPayload());
+    }
+
+    /** Liveness probe for Docker and orchestrators. Unauthenticated on purpose: it exposes no traffic data. */
+    private void handleHealth(HttpExchange exchange) throws IOException {
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("status", "UP");
+        payload.put("version", applicationVersion());
+        payload.put("uptimeSeconds", startedAt == null ? 0
+                : Math.max(0, java.time.Duration.between(startedAt, clock.instant()).toSeconds()));
+        sendJson(exchange, 200, payload);
+    }
+
+    /** Version from the jar manifest ({@code Implementation-Version}); {@code dev} when running from classes. */
+    static String applicationVersion() {
+        String version = ControlPlaneServer.class.getPackage().getImplementationVersion();
+        return version == null || version.isBlank() ? "dev" : version;
     }
 
     private void handleRuntime(HttpExchange exchange) throws IOException {
