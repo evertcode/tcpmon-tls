@@ -51,6 +51,12 @@ function buildPaletteCommands(state = {}) {
       run: () => openSessionImportPicker()
     },
     {
+      id: 'compare-exchanges',
+      label: 'Compare selected exchanges',
+      hint: 'Request',
+      run: () => openCompareModal()
+    },
+    {
       id: 'clear-filters',
       label: 'Clear filters',
       hint: 'Request',

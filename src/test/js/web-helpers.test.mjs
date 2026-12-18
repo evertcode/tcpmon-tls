@@ -343,6 +343,7 @@ function loadWebHelpers() {
   loadScript(context, 'overview.js');
   loadScript(context, 'command-palette.js');
   loadScript(context, 'actions.js');
+  loadScript(context, 'compare-modal.js');
   loadScript(context, 'workspace-split.js');
   return context;
 }
@@ -3600,4 +3601,117 @@ test('binary body opens in hex view with a 64 KiB limit and load all', async () 
   section.querySelector('[data-body-view="pretty"]').listeners.click();
   assert.equal(viewer.dataset.mode, 'text');
   assert.equal(section.querySelector('[data-body-view="pretty"]').textContent, 'Text');
+});
+
+test('diff lines marks added and removed lines', () => {
+  const ctx = loadWebHelpers();
+  const lines = ctx.diffLines('{\n  "a": 1,\n  "b": 2\n}', '{\n  "a": 1,\n  "b": 3,\n  "c": 4\n}');
+  assert.deepEqual(JSON.parse(JSON.stringify(lines)), [
+    { type: 'equal', text: '{' },
+    { type: 'equal', text: '  "a": 1,' },
+    { type: 'removed', text: '  "b": 2' },
+    { type: 'added', text: '  "b": 3,' },
+    { type: 'added', text: '  "c": 4' },
+    { type: 'equal', text: '}' }
+  ]);
+});
+
+test('diff lines keeps common lines between changes', () => {
+  const ctx = loadWebHelpers();
+  const types = Array.from(ctx.diffLines('x\nkeep\ny', 'keep\nz'), line => `${line.type}:${line.text}`);
+  assert.deepEqual(types, ['removed:x', 'equal:keep', 'removed:y', 'added:z']);
+});
+
+test('diff headers reports changed values', () => {
+  const ctx = loadWebHelpers();
+  const rows = ctx.diffHeaders(
+    [{ name: 'Content-Type', value: 'application/json' }, { name: 'X-Old', value: '1' }, { name: 'Accept', value: '*/*' }],
+    [{ name: 'content-type', value: 'text/plain' }, { name: 'X-New', value: '2' }, { name: 'Accept', value: '*/*' }]
+  );
+  assert.deepEqual(JSON.parse(JSON.stringify(rows)), [
+    { name: 'Accept', type: 'equal', a: '*/*', b: '*/*' },
+    { name: 'Content-Type', type: 'changed', a: 'application/json', b: 'text/plain' },
+    { name: 'X-New', type: 'added', a: null, b: '2' },
+    { name: 'X-Old', type: 'removed', a: '1', b: null }
+  ]);
+});
+
+test('diff headers joins repeated headers', () => {
+  const ctx = loadWebHelpers();
+  const rows = ctx.diffHeaders(
+    [{ name: 'Set-Cookie', value: 'a=1' }, { name: 'Set-Cookie', value: 'b=2' }],
+    [{ name: 'Set-Cookie', value: 'a=1, b=2' }]
+  );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].type, 'equal');
+});
+
+test('diff of identical bodies has only equal lines', () => {
+  const ctx = loadWebHelpers();
+  const body = '{\n  "id": 7\n}';
+  const lines = ctx.diffLines(body, body);
+  assert.equal(lines.length, 3);
+  assert.ok(lines.every(line => line.type === 'equal'));
+});
+
+test('compare selection keeps the last two rows and toggles a row off', () => {
+  const ctx = loadWebHelpers();
+  ctx.toggleCompareSelection({ sessionId: 's-1', exchangeIndex: 0 });
+  ctx.toggleCompareSelection({ sessionId: 's-2', exchangeIndex: 0 });
+  ctx.toggleCompareSelection({ sessionId: 's-3', exchangeIndex: 1 });
+  assert.deepEqual(Array.from(ctx.getState('compareSelection'), item => item.sessionId), ['s-2', 's-3']);
+  assert.equal(ctx.isInCompareSelection('s-3', 1), true);
+  assert.equal(ctx.isInCompareSelection('s-1', 0), false);
+  ctx.toggleCompareSelection({ sessionId: 's-2', exchangeIndex: 0 });
+  assert.deepEqual(Array.from(ctx.getState('compareSelection'), item => item.sessionId), ['s-3']);
+});
+
+test('request toolbar shows compare button enabled only with two selected rows', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.buildRequestToolbar('', false).querySelector('[data-action="open-compare-modal"]'), null);
+  ctx.toggleCompareSelection({ sessionId: 's-1', exchangeIndex: 0 });
+  let button = ctx.buildRequestToolbar('', false).querySelector('[data-action="open-compare-modal"]');
+  assert.equal(button.textContent, 'Compare (1)');
+  assert.equal(button.disabled, true);
+  ctx.toggleCompareSelection({ sessionId: 's-2', exchangeIndex: 0 });
+  button = ctx.buildRequestToolbar('', false).querySelector('[data-action="open-compare-modal"]');
+  assert.equal(button.textContent, 'Compare (2)');
+  assert.equal(button.disabled, false);
+});
+
+test('palette offers compare selected exchanges command', () => {
+  const ctx = loadWebHelpers();
+  const command = ctx.buildPaletteCommands({}).find(item => item.id === 'compare-exchanges');
+  assert.equal(command?.label, 'Compare selected exchanges');
+  assert.equal(typeof command.run, 'function');
+});
+
+test('compare part shows header changes and a pretty printed body diff', () => {
+  const ctx = loadWebHelpers();
+  const side = (status, body) => ({
+    payload: {
+      decoded: {
+        isHttp: true,
+        startLine: `HTTP/1.1 ${status}`,
+        headers: [{ name: 'Content-Type', value: 'application/json' }, { name: 'X-Run', value: status }],
+        bodyText: body
+      }
+    },
+    bodyText: null
+  });
+  const section = ctx.buildComparePart('response', side('200 OK', '{"id":1,"ok":true}'), side('500 Error', '{"id":1,"ok":false}'));
+  const changedHeaders = section.querySelectorAll('tr[data-diff-type="changed"]');
+  assert.equal(changedHeaders.length, 1);
+  const removed = section.querySelectorAll('.compare-line-removed').map(line => line.textContent);
+  const added = section.querySelectorAll('.compare-line-added').map(line => line.textContent);
+  assert.deepEqual(removed, ['- HTTP/1.1 200 OK', '-   "ok": true']);
+  assert.deepEqual(added, ['+ HTTP/1.1 500 Error', '+   "ok": false']);
+});
+
+test('compare orders the selection with the earlier exchange first', () => {
+  const ctx = loadWebHelpers();
+  const later = { sessionId: 's-2', startedAt: '2026-12-18T10:00:05Z' };
+  const earlier = { sessionId: 's-1', startedAt: '2026-12-18T10:00:01Z' };
+  assert.deepEqual(Array.from(ctx.orderCompareSelection([later, earlier]), item => item.sessionId), ['s-1', 's-2']);
+  assert.deepEqual(Array.from(ctx.orderCompareSelection([{ sessionId: 'x' }, { sessionId: 'y' }]), item => item.sessionId), ['x', 'y']);
 });

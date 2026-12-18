@@ -1132,6 +1132,9 @@ tr.session-entry:hover {
 tr.session-entry.active {
   background: var(--accent-soft);
 }
+tr.session-entry.compare-selected {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
 .payload-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2135,7 +2138,8 @@ pre {
   color: var(--text);
   transform: none;
 }
-.segmented-option[aria-pressed="true"] {
+.segmented-option[aria-pressed="true"],
+.segmented-option[aria-selected="true"] {
   background: var(--surface);
   color: var(--text);
   border-color: var(--border);
@@ -3065,6 +3069,99 @@ mark.body-search-match {
 
 .diff-added {
   color: var(--ok);
+}
+
+.compare-modal-box {
+  width: min(1200px, 100%);
+  max-width: 1200px;
+  height: min(88vh, 960px);
+  max-height: 92vh;
+}
+
+.compare-modal-body {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.compare-sides {
+  display: grid;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.compare-side {
+  display: flex;
+  gap: var(--space-2);
+  align-items: baseline;
+  min-width: 0;
+}
+
+.compare-side .mono {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-side-tag {
+  flex: 0 0 auto;
+  min-width: 1.6em;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  font-weight: 600;
+  text-align: center;
+}
+
+.compare-side-a .compare-side-tag {
+  background: color-mix(in srgb, var(--danger) 16%, transparent);
+  color: var(--danger);
+}
+
+.compare-side-b .compare-side-tag {
+  background: color-mix(in srgb, var(--ok) 16%, transparent);
+  color: var(--ok);
+}
+
+.compare-modal-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+.compare-section-title {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.compare-empty {
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-2);
+}
+
+.compare-body-diff {
+  margin: 0;
+  padding: var(--space-2) 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-2);
+  font-size: var(--text-xs);
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.compare-line {
+  padding: 0 var(--space-3);
+  min-height: 1.4em;
+}
+
+.compare-line-removed {
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+}
+
+.compare-line-added {
+  background: color-mix(in srgb, var(--ok) 14%, transparent);
 }
 
 .empty-state {

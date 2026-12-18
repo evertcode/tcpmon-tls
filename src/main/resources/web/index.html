@@ -474,6 +474,24 @@
     </div>
   </div>
 
+  <div id="compare-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="compare-modal-title" aria-hidden="true">
+    <div class="modal-box compare-modal-box">
+      <div class="modal-hdr">
+        <div class="modal-hdr-main">
+          <strong id="compare-modal-title">Compare exchanges</strong>
+        </div>
+        <button id="compare-modal-close-btn" class="utility modal-close-btn" aria-label="Close dialog" data-icon="close"></button>
+      </div>
+      <div class="modal-body compare-modal-body">
+        <div id="compare-modal-sides" class="compare-sides"></div>
+        <div class="segmented-control" role="tablist" aria-label="Exchange part">
+          <button type="button" class="segmented-option" role="tab" aria-selected="true" aria-controls="compare-modal-content" data-action="compare-tab" data-compare-tab="request">Request</button>
+          <button type="button" class="segmented-option" role="tab" aria-selected="false" aria-controls="compare-modal-content" data-action="compare-tab" data-compare-tab="response" tabindex="-1">Response</button>
+        </div>
+        <div id="compare-modal-content" class="compare-modal-content" role="tabpanel"></div>
+      </div>
+    </div>
+  </div>
   <div id="body-view-modal" class="modal-overlay" data-hidden-on-load role="dialog" aria-modal="true" aria-labelledby="body-view-modal-title" aria-hidden="true">
     <div class="modal-box body-view-modal-box">
       <div class="modal-hdr">
@@ -701,6 +719,7 @@
   <script defer src="/assets/js/actions.js"></script>
   <script defer src="/assets/js/route-modal.js"></script>
   <script defer src="/assets/js/body-modal.js"></script>
+  <script defer src="/assets/js/compare-modal.js"></script>
   <script defer src="/assets/js/replay-edit-modal.js"></script>
   <script defer src="/assets/js/request-builder-modal.js"></script>
   <script defer src="/assets/js/har-import-modal.js"></script>

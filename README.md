@@ -440,6 +440,12 @@ Bodies with a non-text `Content-Type` (for example `image/png` or `application/o
 
 The bytes come from `GET /api/sessions/{id}/exchanges/{index}/body?direction=request|response`, which returns `bodyBase64` and `bodyByteLength` next to `bodyText`. Add `maxBytes=N` to limit `bodyBase64` to the first N bytes.
 
+### Compare exchanges
+
+To compare two requests, for example an original call and its replay, Cmd+click (Ctrl+click on Linux and Windows) both rows in the request table. Selected rows get a marker on the left, and the toolbar shows `Compare (N)`; picking a third row drops the oldest one, and clicking a selected row again removes it. `Compare (2)`, or the `Compare selected exchanges` palette command, opens the `Compare exchanges` dialog.
+
+`A` is always the exchange that started first. The `Request` and `Response` tabs each show the start line, a header table (matched by name, ignoring case, with changed, added and removed headers highlighted) and a line diff of the body. JSON and XML bodies are pretty-printed before the diff, so a changed field shows up as its own line. Bodies cut off by the capture preview are loaded in full first.
+
 ### Request Builder
 
 The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it with `Send to target` or `Send via proxy`. The builder stays open after sending and shows the response status, headers and body below the form, so you can tweak the request and send it again. Bodies larger than 1 MiB are truncated in this view. Imported HAR entries prefill the same modal.

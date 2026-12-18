@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T15:20:00Z"
+last_implementation_at: "2026-12-18T15:30:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -403,7 +403,7 @@ Inspect binary and non-HTTP payloads byte by byte.
 - [x] Add the Hex mode in `details.js` and the body modal, with monospace styling in `app.css`.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - The UI only had the UTF-8-decoded `bodyText`, so the original bytes were lost. The plan did not include a server change, but one was needed: the body endpoint now returns `bodyBase64` and `bodyByteLength` (after chunked/content decoding via `PayloadInspector.bodyBytes`) and accepts `maxBytes`. Bytes load on demand when Hex opens, so session details do not grow.
@@ -427,11 +427,17 @@ Show what changed between two requests (for example, original vs replay).
 
 **To-do**
 
-- [ ] Implement the diff helpers.
-- [ ] Add multi-select in `sessions.js` and a compare modal that reuses the shared modal chrome.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Implement the diff helpers.
+- [x] Add multi-select in `sessions.js` and a compare modal that reuses the shared modal chrome.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - `diffLines` matches the common prefix and suffix first, then runs an LCS on the middle lines. Above 4 000 000 cells it reports the middle as removed then added, so the browser stays responsive. `diffHeaders` matches names ignoring case, joins repeated headers with `, `, and returns `equal`, `changed`, `added` (only in B) or `removed` (only in A).
+> - New `js/compare-modal.js`: selection state `compareSelection` (max 2, a third row drops the oldest, clicking a selected row removes it), the `Compare (N)` toolbar button (disabled below 2), and the modal. The modal loads both sessions, fetches full bodies when the preview was truncated, and orders the sides so `A` is the exchange that started first. Each tab shows the start line, the header table (reusing the `.diff-*` styles) and the body line diff on `formatBody` output.
+> - Cmd/Ctrl+click on a row toggles the selection instead of opening it. Escape, the backdrop and the close button close the modal; focus returns to the opener before `aria-hidden` is set.
+> - Verified: JS 165, Java 173, integration 12 (`mvn -q verify`). Playwright with the jar: Cmd+click on two rows, `Compare (2)` and the palette command open the dialog. The response tab showed the `200`/`500` start lines, `Content-Length`/`Date`/`X-Attempt` as changed, and only the `attempt` and `ok` lines changed in the JSON body. Escape closed it. No console warnings.
 
 ### Phase 13: WebSocket frame capture (happy path)
 
@@ -510,6 +516,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 12 (Compare two exchanges) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 13 (WebSocket frame capture (happy path)) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 🐢 💨

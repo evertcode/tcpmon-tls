@@ -24,6 +24,7 @@ window.uiState = {
   requestStatusCodeFilterValue: '',
   requestTimeRange: { preset: 'all', from: null, to: null },
   requestResolvedRange: { from: null, to: null },
+  compareSelection: [],
   requestSearchDebounceTimer: null,
   statusMessage: null,
   streamMessage: { type: 'info', text: 'Connecting live updates...' },

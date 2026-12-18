@@ -329,6 +329,16 @@ function bindUiEvents() {
   const bodyViewModalCloseBtn = document.getElementById('body-view-modal-close-btn');
   if (bodyViewModalCloseBtn) bodyViewModalCloseBtn.addEventListener('click', () => closeBodyViewModal());
 
+  const compareModal = document.getElementById('compare-modal');
+  if (compareModal) {
+    compareModal.addEventListener('click', event => {
+      if (event.target === compareModal) {
+        closeCompareModal();
+      }
+    });
+  }
+  document.getElementById('compare-modal-close-btn')?.addEventListener('click', () => closeCompareModal());
+
   const replayEditModal = document.getElementById('replay-edit-modal');
   if (replayEditModal) {
     replayEditModal.addEventListener('click', event => {
@@ -629,7 +639,18 @@ function bindUiEvents() {
         renderConfigButton();
         break;
       case 'select-session':
+        if (event.metaKey || event.ctrlKey) {
+          toggleCompareSelection(compareItemFromRowElement(actionEl));
+          renderRequestTable();
+          break;
+        }
         await selectRequestRowAndKeepFocus(actionEl);
+        break;
+      case 'open-compare-modal':
+        await openCompareModal();
+        break;
+      case 'compare-tab':
+        selectCompareTab(actionEl.dataset.compareTab);
         break;
       case 'change-request-page':
         await changeRequestPage(Number(actionEl.dataset.delta || 0));
@@ -827,6 +848,8 @@ function bindUiEvents() {
           closeConfirmModal();
         } else if (modal.id === 'body-view-modal') {
           closeBodyViewModal();
+        } else if (modal.id === 'compare-modal') {
+          closeCompareModal();
         } else if (modal.id === 'replay-edit-modal') {
           requestCloseReplayEditModal();
         } else if (modal.id === 'request-builder-modal') {

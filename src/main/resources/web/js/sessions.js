@@ -369,6 +369,9 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
     clearBtn.dataset.action = 'clear-request-filters';
     toolbar.appendChild(clearBtn);
   }
+  if ((getState('compareSelection') || []).length) {
+    toolbar.appendChild(buildCompareButton());
+  }
   if (requestRowsForActiveRoute().length) {
     const exportBtn = document.createElement('button');
     exportBtn.type = 'button';
@@ -823,7 +826,8 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     const row = document.createElement('tr');
     const exchangeIndex = Number(request.exchangeIndex || 0);
     const isActive = request.sessionId === activeSession && exchangeIndex === activeExchangeIndex;
-    row.className = `session-entry${isActive ? ' active' : ''}`;
+    const isCompared = isInCompareSelection(request.sessionId, exchangeIndex);
+    row.className = `session-entry${isActive ? ' active' : ''}${isCompared ? ' compare-selected' : ''}`;
     row.dataset.action = 'select-session';
     row.dataset.sessionId = request.sessionId;
     row.dataset.exchangeIndex = String(exchangeIndex);
@@ -831,6 +835,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.tabIndex = i === tabbableIndex ? 0 : -1;
     if (isActive) {
       row.setAttribute('aria-current', 'true');
+    }
+    if (isCompared) {
+      row.setAttribute('aria-selected', 'true');
     }
 
     if (showRoute) {

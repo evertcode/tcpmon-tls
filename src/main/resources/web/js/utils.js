@@ -402,6 +402,92 @@ function decodeBase64Text(base64) {
   return new TextDecoder('utf-8').decode(decodeBase64Bytes(base64));
 }
 
+/** Above this many cells (lines of a × lines of b) the LCS table is skipped to keep the browser responsive. */
+const DIFF_LCS_MAX_CELLS = 4_000_000;
+
+/**
+ * Line diff of two texts. Common leading and trailing lines are matched first; the lines in between are aligned
+ * with a longest common subsequence. When that middle part is too large, it is reported as removed then added.
+ */
+function diffLines(a, b) {
+  const left = String(a ?? '').split('\n');
+  const right = String(b ?? '').split('\n');
+  let prefix = 0;
+  while (prefix < left.length && prefix < right.length && left[prefix] === right[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < left.length - prefix && suffix < right.length - prefix
+    && left[left.length - 1 - suffix] === right[right.length - 1 - suffix]) suffix++;
+
+  const result = left.slice(0, prefix).map(text => ({ type: 'equal', text }));
+  const midA = left.slice(prefix, left.length - suffix);
+  const midB = right.slice(prefix, right.length - suffix);
+  if (midA.length * midB.length > DIFF_LCS_MAX_CELLS) {
+    result.push(...midA.map(text => ({ type: 'removed', text })), ...midB.map(text => ({ type: 'added', text })));
+  } else {
+    const n = midA.length;
+    const m = midB.length;
+    // lengths[i * (m + 1) + j] = LCS length of midA[i..] and midB[j..]
+    const lengths = new Uint32Array((n + 1) * (m + 1));
+    for (let i = n - 1; i >= 0; i--) {
+      for (let j = m - 1; j >= 0; j--) {
+        lengths[i * (m + 1) + j] = midA[i] === midB[j]
+          ? lengths[(i + 1) * (m + 1) + j + 1] + 1
+          : Math.max(lengths[(i + 1) * (m + 1) + j], lengths[i * (m + 1) + j + 1]);
+      }
+    }
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (midA[i] === midB[j]) {
+        result.push({ type: 'equal', text: midA[i] });
+        i++;
+        j++;
+      } else if (lengths[(i + 1) * (m + 1) + j] >= lengths[i * (m + 1) + j + 1]) {
+        result.push({ type: 'removed', text: midA[i++] });
+      } else {
+        result.push({ type: 'added', text: midB[j++] });
+      }
+    }
+    while (i < n) result.push({ type: 'removed', text: midA[i++] });
+    while (j < m) result.push({ type: 'added', text: midB[j++] });
+  }
+  result.push(...left.slice(left.length - suffix).map(text => ({ type: 'equal', text })));
+  return result;
+}
+
+function headerValuesByName(headers) {
+  const values = new Map();
+  for (const header of Array.isArray(headers) ? headers : []) {
+    if (!header?.name) continue;
+    const key = String(header.name).toLowerCase();
+    const current = values.get(key);
+    const value = String(header.value ?? '');
+    values.set(key, current
+      ? { name: current.name, value: current.value + ', ' + value }
+      : { name: String(header.name), value });
+  }
+  return values;
+}
+
+/**
+ * Header diff by case-insensitive name, sorted by name. Repeated headers are joined with ", ".
+ * `type` is `equal`, `changed`, `removed` (only in a) or `added` (only in b).
+ */
+function diffHeaders(a, b) {
+  const left = headerValuesByName(a);
+  const right = headerValuesByName(b);
+  const keys = [...new Set([...left.keys(), ...right.keys()])].sort();
+  return keys.map(key => {
+    const before = left.get(key);
+    const after = right.get(key);
+    let type = 'equal';
+    if (!before) type = 'added';
+    else if (!after) type = 'removed';
+    else if (before.value !== after.value) type = 'changed';
+    return { name: (before || after).name, type, a: before ? before.value : null, b: after ? after.value : null };
+  });
+}
+
 /** The hex view shows this many bytes until the user asks for the whole body. */
 const HEX_VIEW_LIMIT_BYTES = 64 * 1024;
 
