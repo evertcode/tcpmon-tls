@@ -17,8 +17,8 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T16:20:00Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-18T16:45:00Z"
+has_completed_all_phases: "true"
 ---
 
 # Next version (0.7.0): hardening, operability, inspection and WebSocket
@@ -503,7 +503,7 @@ Make frame capture correct for real-world traffic.
 - [x] Add the frame type rendering and filter chips in the UI.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - Parser rewritten as a per-direction state machine: buffer, fragmented message in progress, and inflater. `parseUpgradeResponse` replaces `upgradeResponseHeadLength` and returns `UpgradeResponse(headLength, PermessageDeflate)`, read from `Sec-WebSocket-Extensions` including `server_/client_no_context_takeover`. `WEBSOCKET_UPGRADED` now records `permessageDeflate`.
@@ -519,19 +519,34 @@ Document and version the release.
 
 **To-do**
 
-- [ ] Bump `pom.xml` to `0.7.0` (and any version string shown in the UI or health endpoint).
-- [ ] Add a `0.7.0` entry to `CHANGELOG.md` with Features and Fixes for phases 1 to 14.
-- [ ] Update `README.md`:
+- [x] Bump `pom.xml` to `0.7.0` (and any version string shown in the UI or health endpoint).
+- [x] Add a `0.7.0` entry to `CHANGELOG.md` with Features and Fixes for phases 1 to 14.
+- [x] Update `README.md`:
   - new CLI flags and environment variables
   - security defaults
   - Docker usage with `TCPMON_UI_TOKEN`
   - retention, limits, metrics and export/import
   - "Current limitations" (WebSocket is now supported; HTTP/2 and incremental streaming remain)
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed until the user explicitly asks. Tagging (`v0.7.0`) triggers the release workflow.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed until the user explicitly asks. Tagging (`v0.7.0`) triggers the release workflow.
+
+> Implementation notes:
+> - Version `0.7.0` in `pom.xml` and every README reference. `GET /api/health` reports `0.7.0`, read from the jar manifest (checked against the built jar).
+> - `CHANGELOG.md` `[0.7.0]` has Upgrade notes (token on exposed hosts, 5m idle timeout, redaction, non-root Docker, schema v15 → v18), Features and Bug fixes for phases 1 to 14.
+> - README: new Highlights; a "Security defaults" summary (token, cross-origin writes, CSP, redaction, non-root image); "Current limitations" names HTTP/2 and incremental streaming. Docker with `TCPMON_UI_TOKEN`, flags, retention, limits, metrics and export/import were already documented in their phases.
+> - Decisions agreed with the user before this phase:
+>   - CI: `build-jar.yml` and `release-jar.yml` now run `npm run test:web` + `mvn -q verify` instead of `npm run test:all`, so the proxy integration tests run without repeating the unit tests.
+>   - The README no longer claims `/api/events?token=`; it documents the session cookie for the browser and the `Authorization` header for scripts. The query parameter was deliberately not implemented, to keep tokens out of URLs.
+> - Found while checking real headers with curl: the README listed an `X-XSS-Protection` header that is not sent and omitted CSP, `Referrer-Policy` and `Permissions-Policy`. The table now matches the responses (pages/API vs assets/SSE).
+> - Still open: the Phase 4 Docker check (`healthy`, UID 10001) could not be run because there is no Docker on this machine.
+> - Verified: JS 176, Java 194, integration 13 (`mvn -q verify`); workflow YAML parsed; jar `tcpmon-tls-0.7.0.jar` built and smoke-tested (`/api/health`, security headers).
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 15 (Release 0.7.0) with `/implement-plan-phase`.
+All phases are implemented. Remaining before and after the release:
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, a two-way radio tuned in to catch every frame, and the scrambled, chopped-up messages pieced back together like a puzzle by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🧩 🐢 💨
+1. Verify the Phase 4 Docker image (`healthy`, UID 10001) on a machine with Docker.
+2. Merge `feature/v0.7.0-hardening` into `main` and check that CI passes with the integration tests.
+3. Tag `v0.7.0` (`git tag -a v0.7.0 -m "Release v0.7.0"`) and push it: the release workflow publishes the jar. Then set the release notes from the `[0.7.0]` CHANGELOG section with `gh release edit v0.7.0 --notes-file`.
+
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, a two-way radio tuned in to catch every frame, the scrambled, chopped-up messages pieced back together like a puzzle, and the whole bundle stamped 0.7.0 and ready for launch by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🧩 🚀 🐢 💨

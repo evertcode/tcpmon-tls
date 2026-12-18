@@ -4,7 +4,7 @@
 
 `tcpmon-tls` is a Java tool for debugging local and remote integrations over TCP, TLS, and HTTP/HTTPS.
 
-Current release: `0.6.16`
+Current release: `0.7.0`
 
 ![tcpmon-tls control plane](docs/images/tcpmon-tls.png) It lets you inspect `request/response` traffic, intercept payloads, edit HTTP requests, resend them to the target, recapture them through the local listener, and run multiple routes in a single process.
 
@@ -23,8 +23,12 @@ Current release: `0.6.16`
 - a Request Builder to compose and send arbitrary requests to a route, including from an imported HAR entry
 - cross-route search across all captured traffic, and free-text notes per session
 - `TLS` and `mTLS` support for inbound and outbound connections, with per-route protocol and cipher suite overrides
-- optional Bearer token authentication for the web UI
+- secure-by-default control plane — Bearer token required on any non-loopback host, cross-origin writes rejected, a strict Content Security Policy, and credentials masked in API responses
 - optional HTTPS for the control plane
+- WebSocket frame capture — text, binary, fragmented, control and `permessage-deflate` frames, live in a `Frames` tab
+- inspection tools — `Hex` view for binary bodies, side-by-side comparison of two exchanges, and a time range filter with filtered HAR export
+- operations — `GET /api/health` for probes, Prometheus metrics at `/api/metrics`, session retention, a per-session capture limit, proxy timeouts and a connection limit
+- session export and import between `tcpmon-tls` instances, including raw TCP sessions
 - `JSON` or `YAML` config file for application-level settings only
 
 ## Typical use cases
@@ -115,7 +119,7 @@ mvn -q package -DskipTests
 Resulting jar:
 
 ```text
-target/tcpmon-tls-0.6.16.jar
+target/tcpmon-tls-0.7.0.jar
 ```
 
 ## Quick start
@@ -123,7 +127,7 @@ target/tcpmon-tls-0.6.16.jar
 Start the proxy:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar
+java -jar target/tcpmon-tls-0.7.0.jar
 ```
 
 Open the UI and create routes from there:
@@ -241,15 +245,15 @@ The config file manages **application-level settings only**. Routes are stored i
 Generate an example:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar --init-config tcpmon.json
+java -jar target/tcpmon-tls-0.7.0.jar --init-config tcpmon.json
 # or
-java -jar target/tcpmon-tls-0.6.16.jar --init-config tcpmon.yaml
+java -jar target/tcpmon-tls-0.7.0.jar --init-config tcpmon.yaml
 ```
 
 Start with a config file:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
+java -jar target/tcpmon-tls-0.7.0.jar --config tcpmon.json
 ```
 
 ### Config file fields
@@ -326,7 +330,7 @@ proxy:
 ### CLI flags
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar \
+java -jar target/tcpmon-tls-0.7.0.jar \
   --ui-host 127.0.0.1 \
   --ui-port 8080 \
   --ui-enabled=true \
@@ -537,6 +541,14 @@ The topbar exposes a `Config` button that shows the active proxy configuration: 
 
 ## Security
 
+Defaults in 0.7.0:
+
+- **Token on exposed hosts** — on a loopback host the API is open; on any other host (for example `0.0.0.0` in Docker) a token is always required, and one is generated when none is set. See [Authentication](#authentication).
+- **No cross-site writes** — `POST`, `PUT`, `PATCH` and `DELETE` requests whose `Origin` header does not match the control plane are rejected with `403`. Clients that send no `Origin` (curl, scripts) are not affected.
+- **Strict Content Security Policy** — the UI loads scripts and styles only from its own origin, with no inline code.
+- **Credentials masked** — `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` values are redacted in API responses and exports. See [Sensitive header redaction](#sensitive-header-redaction).
+- **Unprivileged container** — the Docker image runs as UID `10001`.
+
 ### Authentication
 
 The token is resolved in this order: `--ui-token`, the `TCPMON_UI_TOKEN` environment variable, then `ui.apiToken` in the config file. Prefer the environment variable over the flag so the token does not show up in `ps` output.
@@ -547,11 +559,13 @@ When a token is set, every `/api/*` request must include:
 Authorization: Bearer your-secret-token
 ```
 
-The SSE endpoint (`/api/events`) also accepts the token as a query parameter for browser `EventSource` clients that cannot set custom headers:
+The web UI asks for the token once and stores it in an `HttpOnly` session cookie, which the browser also sends on the live updates stream (`/api/events`). Scripts and other clients send the `Authorization` header, including on the SSE stream:
 
+```bash
+curl -N -H "Authorization: Bearer your-secret-token" http://127.0.0.1:8080/api/events
 ```
-GET /api/events?token=your-secret-token
-```
+
+The token is never accepted as a URL query parameter, because URLs end up in logs, browser history and `Referer` headers.
 
 When no token is configured:
 
@@ -577,7 +591,7 @@ Redaction applies to HTTP header blocks only; raw TCP payloads and HTTP bodies a
 Provide a PKCS12 or JKS keystore to serve the UI over HTTPS:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar \
+java -jar target/tcpmon-tls-0.7.0.jar \
   --ui-tls-keystore ./ui.p12 \
   --ui-tls-keystore-password changeit
 ```
@@ -592,14 +606,18 @@ Do not delete or move `db.key` while routes with TLS passwords exist in the data
 
 ### HTTP security headers
 
-All responses include:
+The UI page and API responses include:
 
 | Header | Value |
 |---|---|
+| `Content-Security-Policy` | `default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'` |
 | `X-Frame-Options` | `DENY` |
 | `X-Content-Type-Options` | `nosniff` |
-| `X-XSS-Protection` | `1; mode=block` |
+| `Referrer-Policy` | `no-referrer` |
+| `Permissions-Policy` | `geolocation=(), microphone=(), camera=()` |
 | `Cache-Control` | `no-store` |
+
+Static assets (`/assets/*`) and the live updates stream (`/api/events`) send `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Cache-Control: no-cache`.
 
 ## Persistence
 
@@ -627,7 +645,7 @@ sessions/
 By default every session is kept and `sessions.db` grows without limit. Set a retention policy to bound it:
 
 ```bash
-java -jar target/tcpmon-tls-0.6.16.jar --retention-max-age 7d --retention-max-sessions 10000
+java -jar target/tcpmon-tls-0.7.0.jar --retention-max-age 7d --retention-max-sessions 10000
 ```
 
 - A background job runs every minute and removes closed sessions, with their events and exchanges.
@@ -689,7 +707,7 @@ Time a request spends held by the interceptor is recorded separately as `heldMs`
 ## Current limitations
 
 - the UI HTTP parser supports `Content-Length`, `Transfer-Encoding: chunked`, `gzip`, `deflate`, and `br`
-- it still does not interpret incremental HTTP streaming
+- it does not interpret HTTP/2 or incremental HTTP streaming
 - WebSocket capture decodes `permessage-deflate` but no other extension; a connection using another one stops
   frame capture after the upgrade (the traffic is still forwarded)
 - the tool is optimized for local debugging, not high throughput
