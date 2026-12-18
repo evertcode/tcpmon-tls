@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T16:45:00Z"
+last_implementation_at: "2026-12-18T17:05:00Z"
 has_completed_all_phases: "true"
 ---
 
@@ -543,10 +543,13 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-All phases are implemented. Remaining before and after the release:
+All phases are implemented and 0.7.0 is released:
+
+- [x] Merged in [PR #4](https://github.com/evertcode/tcpmon-tls/pull/4) (`35363f8`). The PR also fixed a narrow-screen layout defect from 0.6.16 (`20d37e4`). CI on `main` passed with the integration tests.
+- [x] Tagged `v0.7.0`. The release workflow published `tcpmon-tls-0.7.0.jar`, and the release notes come from the `[0.7.0]` CHANGELOG section.
+
+Remaining:
 
 1. Verify the Phase 4 Docker image (`healthy`, UID 10001) on a machine with Docker.
-2. Merge `feature/v0.7.0-hardening` into `main` and check that CI passes with the integration tests.
-3. Tag `v0.7.0` (`git tag -a v0.7.0 -m "Release v0.7.0"`) and push it: the release workflow publishes the jar. Then set the release notes from the `[0.7.0]` CHANGELOG section with `gh release edit v0.7.0 --notes-file`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, a two-way radio tuned in to catch every frame, the scrambled, chopped-up messages pieced back together like a puzzle, and the whole bundle stamped 0.7.0 and ready for launch by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🧩 🚀 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, a two-way radio tuned in to catch every frame, the scrambled, chopped-up messages pieced back together like a puzzle, the whole bundle stamped 0.7.0, and finally launched into orbit with its flag planted by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🧩 🚀 🏁 🐢 💨
