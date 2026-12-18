@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T15:00:00Z"
+last_implementation_at: "2026-12-18T15:20:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -374,7 +374,7 @@ Narrow the request table to a time window and export exactly what is shown.
 - [x] Add the toolbar control in `sessions.js` and `index.html` and the filtered HAR export in `actions.js`.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - The range compares with `julianday()` rather than text, because stored timestamps have mixed fractional precision. The existing ordering and cursor still compare text, which only misorders exchanges started in the same second with different precision (rare: `Instant.now()` drops the fraction only on whole seconds). This phase leaves that behavior unchanged.
@@ -399,11 +399,18 @@ Inspect binary and non-HTTP payloads byte by byte.
 
 **To-do**
 
-- [ ] Implement `formatHexDump` and binary detection.
-- [ ] Add the Hex mode in `details.js` and the body modal, with monospace styling in `app.css`.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Implement `formatHexDump` and binary detection.
+- [x] Add the Hex mode in `details.js` and the body modal, with monospace styling in `app.css`.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - The UI only had the UTF-8-decoded `bodyText`, so the original bytes were lost. The plan did not include a server change, but one was needed: the body endpoint now returns `bodyBase64` and `bodyByteLength` (after chunked/content decoding via `PayloadInspector.bodyBytes`) and accepts `maxBytes`. Bytes load on demand when Hex opens, so session details do not grow.
+> - Binary detection is `isBinaryBody({ contentType, bytes, text })`: a non-text content type, or invalid UTF-8 (exact with bytes; with text it relies on the server's U+FFFD replacement characters).
+> - Bodies that are neither JSON nor XML show `Text | Hex` (no separate Pretty/Raw, which were identical). Choosing Hex is not persisted; Pretty/Raw persistence is unchanged.
+> - Extra tests: `PayloadInspectorTest.returnsDecodedBodyBytesForHttpAndWholePayloadOtherwise`, `ControlPlaneServerTest.bodyEndpointReturnsBodyBytesForHexView` and a JS test for the default Hex view, the 64 KiB notice and `Load all`.
+> - Unchanged, noticed while testing: the body format chip still says `Text` for binary bodies, and `closeBodyViewModal` sets `aria-hidden` before moving focus (browser warning).
 
 ### Phase 12: Compare two exchanges
 
@@ -503,6 +510,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 11 (Hex view for bodies) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 12 (Compare two exchanges) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip and the clock dialed to just the right window by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 🐢 💨

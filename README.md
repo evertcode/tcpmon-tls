@@ -432,6 +432,14 @@ For intercepted payloads:
 - `Edit and forward`
 - `Drop` — discards the request without forwarding it and closes the client connection
 
+### Hex view
+
+Request and response bodies, and raw TCP payloads, have a `Hex` view next to `Pretty`/`Raw` (`Text` for bodies that are not JSON or XML). It shows 16 bytes per row as offset, hex and ASCII, in the `hexdump -C` layout, with non-printable bytes shown as dots. The bytes are the body after chunked and `Content-Encoding` decoding; a non-HTTP payload is shown whole.
+
+Bodies with a non-text `Content-Type` (for example `image/png` or `application/octet-stream`) or that are not valid UTF-8 open in `Hex` by default. The view loads the first 64 KiB and shows `Showing first 64 KiB` with `Load all` for larger bodies.
+
+The bytes come from `GET /api/sessions/{id}/exchanges/{index}/body?direction=request|response`, which returns `bodyBase64` and `bodyByteLength` next to `bodyText`. Add `maxBytes=N` to limit `bodyBase64` to the first N bytes.
+
 ### Request Builder
 
 The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it with `Send to target` or `Send via proxy`. The builder stays open after sending and shows the response status, headers and body below the form, so you can tweak the request and send it again. Bodies larger than 1 MiB are truncated in this view. Imported HAR entries prefill the same modal.

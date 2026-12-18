@@ -2862,6 +2862,27 @@ tr.session-entry:focus-visible {
   box-shadow: var(--elevation-1);
 }
 
+/* Hex dump: the offset column replaces line numbers, and rows never wrap so columns stay aligned. */
+.body-viewer[data-mode="hex"] .body-viewer-scroll {
+  grid-template-columns: minmax(0, 1fr);
+}
+.body-viewer[data-mode="hex"] .body-viewer-gutter {
+  display: none;
+}
+.body-viewer[data-mode="hex"] .body-viewer-code,
+.body-viewer.is-wrapped[data-mode="hex"] .body-viewer-code {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  white-space: pre;
+}
+.body-hex-notice {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
 .body-wrap-toggle.active,
 .body-find-toggle.active {
   border-color: color-mix(in srgb, var(--accent) 45%, transparent);

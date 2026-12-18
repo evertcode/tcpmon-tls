@@ -261,9 +261,19 @@ public final class ControlPlaneServer implements AutoCloseable {
                 Map<String, Object> msg = headerRedactor.redactMessage(messages.get(exchangeIndex), true);
                 Map<String, Object> decoded = msg.get("decoded") instanceof Map<?, ?> d
                         ? (Map<String, Object>) d : Map.of();
-                sendJson(exchange, 200, Map.of(
-                        "bodyText", decoded.getOrDefault("bodyText", ""),
-                        "bodyTruncated", false));
+                byte[] bodyBytes = msg.get("base64") instanceof String encoded
+                        ? PayloadInspector.bodyBytes(Base64.getDecoder().decode(encoded))
+                        : new byte[0];
+                // maxBytes limits only the bytes for the hex view; bodyText stays complete.
+                int maxBytes = parseIntParam(params.getOrDefault("maxBytes", String.valueOf(bodyBytes.length)),
+                        bodyBytes.length, 0, Integer.MAX_VALUE);
+                byte[] returnedBytes = bodyBytes.length > maxBytes ? java.util.Arrays.copyOf(bodyBytes, maxBytes) : bodyBytes;
+                Map<String, Object> bodyPayload = new LinkedHashMap<>();
+                bodyPayload.put("bodyText", decoded.getOrDefault("bodyText", ""));
+                bodyPayload.put("bodyTruncated", false);
+                bodyPayload.put("bodyBase64", Base64.getEncoder().encodeToString(returnedBytes));
+                bodyPayload.put("bodyByteLength", bodyBytes.length);
+                sendJson(exchange, 200, bodyPayload);
                 return;
             }
             String sessionId = remainder;

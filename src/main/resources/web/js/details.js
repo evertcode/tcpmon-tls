@@ -650,11 +650,17 @@ function attachBodyViewerControls(options) {
     rawText,
     structuredMode,
     directionKey,
-    alwaysShowSearch = false
+    alwaysShowSearch = false,
+    loadBodyBytes = null,
+    binary = false
   } = options;
   const isStructured = structuredMode === 'json' || structuredMode === 'xml';
+  const canShowHex = typeof loadBodyBytes === 'function';
   const storedModes = getState('payloadBodyViewMode') || {};
-  let currentView = isStructured && storedModes[directionKey] === 'raw' ? 'raw' : 'pretty';
+  let currentView = canShowHex && binary
+    ? 'hex'
+    : (isStructured && storedModes[directionKey] === 'raw' ? 'raw' : 'pretty');
+  const hexState = { bytes: null, totalBytes: 0 };
 
   const foldAllBtn = document.createElement('button');
   foldAllBtn.type = 'button';
@@ -663,7 +669,7 @@ function attachBodyViewerControls(options) {
   let allFolded = false;
 
   const syncFoldAllVisibility = () => {
-    const canFold = viewer._bodyViewerFoldCount > 0 && viewer._bodyViewerMode !== 'text';
+    const canFold = viewer._bodyViewerFoldCount > 0 && viewer._bodyViewerMode !== 'text' && viewer._bodyViewerMode !== 'hex';
     foldAllBtn.style.display = canFold ? '' : 'none';
     if (!canFold) {
       allFolded = false;
@@ -677,57 +683,112 @@ function attachBodyViewerControls(options) {
     foldAllBtn.textContent = allFolded ? 'Expand all' : 'Fold all';
   });
 
-  if (isStructured) {
+  const hexNotice = document.createElement('span');
+  hexNotice.className = 'body-hex-notice';
+  hexNotice.style.display = 'none';
+  const hexNoticeText = document.createElement('span');
+  hexNoticeText.textContent = `Showing first ${HEX_VIEW_LIMIT_BYTES / 1024} KiB`;
+  const loadAllBtn = document.createElement('button');
+  loadAllBtn.type = 'button';
+  loadAllBtn.className = 'utility body-hex-load-all';
+  loadAllBtn.textContent = 'Load all';
+  hexNotice.append(hexNoticeText, loadAllBtn);
+
+  const refreshSearchCount = () => {
+    if (searchCountEl && searchInput) {
+      searchCountEl.textContent = formatBodySearchCount(searchInput.value, viewer._bodyViewerMatchCount || 0);
+    }
+  };
+
+  const renderHex = () => {
+    if (currentView !== 'hex') return;
+    viewer.setValue(hexState.bytes.length ? formatHexDump(hexState.bytes) : 'No body bytes captured', 'hex');
+    hexNotice.style.display = hexState.bytes.length < hexState.totalBytes ? '' : 'none';
+    syncFoldAllVisibility();
+    refreshSearchCount();
+  };
+
+  const loadHex = async maxBytes => {
+    viewer.setValue('Loading bytes...', 'hex');
+    try {
+      const result = await loadBodyBytes(maxBytes);
+      hexState.bytes = result.bytes;
+      hexState.totalBytes = result.totalBytes;
+      renderHex();
+    } catch (error) {
+      if (currentView === 'hex') {
+        viewer.setValue(`Could not load body bytes: ${error?.message || 'unexpected error'}`, 'hex');
+      }
+    }
+  };
+
+  loadAllBtn.addEventListener('click', async () => {
+    loadAllBtn.disabled = true;
+    await loadHex(null);
+    loadAllBtn.disabled = false;
+  });
+
+  const modeButtons = [];
+  const switchMode = nextView => {
+    currentView = nextView;
+    if (directionKey && nextView !== 'hex') {
+      setState('payloadBodyViewMode', {
+        ...(getState('payloadBodyViewMode') || {}),
+        [directionKey]: currentView
+      });
+    }
+    for (const button of modeButtons) {
+      const active = button.dataset.bodyView === currentView;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    }
+    allFolded = false;
+    foldAllBtn.textContent = 'Fold all';
+    if (currentView === 'hex') {
+      if (hexState.bytes) {
+        renderHex();
+      } else {
+        loadHex(HEX_VIEW_LIMIT_BYTES);
+      }
+      return;
+    }
+    hexNotice.style.display = 'none';
+    viewer.setValue(
+      currentView === 'raw' || !isStructured ? rawText : formattedText,
+      currentView === 'raw' || !isStructured ? 'text' : structuredMode
+    );
+    syncFoldAllVisibility();
+    refreshSearchCount();
+  };
+
+  const views = [];
+  if (isStructured) views.push({ value: 'pretty', label: 'Pretty' });
+  if (isStructured || canShowHex) views.push({ value: isStructured ? 'raw' : 'pretty', label: isStructured ? 'Raw' : 'Text' });
+  if (canShowHex) views.push({ value: 'hex', label: 'Hex' });
+
+  if (views.length > 1) {
     const modeSwitch = document.createElement('div');
     modeSwitch.className = 'body-mode-switch';
     modeSwitch.setAttribute('role', 'group');
     modeSwitch.setAttribute('aria-label', 'Body format view');
-
-    const prettyBtn = document.createElement('button');
-    prettyBtn.type = 'button';
-    prettyBtn.className = `body-mode-btn${currentView === 'pretty' ? ' active' : ''}`;
-    prettyBtn.dataset.bodyView = 'pretty';
-    prettyBtn.setAttribute('aria-pressed', String(currentView === 'pretty'));
-    prettyBtn.textContent = 'Pretty';
-
-    const rawBtn = document.createElement('button');
-    rawBtn.type = 'button';
-    rawBtn.className = `body-mode-btn${currentView === 'raw' ? ' active' : ''}`;
-    rawBtn.dataset.bodyView = 'raw';
-    rawBtn.setAttribute('aria-pressed', String(currentView === 'raw'));
-    rawBtn.textContent = 'Raw';
-
-    const switchMode = nextView => {
-      currentView = nextView === 'raw' ? 'raw' : 'pretty';
-      if (directionKey) {
-        setState('payloadBodyViewMode', {
-          ...(getState('payloadBodyViewMode') || {}),
-          [directionKey]: currentView
-        });
-      }
-      prettyBtn.classList.toggle('active', currentView === 'pretty');
-      prettyBtn.setAttribute('aria-pressed', String(currentView === 'pretty'));
-      rawBtn.classList.toggle('active', currentView === 'raw');
-      rawBtn.setAttribute('aria-pressed', String(currentView === 'raw'));
-      allFolded = false;
-      foldAllBtn.textContent = 'Fold all';
-      viewer.setValue(
-        currentView === 'raw' ? rawText : formattedText,
-        currentView === 'raw' ? 'text' : structuredMode
-      );
-      syncFoldAllVisibility();
-      if (searchCountEl && searchInput) {
-        searchCountEl.textContent = formatBodySearchCount(searchInput.value, viewer._bodyViewerMatchCount || 0);
-      }
-    };
-
-    prettyBtn.addEventListener('click', () => switchMode('pretty'));
-    rawBtn.addEventListener('click', () => switchMode('raw'));
-    modeSwitch.append(prettyBtn, rawBtn);
+    for (const view of views) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `body-mode-btn${currentView === view.value ? ' active' : ''}`;
+      button.dataset.bodyView = view.value;
+      button.setAttribute('aria-pressed', String(currentView === view.value));
+      button.textContent = view.label;
+      button.addEventListener('click', () => switchMode(view.value));
+      modeButtons.push(button);
+      modeSwitch.appendChild(button);
+    }
     toolbar.appendChild(modeSwitch);
+    if (canShowHex) toolbar.appendChild(hexNotice);
 
     if (currentView === 'raw') {
       viewer.setValue(rawText, 'text');
+    } else if (currentView === 'hex') {
+      loadHex(HEX_VIEW_LIMIT_BYTES);
     }
   }
 
@@ -1025,6 +1086,24 @@ function detectBodyMetadata(decoded, viewerMode, hasBody) {
   };
 }
 
+/** Loads the body bytes of an exchange for the hex view; {@code maxBytes} null loads the whole body. */
+function buildBodyBytesLoader(sessionId, exchangeIndex, isRequest) {
+  if (!sessionId) return null;
+  return async maxBytes => {
+    const limit = maxBytes ? `&maxBytes=${maxBytes}` : '';
+    const data = await fetchJson(
+      `/api/sessions/${sessionId}/exchanges/${exchangeIndex}/body?direction=${isRequest ? 'request' : 'response'}${limit}`
+    );
+    return { bytes: decodeBase64Bytes(data.bodyBase64), totalBytes: Number(data.bodyByteLength || 0) };
+  };
+}
+
+function bodyContentType(decoded) {
+  const headers = Array.isArray(decoded?.headers) ? decoded.headers : [];
+  const header = headers.find(h => String(h.name || '').toLowerCase() === 'content-type');
+  return header ? String(header.value || '') : '';
+}
+
 function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, hasHeaders = false) {
   const body = document.createElement('div');
   body.className = 'payload-body';
@@ -1088,7 +1167,9 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
       rawText: rawBodyText,
       structuredMode: viewerMode,
       directionKey: isRequest ? 'Request' : 'Response',
-      alwaysShowSearch: false
+      alwaysShowSearch: false,
+      loadBodyBytes: buildBodyBytesLoader(sessionId, exchangeIndex, isRequest),
+      binary: isBinaryBody({ contentType: bodyContentType(decoded), text: rawBodyText })
     });
     if (!toolbar.parentNode) {
       head.appendChild(toolbar);

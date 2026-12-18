@@ -389,12 +389,68 @@ function formatReplayOutcome(result) {
   return `${verb} \u2192 ${status} in ${formatDurationText(durationMs)}`;
 }
 
-function decodeBase64Text(base64) {
-  if (!base64) return '';
+function decodeBase64Bytes(base64) {
+  if (!base64) return new Uint8Array(0);
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return new TextDecoder('utf-8').decode(bytes);
+  return bytes;
+}
+
+function decodeBase64Text(base64) {
+  if (!base64) return '';
+  return new TextDecoder('utf-8').decode(decodeBase64Bytes(base64));
+}
+
+/** The hex view shows this many bytes until the user asks for the whole body. */
+const HEX_VIEW_LIMIT_BYTES = 64 * 1024;
+
+/**
+ * Hex dump in the `hexdump -C` layout: 16 bytes per row as an 8-digit offset, two groups of 8 hex bytes and the
+ * printable ASCII characters, with every other byte shown as a dot. Offsets start at {@code startOffset}.
+ */
+function formatHexDump(bytes, startOffset = 0) {
+  const data = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || []);
+  const rows = [];
+  for (let rowStart = 0; rowStart < data.length; rowStart += 16) {
+    const row = data.subarray(rowStart, Math.min(rowStart + 16, data.length));
+    const hexCells = [];
+    let ascii = '';
+    for (let index = 0; index < 16; index++) {
+      if (index < row.length) {
+        const byte = row[index];
+        hexCells.push(byte.toString(16).padStart(2, '0'));
+        ascii += byte >= 0x20 && byte <= 0x7e ? String.fromCharCode(byte) : '.';
+      } else {
+        hexCells.push('  ');
+      }
+    }
+    const offset = (startOffset + rowStart).toString(16).padStart(8, '0');
+    const hex = hexCells.slice(0, 8).join(' ') + '  ' + hexCells.slice(8).join(' ');
+    rows.push(`${offset}  ${hex}  |${ascii}|`);
+  }
+  return rows.join('\n');
+}
+
+const TEXTUAL_CONTENT_TYPE_PATTERN = /^text\/|json|xml|javascript|ecmascript|x-www-form-urlencoded|graphql|yaml|csv|html|svg/i;
+
+/**
+ * Whether a body should open in the hex view: it has a non-text content type, or it is not valid UTF-8.
+ * With bytes the UTF-8 check is exact; with only the decoded text it relies on the replacement characters
+ * (U+FFFD) the server inserts for invalid sequences.
+ */
+function isBinaryBody({ contentType = '', bytes = null, text = '' } = {}) {
+  const type = String(contentType || '').split(';')[0].trim();
+  if (type && !TEXTUAL_CONTENT_TYPE_PATTERN.test(type)) return true;
+  if (bytes) {
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
+      return false;
+    } catch (_) {
+      return true;
+    }
+  }
+  return String(text || '').includes('\uFFFD');
 }
 
 function splitHttpMessage(text) {

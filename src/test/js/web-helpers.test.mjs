@@ -3530,3 +3530,74 @@ test('request toolbar offers filtered HAR export only when rows are shown', () =
   assert.ok(button);
   assert.match(button.textContent, /Export filtered as HAR/);
 });
+
+test('formats hex dump rows with offset hex and ascii', () => {
+  const ctx = loadWebHelpers();
+  const bytes = new Uint8Array(Array.from('Hello, hex view!AB', ch => ch.charCodeAt(0)));
+  const rows = ctx.formatHexDump(bytes).split('\n');
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0], '00000000  48 65 6c 6c 6f 2c 20 68  65 78 20 76 69 65 77 21  |Hello, hex view!|');
+  assert.equal(rows[1], '00000010  41 42                                             |AB|');
+  assert.equal(ctx.formatHexDump(new Uint8Array([0x41]), 0x1000), '00001000  41                                                |A|');
+  assert.equal(ctx.formatHexDump(new Uint8Array(0)), '');
+});
+
+test('replaces non printable bytes with dots', () => {
+  const ctx = loadWebHelpers();
+  const dump = ctx.formatHexDump(new Uint8Array([0x00, 0x0a, 0x1f, 0x20, 0x7e, 0x7f, 0x80, 0xff]));
+  // 8 bytes: three control bytes, space, tilde, DEL and two non-ASCII bytes.
+  assert.equal(dump, '00000000  00 0a 1f 20 7e 7f 80 ff                           |... ~...|');
+});
+
+test('detects binary payloads', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.isBinaryBody({ contentType: 'image/png' }), true);
+  assert.equal(ctx.isBinaryBody({ contentType: 'application/octet-stream; charset=binary', text: 'abc' }), true);
+  assert.equal(ctx.isBinaryBody({ contentType: 'application/json; charset=utf-8', text: '{}' }), false);
+  assert.equal(ctx.isBinaryBody({ contentType: 'application/vnd.api+json', text: '{}' }), false);
+  assert.equal(ctx.isBinaryBody({ contentType: 'text/plain' }), false);
+  // Without a content type, invalid UTF-8 decides.
+  assert.equal(ctx.isBinaryBody({ bytes: new Uint8Array([0xff, 0xfe, 0x00]) }), true);
+  assert.equal(ctx.isBinaryBody({ bytes: new Uint8Array([0x68, 0x69]) }), false);
+  assert.equal(ctx.isBinaryBody({ text: 'GIF89a\uFFFD\uFFFD' }), true);
+  assert.equal(ctx.isBinaryBody({ text: 'plain text' }), false);
+});
+
+test('binary body opens in hex view with a 64 KiB limit and load all', async () => {
+  const ctx = loadWebHelpers();
+  const requested = [];
+  const total = 70 * 1024;
+  ctx.fetchJson = async url => {
+    requested.push(url);
+    const limited = url.includes('maxBytes=');
+    const length = limited ? 64 * 1024 : total;
+    return { bodyBase64: Buffer.alloc(length, 0x41).toString('base64'), bodyByteLength: total };
+  };
+  const decoded = {
+    isHttp: true,
+    bodyText: '\uFFFD\uFFFDPNG',
+    headers: [{ name: 'Content-Type', value: 'image/png' }]
+  };
+  const section = ctx.buildPayloadBodySection('\uFFFD\uFFFDPNG', true, false, false, 's-9', 2, decoded, true);
+  const viewer = section.querySelector('.body-viewer');
+  const hexBtn = section.querySelector('[data-body-view="hex"]');
+  assert.ok(hexBtn);
+  assert.equal(hexBtn.getAttribute('aria-pressed'), 'true');
+  await new Promise(resolve => setTimeout(resolve, 0));
+
+  assert.equal(requested[0], '/api/sessions/s-9/exchanges/2/body?direction=response&maxBytes=65536');
+  assert.equal(viewer.dataset.mode, 'hex');
+  assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  41 41/);
+  const notice = section.querySelector('.body-hex-notice');
+  assert.notEqual(notice.style.display, 'none');
+  assert.match(notice.textContent, /Showing first 64 KiB/);
+
+  notice.querySelector('.body-hex-load-all').listeners.click();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requested[1], '/api/sessions/s-9/exchanges/2/body?direction=response');
+  assert.equal(notice.style.display, 'none');
+
+  section.querySelector('[data-body-view="pretty"]').listeners.click();
+  assert.equal(viewer.dataset.mode, 'text');
+  assert.equal(section.querySelector('[data-body-view="pretty"]').textContent, 'Text');
+});

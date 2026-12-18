@@ -913,6 +913,35 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void bodyEndpointReturnsBodyBytesForHexView(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            byte[] body = new byte[300];
+            for (int index = 0; index < body.length; index++) {
+                body[index] = (byte) index;
+            }
+            String sessionId = store.openSession("route-a", "client", "listener", "target");
+            store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                    "GET /img HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+            java.io.ByteArrayOutputStream response = new java.io.ByteArrayOutputStream();
+            response.write(("HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: " + body.length
+                    + "\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1));
+            response.write(body);
+            store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT, response.toByteArray(), null, Map.of());
+
+            var mapper = JsonSupport.objectMapper();
+            var full = mapper.readTree(api.get("/api/sessions/" + sessionId + "/exchanges/0/body?direction=response").body());
+            assertEquals(300, full.path("bodyByteLength").asInt());
+            assertTrue(java.util.Arrays.equals(body, Base64.getDecoder().decode(full.path("bodyBase64").asText())));
+
+            var limited = mapper.readTree(api.get("/api/sessions/" + sessionId + "/exchanges/0/body?direction=response&maxBytes=16").body());
+            assertEquals(300, limited.path("bodyByteLength").asInt());
+            assertTrue(java.util.Arrays.equals(java.util.Arrays.copyOf(body, 16),
+                    Base64.getDecoder().decode(limited.path("bodyBase64").asText())));
+            assertFalse(limited.path("bodyText").asText().isEmpty());
+        });
+    }
+
+    @Test
     void importEndpointRejectsOversizedBody(@TempDir Path tempDir) throws Exception {
         int port;
         try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {

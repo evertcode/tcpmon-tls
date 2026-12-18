@@ -121,6 +121,31 @@ final class PayloadInspector {
         return decoded;
     }
 
+    /**
+     * Body bytes of one message after chunked and content decoding, as shown in the body view.
+     * A payload that is not an HTTP message is returned whole.
+     */
+    static byte[] bodyBytes(byte[] bytes) {
+        String latin1 = new String(bytes, StandardCharsets.ISO_8859_1);
+        int headerEnd = latin1.indexOf("\r\n\r\n");
+        if (headerEnd < 0) {
+            return bytes;
+        }
+        String[] lines = latin1.substring(0, headerEnd).split("\r\n");
+        if (lines.length == 0 || !looksLikeHttp(lines[0])) {
+            return bytes;
+        }
+        Map<String, String> headerMap = new LinkedHashMap<>();
+        for (int index = 1; index < lines.length; index++) {
+            int separator = lines[index].indexOf(':');
+            if (separator > 0) {
+                headerMap.put(lines[index].substring(0, separator).trim().toLowerCase(Locale.ROOT),
+                        lines[index].substring(separator + 1).trim());
+            }
+        }
+        return decodeBody(java.util.Arrays.copyOfRange(bytes, headerEnd + 4, bytes.length), headerMap);
+    }
+
     private static boolean looksLikeHttp(String startLine) {
         if (startLine.startsWith("HTTP/")) {
             return true;
