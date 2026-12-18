@@ -1,0 +1,264 @@
+---
+name: "2026_12_18-redesign_ui_as_live_traffic_inspector"
+description: "Turn the tcpmon-tls web UI from a route-centric control panel into a list-first live traffic inspector, based on the Impeccable critique of 2026-12-18 (27/40), including the backend data the inspector needs (failures, TLS handshake details, connection timing)."
+created_at: "2026-12-18T18:00:00Z"
+
+created_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.5"
+    reasoning_effort: "low"
+---
+
+# Redesign the web UI as a live traffic inspector
+
+## 🎯 Goal
+
+Make the captured request list the hero of the UI: dense, live (pause/follow/new-rows), filterable with a query syntax and keyboard-driven, with a tabbed inspector that surfaces headers, body, timing and TLS first. Back it with the missing backend data (clear sessions, failure reasons, TLS handshake details, connection timing) so the tool matches what developers expect from Charles, mitmproxy or DevTools Network.
+
+## 👀 Context
+
+### Critique input
+
+- Latest Impeccable critique: [`.impeccable/critique/2026-12-18T17-55-30Z__src-main-resources-web-index-html.md`](../../../.impeccable/critique/2026-12-18T17-55-30Z__src-main-resources-web-index-html.md) (27/40, 0 P0, 2 P1).
+  - P1: session list starved of space and density (about 330px of chrome above the list, 5 rows visible at 1440x900, 10 rows per page, Comfortable density by default).
+  - P1: no live capture state or controls (no pause/resume, follow, "N new" indicator, clear).
+  - P2: detail panel leads with the TLS strip and start line; Copy as cURL and replay hidden behind "More".
+  - P2: color without meaning (`LATENCY_WARN_MS = 500` paints most rows amber), mixed relative/absolute time column.
+  - P2: sidebar action cluster with 5 equal buttons and ambiguous "Import" vs "Import sessions".
+  - Detector: `flat-type-hierarchy`; stylesheet not resolved by the detector (`/assets/styles/app.css`); browser overlay blocked by CSP `script-src 'self'`.
+- Prior UI plans (all completed) in [`.agents/plans/`](../): control plane critique fixes, main content, request/response panels, modal forms, multi-target routes. Do not undo their decisions (CSP without inline scripts/styles, roving tabindex, focus restoration, dirty-state confirms).
+- No `AGENTS.md`, `PRODUCT.md` or `DESIGN.md` exist. Conventions come from the code and the tests.
+
+### Frontend (vanilla JS, global functions, `window.uiState`)
+
+- [`src/main/resources/web/index.html`](../../../src/main/resources/web/index.html): `nav.sidebar` (route actions `#new-request-btn`, `#import-har-btn`, `#add-route-btn`, `#export-sessions-btn`, `#import-sessions-btn`), `main#main-content` with `#route-header`, `#route-workspace` (`#request-table`, `#workspace-splitter`, detail pane `#exchange-header`, `#exchange-intercept`, `#exchange-notes`, `#payloads`, `#events-and-editor`).
+- [`js/state.js`](../../../src/main/resources/web/js/state.js): `requestPageSize = 10`, density default, cursor stack.
+- [`js/sessions.js`](../../../src/main/resources/web/js/sessions.js): `buildRequestToolbar` (335), `renderRequestTable` (461), `REQUEST_TABLE_COLUMNS` (740), `buildRequestTableElement` (798), `buildStatusCell` (141), `buildDurationCell` (181), `buildAllRoutesToggleRow` (160), `setTableDensity` (647), `changeRequestPage` (708).
+- [`js/app.js`](../../../src/main/resources/web/js/app.js): SSE listeners (1030-1036), `handleSessionChange` (1046), `scheduleListRefresh` (1151, 800 ms debounce), global keydown handlers (811-900).
+- [`js/routes.js`](../../../src/main/resources/web/js/routes.js): `buildRouteListItem` (583), `renderRouteHeader` (270), `buildRouteStats` (1083), `buildExchangeHeader` (1119).
+- [`js/details.js`](../../../src/main/resources/web/js/details.js): `renderPayloads` (147), `buildTlsPanel` (461), `buildPayloadsLayoutBar` (122), `buildPayloadCard` (1516), `renderEventsAndEditor` (1660), `renderWaterfall` (1565).
+- [`js/actions.js`](../../../src/main/resources/web/js/actions.js): `buildRequestActions`, `buildPayloadActionsMenu` (32).
+- [`js/workspace-split.js`](../../../src/main/resources/web/js/workspace-split.js): vertical split, `tcpmon-split-ratio`.
+- [`js/utils.js`](../../../src/main/resources/web/js/utils.js): `latencyClass` (311), `LATENCY_WARN_MS`/`LATENCY_DANGER_MS` (293-294), `formatTime` (278), `showConfirmDialog`, `buildEmptyState`.
+- [`js/command-palette.js`](../../../src/main/resources/web/js/command-palette.js): palette commands and shortcuts modal.
+- [`styles/app.css`](../../../src/main/resources/web/styles/app.css): tokens in `:root` (49), dark theme (1677), type scale `--text-*` (85-91), table (2723, 3543), toolbar (1052), status pills (548-555), breakpoint 1180px (3918).
+
+### Backend (Java 21, Netty, SQLite, JUnit 5)
+
+- [`proxy/FrontendHandler.java`](../../../src/main/java/com/cafeina/tcpmon/proxy/FrontendHandler.java) and [`proxy/BackendHandler.java`](../../../src/main/java/com/cafeina/tcpmon/proxy/BackendHandler.java): TLS handshake completion (`sslDetails`), lifecycle events `TLS_INBOUND_FAILED`, `TLS_OUTBOUND_FAILED`, `TARGET_CONNECT_FAILED`, `TARGET_ERROR`, `CLIENT_ERROR`.
+- [`tls/TlsContextFactory.java`](../../../src/main/java/com/cafeina/tcpmon/tls/TlsContextFactory.java): outbound SNI host selection.
+- [`session/SessionStore.java`](../../../src/main/java/com/cafeina/tcpmon/session/SessionStore.java): schema and migrations through `user_version` (v1 to v18), `recordTls`, `listRequestRowsPaginated` (598), `mapRequestRow` (2057), `requestFacets` (781), `pruneSessions` (2599), `publishChange` events.
+- [`web/ControlPlaneServer.java`](../../../src/main/java/com/cafeina/tcpmon/web/ControlPlaneServer.java): `handleSessions` (GET/PATCH only), `handleRequests` (343), `handleRequestFacets` (379), SSE `broadcastSessionChange` (1601).
+
+### Tests and verification
+
+- [`src/test/js/web-helpers.test.mjs`](../../../src/test/js/web-helpers.test.mjs): 176 tests in a Node `vm` sandbox.
+- Java: [`SessionStoreTest`](../../../src/test/java/com/cafeina/tcpmon/session/SessionStoreTest.java), [`ControlPlaneServerTest`](../../../src/test/java/com/cafeina/tcpmon/web/ControlPlaneServerTest.java), [`TlsContextFactoryTest`](../../../src/test/java/com/cafeina/tcpmon/tls/TlsContextFactoryTest.java), [`TcpMonProxyIntegrationTest`](../../../src/test/java/com/cafeina/tcpmon/proxy/TcpMonProxyIntegrationTest.java).
+- Verification command (same as CI): `npm run test:web && mvn -q verify`.
+- UI copy is English, sentence case. Use custom types (Java records) for new data structures.
+
+## 🪜 Phases
+
+### Phase 1: Live capture controls
+
+Give the list a visible live state: capturing or paused, follow newest, and a "N new requests" pill. UI only, driven by the existing SSE events.
+
+- [ ] Add state fields `liveCapturePaused`, `bufferedNewRequestCount`, `followNewest` to `js/state.js`; persist `followNewest` in `localStorage` key `tcpmon-follow-newest`.
+- [ ] Add `toggleLiveCapture()`: while paused, `handleSessionChange` counts `session-created` events into `bufferedNewRequestCount` instead of calling `scheduleListRefresh`; resuming refreshes the list and resets the count.
+- [ ] Add `buildCaptureStatePill(state)` in the topbar replacing the unlabelled connection dot meaning (keep the SSE connection dot, labelled).
+- [ ] Add `buildNewRequestsPill(count)` above the list, shown when paused or scrolled away from the top; clicking it resumes/scrolls and selects the newest row.
+- [ ] Follow newest: when enabled and not paused, a `session-created` refresh selects the newest row.
+- [ ] Highlight new rows with a short CSS animation, disabled under `prefers-reduced-motion`.
+- [ ] Keyboard shortcut `p` toggles pause; add it to the shortcuts modal and the command palette ("Pause capture" / "Resume capture").
+- [ ] UI copy: "Capturing", "Paused", "Resume capture", "Pause capture", "{n} new requests", "Follow newest".
+- [ ] Tests in `web-helpers.test.mjs`:
+  - [ ] "pausing live capture buffers SSE refreshes and counts new requests"
+  - [ ] "resuming live capture refreshes the list and clears the new requests pill"
+  - [ ] "follow newest selects the newest row after a session-created refresh"
+  - [ ] "new rows get the highlight class and app.css disables it under reduced motion"
+  - [ ] "p shortcut toggles live capture and is listed in the shortcuts modal"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 2: List-first workspace layout
+
+Make the list the dominant region: list on the left, inspector on the right, dense by default, one-line toolbar.
+
+- [ ] Change `js/workspace-split.js` to a horizontal split (list left, inspector right) with a new `localStorage` key `tcpmon-split-ratio-h`; keep keyboard resizing (Left/Right, Home/End) and `aria-orientation="vertical"` on the separator.
+- [ ] At `<= 1180px` render the inspector as an overlay drawer over the list, closable with `Esc` and a close button that restores focus to the selected row.
+- [ ] Default density `compact` and default page size 50 in `js/state.js` (existing persisted preferences still win).
+- [ ] Collapse `buildRequestToolbar` into one line: search, Method, Status, Time; move Rows, Density and "Export filtered as HAR" into a new `buildTableOptionsMenu()` ("Table options").
+- [ ] Update CSS for the horizontal split, the drawer and the single-line toolbar.
+- [ ] Tests:
+  - [ ] Update "buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density" to the new toolbar plus options menu.
+  - [ ] Update "split pane fits the list to its rows until the splitter is dragged" and "clampSplitRatio keeps ratio between 0.3 and 0.7" for the horizontal split.
+  - [ ] "table density defaults to compact and page size defaults to 50 without stored preferences"
+  - [ ] "table options menu holds rows, density and filtered HAR export"
+  - [ ] "inspector renders as a drawer at narrow widths and Esc returns focus to the selected row"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 3: Route as a filter and a quieter routes panel
+
+The route stops owning the page: the default scope is all routes, the route becomes a toolbar filter, and route management moves to a collapsible panel with one primary action.
+
+- [ ] Default `searchAllRoutes` to `true`; replace `buildAllRoutesToggleRow` with a route scope select in the toolbar ("All routes" plus each route).
+- [ ] Replace the large route header with `buildRouteScopeBar(route)`: one ~40px bar with route identity, intercept toggle, active target and compact stats; hidden when scope is "All routes".
+- [ ] Make the routes sidebar collapsible (persisted in `tcpmon-routes-panel-collapsed`); keep "Add route" as the only primary button and move Request, Import HAR, Export sessions and Import sessions into a "More" menu.
+- [ ] Show the full target address in route rows (second line or tooltip) and move edit/duplicate/delete into a row overflow menu.
+- [ ] UI copy: "All routes", "Import HAR file", "Import sessions archive", "Export sessions archive", "New request".
+- [ ] Tests:
+  - [ ] Update "renderRouteHeader renders compact cross-route bar instead of large empty state when searchAllRoutes is active" and "route header exposes edit, duplicate and delete actions for narrow viewports".
+  - [ ] "request scope defaults to all routes and the toolbar scope select filters by route"
+  - [ ] "routes panel exposes Add route as the only primary action and the rest in More"
+  - [ ] "route rows show the full target address and move row actions to an overflow menu"
+  - [ ] "routes panel collapsed state persists"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 4: Tabbed inspector
+
+Put what developers look for first: a sticky summary and tabs, with the main actions visible.
+
+- [ ] Add `buildInspectorSummary(exchange)`: sticky header with method, full URL, status, duration and size.
+- [ ] Add `buildInspectorTabs(exchange)`: Headers | Body | Timing | TLS (plus Frames for WebSocket sessions), with arrow-key tablist behaviour and the selected tab persisted in `tcpmon-inspector-tab`.
+- [ ] Move request/response headers into the Headers tab, the body viewer (Pretty/Raw/Hex) into the Body tab, the existing waterfall into Timing and `buildTlsPanel` into TLS.
+- [ ] Show Copy as cURL, Send via proxy and Replay as visible actions; keep Download JSON/XML and Edit & send in "More".
+- [ ] Tests:
+  - [ ] Update "renderRequestActions keeps primary actions visible and secondary actions in menu" (Copy as cURL now visible).
+  - [ ] Update "renderPayloads renders Side-by-side and Stacked layout switcher and applies stacked class" for the Headers/Body tabs.
+  - [ ] "inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions"
+  - [ ] "inspector tabs support arrow-key navigation and persist the selected tab"
+  - [ ] "inspector summary shows method, url, status, duration and size"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 5: Meaningful color, numbers and typography
+
+Spend color only where it carries meaning and make the list readable as a timeline.
+
+- [ ] Replace the fixed `latencyClass` thresholds in the list with `latencyTone(row, pageStats)`: amber only for outliers of the visible rows (above the page p90 and above 500 ms), red above `LATENCY_DANGER_MS`.
+- [ ] Right-align numeric columns (duration, size) with `font-variant-numeric: tabular-nums`.
+- [ ] Change the started column to absolute `HH:MM:SS.mmm` (`formatClockTime`), with the relative time in the `title` tooltip.
+- [ ] Fix the type scale so adjacent heading steps keep at least a 1.25 ratio; raise contrast of uppercase field labels to WCAG AA in both themes.
+- [ ] Tests:
+  - [ ] "latencyTone marks only page outliers as warn and keeps the rest neutral"
+  - [ ] "formatClockTime renders absolute time with milliseconds and the cell keeps the relative tooltip"
+  - [ ] "numeric request columns use tabular numbers and right alignment"
+  - [ ] "app.css type scale keeps at least a 1.25 ratio between heading steps"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 6: Clear captured requests
+
+Let the user start from a clean list, per route or globally.
+
+- [ ] Add `SessionStore.deleteSessions(Optional<String> routeId): int` deleting sessions, events, exchanges and payload files; publish a `sessions-cleared` change event with `routeId` and `deletedCount` (new record `SessionsClearedEvent`).
+- [ ] Add `DELETE /api/sessions?routeId=` to `ControlPlaneServer.handleSessions` returning `{ "deletedCount": n }`, behind the existing control-plane auth.
+- [ ] Forward `sessions-cleared` through SSE and handle it in `app.js` (refresh list and overview, clear the selection).
+- [ ] Add a "Clear" action next to the capture pill using `showConfirmDialog`.
+- [ ] UI copy: "Clear captured requests", "Delete {n} captured requests for {scope}? This cannot be undone.", "Cleared {n} requests".
+- [ ] Tests:
+  - [ ] `SessionStoreTest`: `deletesSessionsForRoute`, `deletesAllSessionsWithoutRoute`, `deletesPayloadFiles`, `publishesSessionsClearedEvent`.
+  - [ ] `ControlPlaneServerTest`: `deleteSessionsReturnsDeletedCount`, `deleteSessionsRequiresAuthWhenTokenConfigured`.
+  - [ ] JS: "clear asks for confirmation and calls DELETE /api/sessions with the active scope"
+  - [ ] JS: "sessions-cleared event refreshes the list and clears the selection"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 7: Failure markers and the Failed filter
+
+Failed connections must be visible and filterable in the list.
+
+- [ ] Migration v19: add `sessions.failure_reason` (text, nullable), set when the lifecycle events `TLS_INBOUND_FAILED`, `TLS_OUTBOUND_FAILED`, `TARGET_CONNECT_FAILED`, `TARGET_ERROR` or `CLIENT_ERROR` are recorded; backfill from existing events. Add enum `FailureReason` (`TLS_INBOUND`, `TLS_OUTBOUND`, `CONNECT`, `TARGET_ERROR`, `CLIENT_ERROR`).
+- [ ] Include failed sessions without exchanges in `listRequestRowsPaginated` as rows with `exchangeIndex = null`; add `failureReason` to `mapRequestRow`.
+- [ ] Support `GET /api/requests?failed=true` and add `failedCount` to `/api/request-facets`.
+- [ ] UI: failure badge in the status cell ("TLS failed", "Connect failed", "Target error", "Client error") and a "Failed" quick filter with its count.
+- [ ] Tests:
+  - [ ] `SessionStoreTest`: `migratesToV19AndBackfillsFailureReason`, `recordsFailureReasonOnOutboundTlsFailure`, `listsFailedSessionsWithoutExchanges`, `filtersRequestsByFailed`, `countsFailedInFacets`.
+  - [ ] `ControlPlaneServerTest`: `requestsEndpointAcceptsFailedFilter`.
+  - [ ] `TcpMonProxyIntegrationTest`: `failedTargetConnectionAppearsAsFailedRequestRow`.
+  - [ ] JS: "status cell shows failure badge for failed sessions", "Failed quick filter sets failed=true and shows the facet count".
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 8: TLS handshake details
+
+Answer "why does the TLS integration fail?" from the TLS tab.
+
+- [ ] Add records `TlsHandshakeDetails` (`protocol`, `cipherSuite`, `alpn`, `sniHost`, `handshakeMs`, `certificates`, `error`) and `CertificateSummary` (`subject`, `issuer`, `notBefore`, `notAfter`, `subjectAltNames`, `sha256Fingerprint`).
+- [ ] Build them in `FrontendHandler.sslDetails` and `BackendHandler.sslDetails` (ALPN from the `SslHandler`, SNI from the requested server names or the outbound `sniHost`, handshake time from channel active to handshake completion, peer chain summaries); store them in the existing `inbound_tls_json` / `outbound_tls_json` columns (no schema change).
+- [ ] Keep reading the old JSON shape for sessions captured before this phase.
+- [ ] UI TLS tab: inbound/outbound columns with protocol, cipher, ALPN, SNI, handshake time, certificate chain and expiry state.
+- [ ] UI copy: "Expires in {n} days", "Expired {date}", "Not verified", "Handshake failed: {error}".
+- [ ] Tests:
+  - [ ] `TlsHandshakeDetailsTest`: `summarizesCertificateChain`, `computesSha256Fingerprint`, `serializesToJsonAndBack`.
+  - [ ] `SessionStoreTest`: `readsLegacyTlsJsonWithoutNewFields`.
+  - [ ] `TcpMonProxyIntegrationTest`: `recordsOutboundAlpnSniAndCertificateChain`.
+  - [ ] JS: "TLS tab renders certificate chain with expiry warning", "TLS tab renders legacy sessions without ALPN and certificates".
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 9: Connection timing breakdown
+
+Show where the time goes: DNS, connect, TLS, wait and transfer.
+
+- [ ] Add record `ConnectionTiming` (`dnsMs`, `connectMs`, `tlsHandshakeMs`); measure DNS by resolving the target before connecting (null when the target is an IP literal), connect from connect start to channel active, TLS from Phase 8 handshake time.
+- [ ] Migration v20: add `sessions.connection_timing_json`; expose `connectionTiming` in `/api/sessions/{id}`.
+- [ ] UI Timing tab: stacked bar DNS / Connect / TLS / Wait / Transfer above the existing waterfall, with values in ms and a legend.
+- [ ] Tests:
+  - [ ] `SessionStoreTest`: `migratesToV20`, `storesAndReadsConnectionTiming`.
+  - [ ] `TcpMonProxyIntegrationTest`: `recordsConnectionTimingForTlsTarget`, `skipsDnsTimingForIpTargets`.
+  - [ ] JS: "timing tab renders the connection breakdown bar", "timing tab hides missing phases for legacy sessions".
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 10: Keyboard navigation and row context menu
+
+Make the power-user path fast.
+
+- [ ] Add `j`/`k` row navigation (same behaviour as the arrow keys), `Enter` focuses the inspector, `Esc` returns focus to the list.
+- [ ] Add `buildRowContextMenu(row)` on right-click and `Shift+F10`/context-menu key: Copy as cURL, Replay, Compare with selected, Filter by host, Filter by status, Filter by method.
+- [ ] Add the new commands to the command palette and the shortcuts modal.
+- [ ] Tests:
+  - [ ] "j and k move the selected request row"
+  - [ ] "Enter focuses the inspector and Esc returns focus to the selected row"
+  - [ ] "row context menu opens from keyboard and offers copy, replay, compare and filter actions"
+  - [ ] "filter by status from the context menu applies the status filter"
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 11: Filter query syntax and chips
+
+Let the search box speak the tool's language.
+
+- [ ] Add `parseFilterQuery(text)` returning `{ method, status, host, failed, q }` for tokens `method:POST`, `status:5xx` / `status:404`, `host:api`, `failed:true`; free text stays in `q`.
+- [ ] Map parsed tokens to the existing `/api/requests` params (status classes become the matching code filter; extend `statusCode` to accept `5xx` in `SessionStore` if needed).
+- [ ] Add `buildFilterChips()` under the search field; removing a chip removes the token and reloads the list; "Clear filters" clears chips.
+- [ ] Tests:
+  - [ ] "parseFilterQuery extracts method, status, host and failed tokens and keeps free text"
+  - [ ] "status:5xx maps to a status class filter in the request query"
+  - [ ] "removing a filter chip updates the search text and reloads the list"
+  - [ ] `SessionStoreTest`: `filtersRequestsByStatusClass` (only if the backend change is needed).
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+### Phase 12: Polish, DESIGN.md and re-critique
+
+Close the loop and record the resulting design system.
+
+- [ ] Make the Impeccable detector evaluate the stylesheet (run it against a served copy or a path that resolves `/assets/styles/app.css`) and fix real findings.
+- [ ] Run `/impeccable polish` over the changed surfaces (light and dark, 1440px and 1100px).
+- [ ] Run `/impeccable document` to write `DESIGN.md` from the shipped UI.
+- [ ] Update `README.md` screenshots/sections for the list-first layout, live capture, clear, failed filter and filter syntax.
+- [ ] Re-run `/impeccable critique` on `src/main/resources/web/index.html`; target 32/40 or higher with no P0/P1.
+- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+## ⏭️ Next step
+
+Implement Phase 1 (live capture controls) on a feature branch.
+
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
