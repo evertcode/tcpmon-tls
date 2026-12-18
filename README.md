@@ -247,7 +247,8 @@ java -jar target/tcpmon-tls-0.6.16.jar --config tcpmon.json
     "apiToken": "your-secret-token",
     "tlsKeystore": "./ui-keystore.p12",
     "tlsKeystorePassword": "changeit",
-    "tlsKeystoreType": "PKCS12"
+    "tlsKeystoreType": "PKCS12",
+    "redactHeaders": ["Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie"]
   },
   "sessionsDir": "./sessions",
   "interceptMode": "NONE",
@@ -272,6 +273,7 @@ ui:
   port: 8080
   enabled: true
   apiToken: your-secret-token
+  redactHeaders: [Authorization, Proxy-Authorization, Cookie, Set-Cookie]
 sessionsDir: ./sessions
 interceptMode: NONE
 tlsProtocols:
@@ -307,6 +309,7 @@ java -jar target/tcpmon-tls-0.6.16.jar \
 | `--ui-port` | Port for the web UI |
 | `--ui-enabled` | Enable or disable the web UI |
 | `--ui-token` | Bearer token required on all `/api/*` requests. Falls back to `TCPMON_UI_TOKEN`. When omitted, auth is disabled on loopback hosts and a token is generated on any other host |
+| `--ui-redact-headers` | Comma-separated header names masked in API responses (default `Authorization,Proxy-Authorization,Cookie,Set-Cookie`); `--ui-redact-headers=` disables redaction |
 | `--ui-tls-keystore` | Keystore path to enable HTTPS for the control plane |
 | `--ui-tls-keystore-password` | Password for the UI TLS keystore |
 | `--ui-tls-keystore-type` | Keystore type (`PKCS12` by default) |
@@ -437,6 +440,18 @@ When no token is configured:
 - on any other host (for example `0.0.0.0`), a random token is generated at startup and logged once as `Control plane exposed on <host>:<port>; generated API token: <token>`. The token changes on every restart, so set your own for stable access.
 
 Tokens are compared in constant time.
+
+### Sensitive header redaction
+
+Values of `Authorization`, `Proxy-Authorization`, `Cookie` and `Set-Cookie` are masked in every API response: parsed headers, raw payloads used by the intercept editor, and exchange bodies. The UI shows them as `••• (redacted)`. Change the list with `ui.redactHeaders` or `--ui-redact-headers`; an empty list disables redaction.
+
+Captured traffic is stored unmodified, so:
+
+- replaying a captured request sends the original values;
+- editing an intercepted request or using **Edit & send** keeps the original value for any header still showing the placeholder (`[redacted]`), while values you type are sent as typed;
+- **Copy as cURL**, HAR export and JSON/XML downloads contain the placeholder, not the secret.
+
+Redaction applies to HTTP header blocks only; raw TCP payloads and HTTP bodies are shown as captured.
 
 ### HTTPS for the control plane
 

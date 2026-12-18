@@ -84,6 +84,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private final RouteRegistry registry;
     private final TcpMonProxy proxy;
     private final UiConfig config;
+    private final HeaderRedactor headerRedactor;
     private final SessionStore sessionStore;
     private final ReplayService replayService;
     private final OverviewAggregator overviewAggregator;
@@ -105,6 +106,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         this.registry = registry;
         this.proxy = proxy;
         this.config = proxyConfig.ui();
+        this.headerRedactor = new HeaderRedactor(config.redactHeaders());
         this.overviewAggregator = new OverviewAggregator(sessionStore);
         this.sessionStore = sessionStore;
         this.replayService = replayService;
@@ -238,7 +240,7 @@ public final class ControlPlaneServer implements AutoCloseable {
                     sendJson(exchange, 404, Map.of("error", "exchange not found"));
                     return;
                 }
-                Map<String, Object> msg = messages.get(exchangeIndex);
+                Map<String, Object> msg = headerRedactor.redactMessage(messages.get(exchangeIndex), true);
                 Map<String, Object> decoded = msg.get("decoded") instanceof Map<?, ?> d
                         ? (Map<String, Object>) d : Map.of();
                 sendJson(exchange, 200, Map.of(
@@ -403,6 +405,12 @@ public final class ControlPlaneServer implements AutoCloseable {
             } else if (body.hasNonNull("content")) {
                 replacement = decodePayload(body.path("encoding").asText("utf8"), body.path("content").asText(""));
             }
+            if (replacement != null) {
+                byte[] edited = replacement;
+                replacement = sessionStore.findPending(pendingId)
+                        .map(pending -> headerRedactor.restore(edited, pending.originalBytes()))
+                        .orElse(edited);
+            }
             enforcePayloadLimit(replacement);
             boolean released = sessionStore.releasePending(pendingId, replacement);
             if (!released) {
@@ -446,7 +454,8 @@ public final class ControlPlaneServer implements AutoCloseable {
                     sendJson(exchange, 400, Map.of("error", "routeId is required when replaying edited HTTP payloads"));
                     return;
                 }
-                byte[] payload = HttpMessageEditor.buildHttpMessage(body.path("http"));
+                byte[] payload = restoreFromReplaySource(
+                        HttpMessageEditor.buildHttpMessage(body.path("http")), body.path("source"));
                 enforcePayloadLimit(payload);
                 Map<String, Object> result = replayService.replay(payload, routeId, destination, targetId);
                 sendJson(exchange, 200, result);
@@ -1380,14 +1389,18 @@ public final class ControlPlaneServer implements AutoCloseable {
         for (Object rawEvent : rawEvents) {
             if (rawEvent instanceof SessionEvent event) {
                 typedEvents.add(event);
-                Map<String, Object> inspected = PayloadInspector.inspect(event);
+                Map<String, Object> inspected = PayloadInspector.inspect(headerRedactor.redact(event));
                 events.add(inspected);
             } else {
                 events.add(rawEvent);
             }
         }
-        List<Map<String, Object>> requests = SessionPayloadAggregator.aggregateMessages(typedEvents, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET);
-        List<Map<String, Object>> responses = SessionPayloadAggregator.aggregateMessages(typedEvents, com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT);
+        // Aggregate from the original bytes, then redact whole messages so header lines split across
+        // TCP chunks are still masked.
+        List<Map<String, Object>> requests = headerRedactor.redactMessages(SessionPayloadAggregator.aggregateMessages(
+                typedEvents, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET), false);
+        List<Map<String, Object>> responses = headerRedactor.redactMessages(SessionPayloadAggregator.aggregateMessages(
+                typedEvents, com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT), false);
         List<Map<String, Object>> exchanges = new ArrayList<>();
         int max = Math.max(requests.size(), responses.size());
         for (int index = 0; index < max; index++) {
@@ -1404,6 +1417,26 @@ public final class ControlPlaneServer implements AutoCloseable {
         enriched.put("latestRequest", requests.isEmpty() ? null : stripPayloadBase64(requests.getLast()));
         enriched.put("latestResponse", responses.isEmpty() ? null : stripPayloadBase64(responses.getLast()));
         return enriched;
+    }
+
+    /**
+     * Edited replays come from a redacted view. When the client names the exchange it started from, put the
+     * original values back for headers that still carry the redaction placeholder.
+     */
+    private byte[] restoreFromReplaySource(byte[] edited, JsonNode source) {
+        if (source == null || !source.hasNonNull("sessionId") || !source.hasNonNull("exchangeIndex")) {
+            return edited;
+        }
+        int exchangeIndex = source.path("exchangeIndex").asInt(-1);
+        List<SessionEvent> events = sessionStore.listPayloadEventsForDirection(
+                source.path("sessionId").asText(), com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET);
+        List<Map<String, Object>> messages = SessionPayloadAggregator.aggregateMessages(
+                events, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET, true);
+        if (exchangeIndex < 0 || exchangeIndex >= messages.size()
+                || !(messages.get(exchangeIndex).get("base64") instanceof String base64)) {
+            return edited;
+        }
+        return headerRedactor.restore(edited, Base64.getDecoder().decode(base64));
     }
 
     private static Map<String, Object> stripPayloadBase64(Map<String, Object> payload) {

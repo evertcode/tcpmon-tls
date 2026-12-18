@@ -238,6 +238,10 @@ public final class SessionStore implements AutoCloseable {
         return pendingPayload;
     }
 
+    public java.util.Optional<PendingPayload> findPending(String pendingId) {
+        return java.util.Optional.ofNullable(pendingPayloads.get(pendingId));
+    }
+
     public boolean releasePending(String pendingId, byte[] replacementPayload) {
         PendingPayload pendingPayload = pendingPayloads.remove(pendingId);
         if (pendingPayload == null) {

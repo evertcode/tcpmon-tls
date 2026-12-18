@@ -1264,6 +1264,12 @@ tr.session-entry.active {
   min-width: 0;
   flex: 1;
 }
+
+.header-value-redacted {
+  color: var(--text-muted);
+  font-style: italic;
+  cursor: help;
+}
 .header-copy-btn {
   flex: 0 0 auto;
   min-height: 24px;

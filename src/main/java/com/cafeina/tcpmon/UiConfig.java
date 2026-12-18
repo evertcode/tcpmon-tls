@@ -1,10 +1,13 @@
 package com.cafeina.tcpmon;
 
+import java.util.List;
+
 /**
  * Control plane settings.
  *
  * @param apiTokenGenerated true when {@code apiToken} was generated at startup because the control plane
  *                          binds to a non-loopback host and no token was configured.
+ * @param redactHeaders     header names whose values are masked in API responses; empty disables redaction.
  */
 public record UiConfig(
         String host,
@@ -12,10 +15,18 @@ public record UiConfig(
         boolean enabled,
         String apiToken,
         TlsMaterial tlsMaterial,
-        boolean apiTokenGenerated) {
+        boolean apiTokenGenerated,
+        List<String> redactHeaders) {
+
+    public static final List<String> DEFAULT_REDACT_HEADERS =
+            List.of("Authorization", "Proxy-Authorization", "Cookie", "Set-Cookie");
+
+    public UiConfig {
+        redactHeaders = redactHeaders == null ? DEFAULT_REDACT_HEADERS : List.copyOf(redactHeaders);
+    }
 
     public UiConfig(String host, int port, boolean enabled, String apiToken, TlsMaterial tlsMaterial) {
-        this(host, port, enabled, apiToken, tlsMaterial, false);
+        this(host, port, enabled, apiToken, tlsMaterial, false, DEFAULT_REDACT_HEADERS);
     }
 
     /** Returns true when {@code host} only accepts connections from the local machine. */

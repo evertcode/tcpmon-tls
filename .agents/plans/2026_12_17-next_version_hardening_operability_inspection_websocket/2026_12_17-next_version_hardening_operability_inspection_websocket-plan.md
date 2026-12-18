@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-17T23:59:00Z"
+last_implementation_at: "2026-12-18T00:30:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -94,7 +94,7 @@ Block cross-site requests against mutating endpoints and add a Content Security 
 - [x] Manually check in the browser that the UI loads with no CSP violations.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: Sensitive header redaction
 
@@ -102,26 +102,46 @@ Mask credentials in API responses and in the UI. Raw bytes stay in storage so re
 
 **Public contracts**
 
-- Config `ui.redactHeaders` (list). Default: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie`. CLI flag `--ui-redact-headers` (comma separated; an empty value disables redaction).
-- `UiConfig`: new field `List<String> redactHeaders`.
-- `PayloadInspector`: new method `Map<String, Object> redact(Map<String, Object> inspected, Set<String> headerNames)`. Applies to session detail, exchange body and request rows responses.
-- UI copy: redacted header value shown as `••• (redacted)`, with tooltip `Hidden by ui.redactHeaders. Replay uses the original value.`
-- Tests `PayloadInspectorTest`:
+- Config `ui.redactHeaders` (list). Default: `Authorization`, `Proxy-Authorization`, `Cookie`, `Set-Cookie` (`UiConfig.DEFAULT_REDACT_HEADERS`). CLI flag `--ui-redact-headers` (comma separated; an empty value disables redaction).
+- `UiConfig`: new field `List<String> redactHeaders`. `ConfigFile.UiSection`: new field `List<String> redactHeaders`.
+- New class `web/HeaderRedactor` (replaces the originally planned `PayloadInspector.redact`). It works on raw bytes because the API also exposes raw base64 payloads (intercept editor) and previews.
+  - `byte[] redact(byte[] payload)`
+  - `byte[] restore(byte[] edited, byte[] original)`
+  - `SessionEvent redact(SessionEvent event)`
+  - `Map<String, Object> redactMessage(Map<String, Object> message, boolean fullBody)`
+  - `List<Map<String, Object>> redactMessages(List<Map<String, Object>> messages, boolean fullBody)`
+  - Wire placeholder: `[redacted]` (ASCII, because header blocks are decoded as ISO-8859-1).
+- `ControlPlaneServer` applies redaction to session details (events, requests, responses, exchanges) and the exchange body endpoint. It restores the original values in `POST /api/pending/{id}/forward` and in `POST /api/replay` with `http` plus a new optional `source: { sessionId, exchangeIndex }`. The Edit & send modal sends `source`.
+- `SessionStore.findPending(String pendingId): Optional<PendingPayload>`.
+- UI copy: redacted header value shown as `••• (redacted)`, with tooltip `Hidden by ui.redactHeaders. Replay uses the original value.` Redacted rows have no copy button.
+- Tests `HeaderRedactorTest` (new):
   - `redacts configured headers case insensitively`
-  - `keeps non sensitive headers untouched`
+  - `keeps non sensitive headers and body untouched`
   - `does not redact when list is empty`
-- Tests `ReplayServiceTest`:
-  - `replay uses original authorization header value`
+  - `redacts every response header occurrence`
+  - `redacts pipelined messages`
+  - `leaves non http payloads untouched`
+  - `restores placeholders from original message`
+  - `keeps placeholder when original has no such header`
+  - `redacts stored event and drops previews`
+- Tests `ControlPlaneServerTest`:
+  - `session details redact sensitive headers`
+  - `forwarding edited pending restores redacted headers`
+  - `edited replay with source restores redacted headers`
+- Tests `TcpMonTlsCommandTest`:
+  - `redacts default sensitive headers`
+  - `cli flag overrides redact headers`
+  - `empty redact headers flag disables redaction`
 - Tests `web-helpers.test.mjs`:
-  - `renders redacted header placeholder`
+  - `renders redacted header placeholder without a copy button`
 
 **To-do**
 
-- [ ] Add the config, CLI flag and defaults.
-- [ ] Apply redaction in the `ControlPlaneServer` response paths.
-- [ ] Render the redacted placeholder in `details.js`. Generated cURL keeps the placeholder.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Add the config, CLI flag and defaults.
+- [x] Apply redaction in the `ControlPlaneServer` response paths.
+- [x] Render the redacted placeholder in `renderHeadersTable` (`actions.js`). Generated cURL keeps the placeholder.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 4: Health endpoint and container hardening
@@ -420,6 +440,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Implement Phase 3 (sensitive header redaction) with `/implement-plan-phase`.
+Implement Phase 4 (health endpoint and container hardening) with `/implement-plan-phase`.
 
-Cross-site intruders bounced at the door by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🐢 💨
+Intruders bounced and secrets masked by [Codely](https://codely.com)'s Turbotuga™, who keeps the keys in its shell. 🧱 🛡️ 🔑 🐢 💨

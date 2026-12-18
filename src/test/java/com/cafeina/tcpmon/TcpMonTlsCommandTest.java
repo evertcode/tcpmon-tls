@@ -99,6 +99,30 @@ class TcpMonTlsCommandTest {
     }
 
     @Test
+    void redactsDefaultSensitiveHeaders() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs();
+
+        assertEquals(UiConfig.DEFAULT_REDACT_HEADERS, command.toConfig().ui().redactHeaders());
+    }
+
+    @Test
+    void cliFlagOverridesRedactHeaders() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--ui-redact-headers", "X-Api-Key, Authorization");
+
+        assertEquals(java.util.List.of("X-Api-Key", "Authorization"), command.toConfig().ui().redactHeaders());
+    }
+
+    @Test
+    void emptyRedactHeadersFlagDisablesRedaction() {
+        TcpMonTlsCommand command = new TcpMonTlsCommand();
+        new CommandLine(command).parseArgs("--ui-redact-headers=");
+
+        assertTrue(command.toConfig().ui().redactHeaders().isEmpty());
+    }
+
+    @Test
     void cliFlagsOverrideDefaults() {
         TcpMonTlsCommand command = new TcpMonTlsCommand();
         new CommandLine(command).parseArgs(

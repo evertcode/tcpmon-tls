@@ -45,6 +45,11 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
             + "host a random token is generated and logged at startup.")
     private String uiToken;
 
+    @Option(names = "--ui-redact-headers", split = ",", description = "Comma-separated header names masked in "
+            + "API responses (default: Authorization,Proxy-Authorization,Cookie,Set-Cookie). Pass an empty value "
+            + "to disable redaction.")
+    private String[] uiRedactHeaders;
+
     @Option(names = "--ui-tls-keystore", description = "Path to keystore file to enable HTTPS for the control plane UI.")
     private Path uiTlsKeystore;
 
@@ -153,12 +158,25 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
 
         return new ProxyConfig(
                 new UiConfig(effectiveUiHost, effectiveUiPort, effectiveUiEnabled, effectiveUiToken, effectiveUiTls,
-                        uiTokenGenerated),
+                        uiTokenGenerated, resolveRedactHeaders(fileConfig)),
                 effectiveSessionsDir,
                 effectiveInterceptMode,
                 effectiveProtocols,
                 effectiveCiphers,
                 effectiveLogging);
+    }
+
+    private List<String> resolveRedactHeaders(ConfigFile fileConfig) {
+        List<String> configured = uiRedactHeaders != null ? Arrays.asList(uiRedactHeaders)
+                : fileConfig != null && fileConfig.ui() != null ? fileConfig.ui().redactHeaders()
+                : null;
+        if (configured == null) {
+            return UiConfig.DEFAULT_REDACT_HEADERS;
+        }
+        return configured.stream()
+                .filter(name -> name != null && !name.isBlank())
+                .map(String::trim)
+                .toList();
     }
 
     private LoggingConfig resolveLogging(ConfigFile fileConfig) {
@@ -253,7 +271,8 @@ public final class TcpMonTlsCommand implements Callable<Integer> {
                         null,
                         null,
                         null,
-                        null),
+                        null,
+                        UiConfig.DEFAULT_REDACT_HEADERS),
                 "./sessions",
                 "NONE",
                 List.of("TLSv1.3", "TLSv1.2"),

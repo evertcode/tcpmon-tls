@@ -16,7 +16,8 @@ public record ConfigFile(
             String apiToken,
             String tlsKeystore,
             String tlsKeystorePassword,
-            String tlsKeystoreType) {
+            String tlsKeystoreType,
+            List<String> redactHeaders) {
     }
 
     public record LoggingSection(

@@ -450,6 +450,12 @@ function renderHeadersTable(headers, decoded, isRequest, filterQuery = '') {
 
     const valueCell = document.createElement('td');
     valueCell.className = 'header-value-cell';
+    if (isRedactedHeaderValue(value)) {
+      valueCell.appendChild(buildRedactedHeaderValue());
+      row.append(buildHeaderCell(name), valueCell);
+      tbody.appendChild(row);
+      continue;
+    }
     const valueText = document.createElement('span');
     valueText.className = 'header-value-text';
     valueText.textContent = value;
@@ -471,6 +477,21 @@ function renderHeadersTable(headers, decoded, isRequest, filterQuery = '') {
 
   fragment.appendChild(table);
   return fragment;
+}
+
+// Must match HeaderRedactor.PLACEHOLDER on the server.
+const REDACTED_HEADER_PLACEHOLDER = '[redacted]';
+
+function isRedactedHeaderValue(value) {
+  return String(value || '').trim() === REDACTED_HEADER_PLACEHOLDER;
+}
+
+function buildRedactedHeaderValue() {
+  const placeholder = document.createElement('span');
+  placeholder.className = 'header-value-text header-value-redacted';
+  placeholder.textContent = '••• (redacted)';
+  placeholder.title = 'Hidden by ui.redactHeaders. Replay uses the original value.';
+  return placeholder;
 }
 
 function showEdit(pendingId, decodedPayload, base64Value) {

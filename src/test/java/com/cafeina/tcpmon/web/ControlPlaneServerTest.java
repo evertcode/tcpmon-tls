@@ -712,6 +712,96 @@ class ControlPlaneServerTest {
         return builder.build();
     }
 
+    @Test
+    void sessionDetailsRedactSensitiveHeaders(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String sessionId = store.openSession("route-a", "client", "listener", "target");
+            store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                    "GET / HTTP/1.1\r\nHost: api\r\nAuthorization: Bearer top-secret\r\n\r\n".getBytes(), "p-x", Map.of());
+            store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                    "HTTP/1.1 200 OK\r\nSet-Cookie: sid=cookie-secret\r\nContent-Length: 0\r\n\r\n".getBytes(), null, Map.of());
+
+            java.net.http.HttpResponse<String> response = api.get("/api/sessions/" + sessionId);
+
+            assertEquals(200, response.statusCode());
+            String body = response.body();
+            assertFalse(body.contains("top-secret"));
+            assertFalse(body.contains("cookie-secret"));
+            assertFalse(body.contains(java.util.Base64.getEncoder().encodeToString("Bearer top-secret".getBytes())));
+            assertTrue(body.contains("\"name\":\"Authorization\",\"value\":\"[redacted]\"")
+                    || body.contains("\"value\":\"[redacted]\",\"name\":\"Authorization\""));
+            var json = JsonSupport.objectMapper().readTree(body);
+            for (var event : json.path("events")) {
+                String base64 = event.path("details").path("base64").asText("");
+                if (!base64.isEmpty()) {
+                    assertFalse(new String(java.util.Base64.getDecoder().decode(base64)).contains("top-secret"));
+                }
+            }
+        });
+    }
+
+    @Test
+    void forwardingEditedPendingRestoresRedactedHeaders(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String sessionId = store.openSession("route-a", "client", "listener", "target");
+            byte[] original = "GET /a HTTP/1.1\r\nAuthorization: Bearer top-secret\r\n\r\n".getBytes();
+            java.util.concurrent.atomic.AtomicReference<byte[]> forwarded = new java.util.concurrent.atomic.AtomicReference<>();
+            var pending = store.addPending(sessionId, Direction.CLIENT_TO_TARGET, original, forwarded::set);
+
+            java.net.http.HttpResponse<String> response = api.post("/api/pending/" + pending.pendingId() + "/forward",
+                    "{\"encoding\":\"utf8\",\"content\":\"GET /b HTTP/1.1\\r\\nAuthorization: [redacted]\\r\\n\\r\\n\"}");
+
+            assertEquals(200, response.statusCode());
+            assertEquals("GET /b HTTP/1.1\r\nAuthorization: Bearer top-secret\r\n\r\n", new String(forwarded.get()));
+        });
+    }
+
+    @Test
+    void editedReplayWithSourceRestoresRedactedHeaders(@TempDir Path tempDir) throws Exception {
+        try (java.net.ServerSocket backend = new java.net.ServerSocket(0)) {
+            java.util.concurrent.CompletableFuture<String> received = new java.util.concurrent.CompletableFuture<>();
+            Thread.ofVirtual().start(() -> {
+                try (java.net.Socket socket = backend.accept()) {
+                    java.io.InputStream in = socket.getInputStream();
+                    StringBuilder head = new StringBuilder();
+                    while (!head.toString().endsWith("\r\n\r\n")) {
+                        int next = in.read();
+                        if (next < 0) break;
+                        head.append((char) next);
+                    }
+                    received.complete(head.toString());
+                    socket.getOutputStream().write("HTTP/1.1 204 No Content\r\n\r\n".getBytes());
+                    socket.getOutputStream().flush();
+                } catch (Exception exception) {
+                    received.completeExceptionally(exception);
+                }
+            });
+            RouteConfig route = new RouteConfig(
+                    "route-a",
+                    new ListenerConfig("127.0.0.1", 9000, TransportMode.PLAIN, ClientAuthMode.NONE, null, List.of(), List.of(), null),
+                    new TargetConfig("127.0.0.1", backend.getLocalPort(), TransportMode.PLAIN, null, false, false, false, null, List.of(), List.of()),
+                    0, 0, null, null, List.of(), false);
+
+            withControlPlane(tempDir, route, (api, registry, store) -> {
+                String sessionId = store.openSession("route-a", "client", "listener", "target");
+                store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                        "GET / HTTP/1.1\r\nAuthorization: Bearer top-secret\r\n\r\n".getBytes(), null, Map.of());
+
+                java.net.http.HttpResponse<String> replay = api.post("/api/replay", """
+                        {"routeId":"route-a","destination":"target",
+                         "source":{"sessionId":"%s","exchangeIndex":0},
+                         "http":{"method":"GET","path":"/edited","query":"","version":"HTTP/1.1",
+                                 "headersText":"Authorization: [redacted]","bodyText":""}}
+                        """.formatted(sessionId));
+
+                assertEquals(200, replay.statusCode(), replay.body());
+                String head = received.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertTrue(head.startsWith("GET /edited HTTP/1.1\r\n"), head);
+                assertTrue(head.contains("Authorization: Bearer top-secret\r\n"), head);
+            });
+        }
+    }
+
     private interface AuthenticatedScenario {
         void run(java.net.http.HttpClient client, String base) throws Exception;
     }

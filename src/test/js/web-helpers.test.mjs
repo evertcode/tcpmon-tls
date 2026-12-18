@@ -1793,6 +1793,22 @@ test('index.html has no inline scripts or style attributes so the CSP can forbid
   assert.match(html, /<script defer src="\/assets\/js\/initial-visibility\.js"><\/script>\s*<script defer src="\/assets\/js\/state\.js">/);
 });
 
+test('renders redacted header placeholder without a copy button', () => {
+  const ctx = loadWebHelpers();
+  const fragment = ctx.renderHeadersTable(
+    [{ name: 'Authorization', value: '[redacted]' }, { name: 'Host', value: 'api' }],
+    { isHttp: true },
+    true
+  );
+  const rows = fragment.querySelectorAll('tr');
+  const redacted = rows[0].querySelector('.header-value-redacted');
+  assert.ok(redacted, 'expected redacted placeholder');
+  assert.equal(redacted.textContent, '••• (redacted)');
+  assert.equal(redacted.title, 'Hidden by ui.redactHeaders. Replay uses the original value.');
+  assert.equal(rows[0].querySelector('.header-copy-btn'), null);
+  assert.ok(rows[1].querySelector('.header-copy-btn'), 'non-redacted header keeps copy button');
+});
+
 test('duration cell marks held requests', () => {
   const ctx = loadWebHelpers();
   const heldCell = ctx.buildDurationCell(120, 15600);
