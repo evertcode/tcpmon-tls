@@ -85,6 +85,7 @@ public final class ControlPlaneServer implements AutoCloseable {
     private final TcpMonProxy proxy;
     private final UiConfig config;
     private final HeaderRedactor headerRedactor;
+    private final MetricsRenderer metricsRenderer = new MetricsRenderer();
     private final java.time.Clock clock;
     private volatile Instant startedAt;
     private final SessionStore sessionStore;
@@ -145,6 +146,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         server.createContext("/api/replay", this::handleReplay).getFilters().add(originCheck);
         server.createContext("/api/config", this::handleConfig).getFilters().add(originCheck);
         server.createContext("/api/runtime", this::handleRuntime).getFilters().add(originCheck);
+        server.createContext("/api/metrics", this::handleMetrics).getFilters().add(originCheck);
         server.createContext("/api/routes", this::handleRoutes).getFilters().add(originCheck);
         server.createContext("/api/auth/session", this::handleAuthSession).getFilters().add(originCheck);
         server.setExecutor(httpExecutor);
@@ -579,6 +581,25 @@ public final class ControlPlaneServer implements AutoCloseable {
             return;
         }
         sendJson(exchange, 200, buildRuntimePayload());
+    }
+
+    private void handleMetrics(HttpExchange exchange) throws IOException {
+        if (!requireAuth(exchange)) return;
+        if (!"GET".equalsIgnoreCase(exchange.getRequestMethod())) {
+            sendJson(exchange, 405, Map.of("error", "method not allowed"));
+            return;
+        }
+        send(exchange, 200, MetricsRenderer.CONTENT_TYPE, metricsRenderer.render(buildMetricsSnapshot()));
+    }
+
+    private MetricsSnapshot buildMetricsSnapshot() {
+        List<String> routeIds = registry.routes().stream().map(route -> route.id()).toList();
+        if (proxy == null) {
+            return MetricsSnapshot.empty(routeIds, sessionStore.pendingCount(), sessionStore.countSessions());
+        }
+        var metrics = proxy.metrics();
+        return new MetricsSnapshot(routeIds, metrics.activeConnections(), metrics.totalConnections(),
+                metrics.bytes(), metrics.exchanges(), sessionStore.pendingCount(), sessionStore.countSessions());
     }
 
     private void handleRoutes(HttpExchange exchange) throws IOException {

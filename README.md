@@ -455,6 +455,34 @@ The `Overview` view shows every route at once for the last 15 minutes, hour or 2
   - `idle`: no requests in the window.
 - Each route row and the totals include `requests`, `errors`, `noResponses` (already included in `errors`), `clientErrors`, `errorRate`, `p50Ms` and `p95Ms`.
 
+### Prometheus metrics
+
+`GET /api/metrics` returns the Prometheus text format (`text/plain; version=0.0.4`). When a token is configured it requires the token, like the rest of `/api/*`.
+
+| Metric | Type | Labels | Meaning |
+|---|---|---|---|
+| `tcpmon_connections_active` | gauge | `route` | Client connections open right now |
+| `tcpmon_connections_total` | counter | `route` | Client connections accepted since start (rejected ones are not counted) |
+| `tcpmon_bytes_total` | counter | `route`, `direction` (`client_to_target`, `target_to_client`) | Bytes forwarded, including mock responses and bytes beyond the capture limit |
+| `tcpmon_exchanges_total` | counter | `route`, `status_class` (`1xx` to `5xx`) | HTTP responses seen, counted when a chunk from the target starts with a status line |
+| `tcpmon_pending_intercepts` | gauge | none | Payloads held for interception |
+| `tcpmon_sessions_stored` | gauge | none | Sessions in the session database |
+
+The counters are kept in memory. They reset when the process restarts and are not affected by retention. Every configured route is listed, with zero values when it has no traffic.
+
+Sample scrape config:
+
+```yaml
+scrape_configs:
+  - job_name: tcpmon
+    metrics_path: /api/metrics
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/tcpmon-token
+    static_configs:
+      - targets: ["tcpmon:8080"]
+```
+
 ### Configuration panel
 
 The topbar exposes a `Config` button that shows the active proxy configuration: routes, listener and target addresses, transport modes, and intercept mode. This reads from `GET /api/config`.

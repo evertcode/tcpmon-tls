@@ -36,6 +36,7 @@ public final class TcpMonProxy implements AutoCloseable {
     private final Map<String, Map<String, SslContext>> outboundTlsByRouteId = new ConcurrentHashMap<>();
     private final AtomicInteger activeConnections = new AtomicInteger();
     private final AtomicLong rejectedConnections = new AtomicLong();
+    private final ProxyMetrics metrics = new ProxyMetrics();
 
     public TcpMonProxy(ProxyConfig config, RouteRegistry registry, SessionStore sessionStore) {
         this.config = config;
@@ -72,7 +73,7 @@ public final class TcpMonProxy implements AutoCloseable {
                 .childHandler(new ChannelInitializer<SocketChannel>() {
                     @Override
                     protected void initChannel(SocketChannel channel) {
-                        if (!admitConnection(channel)) {
+                        if (!admitConnection(channel, route.id())) {
                             return;
                         }
                         if (config.limits().idleTimeout() != null) {
@@ -87,7 +88,7 @@ public final class TcpMonProxy implements AutoCloseable {
                         SslContext outboundTlsContext = activeTarget.transportMode() == TransportMode.TLS
                                 ? targetTlsContexts.get(activeTarget.id())
                                 : null;
-                        channel.pipeline().addLast("frontend", new FrontendHandler(config, activeRoute, registry, sessionStore, outboundTlsContext));
+                        channel.pipeline().addLast("frontend", new FrontendHandler(config, activeRoute, registry, sessionStore, outboundTlsContext, metrics));
                     }
                 });
 
@@ -101,7 +102,7 @@ public final class TcpMonProxy implements AutoCloseable {
      * Enforces {@code maxConnections}. Rejected connections are closed immediately and only counted and logged:
      * creating a session for each would let a connection flood fill the session store.
      */
-    private boolean admitConnection(SocketChannel channel) {
+    private boolean admitConnection(SocketChannel channel, String routeId) {
         Integer limit = config.limits().maxConnections();
         int active = activeConnections.incrementAndGet();
         if (limit != null && active > limit) {
@@ -112,8 +113,16 @@ public final class TcpMonProxy implements AutoCloseable {
             channel.close();
             return false;
         }
-        channel.closeFuture().addListener(future -> activeConnections.decrementAndGet());
+        metrics.connectionOpened(routeId);
+        channel.closeFuture().addListener(future -> {
+            activeConnections.decrementAndGet();
+            metrics.connectionClosed(routeId);
+        });
         return true;
+    }
+
+    public ProxyMetrics metrics() {
+        return metrics;
     }
 
     public int activeConnections() {

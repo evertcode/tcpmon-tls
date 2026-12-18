@@ -27,8 +27,11 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
     private final ProxyConfig config;
     private final RouteConfig route;
     private final SessionStore sessionStore;
+    private final ProxyMetrics metrics;
 
-    BackendHandler(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route, SessionStore sessionStore) {
+    BackendHandler(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route, SessionStore sessionStore,
+                   ProxyMetrics metrics) {
+        this.metrics = metrics;
         this.inboundChannel = inboundChannel;
         this.sessionId = sessionId;
         this.config = config;
@@ -46,6 +49,8 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
         byte[] payload = new byte[buffer.readableBytes()];
         buffer.readBytes(payload);
         buffer.release();
+        metrics.bytesTransferred(route.id(), Direction.TARGET_TO_CLIENT, payload.length);
+        metrics.responseObserved(route.id(), payload);
 
         if (!inboundChannel.isActive()) {
             sessionStore.recordLifecycleAsync(sessionId, "DROP", Map.of("reason", "client channel unavailable"));

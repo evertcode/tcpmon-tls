@@ -41,8 +41,15 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
     private volatile Channel outboundChannel;
     private volatile String sessionId;
     private volatile String closeStatus = "CLIENT_CLOSED";
+    private final ProxyMetrics metrics;
 
     FrontendHandler(ProxyConfig config, RouteConfig route, RouteRegistry registry, SessionStore sessionStore, SslContext outboundSslContext) {
+        this(config, route, registry, sessionStore, outboundSslContext, new ProxyMetrics());
+    }
+
+    FrontendHandler(ProxyConfig config, RouteConfig route, RouteRegistry registry, SessionStore sessionStore,
+                    SslContext outboundSslContext, ProxyMetrics metrics) {
+        this.metrics = metrics;
         this.config = config;
         this.route = route;
         this.registry = registry;
@@ -81,7 +88,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                 .option(ChannelOption.AUTO_READ, true)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) Math.min(Integer.MAX_VALUE,
                         config.limits().connectTimeout().toMillis()))
-                .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext));
+                .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext, metrics));
 
         bootstrap.connect(route.target().host(), route.target().port()).addListener((ChannelFutureListener) future -> {
             if (future.isSuccess()) {
@@ -113,6 +120,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         byte[] payload = new byte[buffer.readableBytes()];
         buffer.readBytes(payload);
         buffer.release();
+        metrics.bytesTransferred(route.id(), Direction.CLIENT_TO_TARGET, payload.length);
 
         RouteConfig liveRoute = liveRoute();
         if (!liveRoute.mockRules().isEmpty()) {
@@ -209,6 +217,8 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
 
     private void serveMock(ChannelHandlerContext context, RouteConfig liveRoute, MockRule rule, byte[] requestPayload) {
         byte[] responseBytes = buildMockResponse(rule);
+        metrics.bytesTransferred(route.id(), Direction.TARGET_TO_CLIENT, responseBytes.length);
+        metrics.exchangeCompleted(route.id(), rule.statusCode());
         log.trace("Serving mock response routeId={} sessionId={} status={} bytes={}",
                 route.id(), sessionId, rule.statusCode(), responseBytes.length);
         sessionStore.recordPayloadAsync(sessionId, Direction.CLIENT_TO_TARGET, requestPayload, null,
@@ -348,8 +358,11 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         private final RouteConfig route;
         private final SessionStore sessionStore;
         private final SslContext outboundSslContext;
+        private final ProxyMetrics metrics;
 
-        private OutboundInitializer(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route, SessionStore sessionStore, SslContext outboundSslContext) {
+        private OutboundInitializer(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route,
+                                    SessionStore sessionStore, SslContext outboundSslContext, ProxyMetrics metrics) {
+            this.metrics = metrics;
             this.inboundChannel = inboundChannel;
             this.sessionId = sessionId;
             this.config = config;
@@ -363,7 +376,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
             if (outboundSslContext != null) {
                 channel.pipeline().addLast("ssl", TlsContextFactory.newClientHandler(route, outboundSslContext, channel.alloc()));
             }
-            channel.pipeline().addLast("backend", new BackendHandler(inboundChannel, sessionId, config, route, sessionStore));
+            channel.pipeline().addLast("backend", new BackendHandler(inboundChannel, sessionId, config, route, sessionStore, metrics));
         }
     }
 }

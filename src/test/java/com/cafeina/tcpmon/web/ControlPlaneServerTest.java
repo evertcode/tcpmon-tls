@@ -825,6 +825,26 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void metricsEndpointRequiresTokenWhenConfigured(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> anonymous = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/metrics")).GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, anonymous.statusCode());
+
+            java.net.http.HttpResponse<String> authorized = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/metrics"))
+                            .header("Authorization", "Bearer secret-token")
+                            .GET().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, authorized.statusCode());
+            assertEquals(MetricsRenderer.CONTENT_TYPE, authorized.headers().firstValue("Content-Type").orElseThrow());
+            assertTrue(authorized.body().contains("tcpmon_connections_active{route=\"route-a\"} 0\n"), authorized.body());
+            assertTrue(authorized.body().contains("tcpmon_sessions_stored 0\n"), authorized.body());
+        });
+    }
+
+    @Test
     void healthEndpointReportsVersionAndUptime(@TempDir Path tempDir) throws Exception {
         int port;
         try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {

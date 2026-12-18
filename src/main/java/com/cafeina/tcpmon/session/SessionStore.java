@@ -2161,6 +2161,19 @@ public final class SessionStore implements AutoCloseable {
         return builder.toString();
     }
 
+    public synchronized int countSessions() {
+        try (Statement statement = connection.createStatement();
+             ResultSet resultSet = statement.executeQuery("select count(*) from sessions")) {
+            return resultSet.next() ? resultSet.getInt(1) : 0;
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to count sessions", exception);
+        }
+    }
+
+    public int pendingCount() {
+        return pendingPayloads.size();
+    }
+
     public synchronized int countRoutes() {
         try (Statement statement = connection.createStatement();
              ResultSet resultSet = statement.executeQuery("select count(*) from routes")) {

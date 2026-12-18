@@ -178,6 +178,40 @@ class TcpMonProxyIntegrationTest {
     }
 
     @Test
+    void countsConnectionsBytesAndExchangesInMetrics() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("metrics"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            RouteConfig route = plainRoute("metered", proxyPort, "127.0.0.1", echoServer.port());
+            // The echo upstream returns the client bytes, so this payload comes back as a 404 response.
+            String payload = "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("metrics", null), new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, payload);
+                    assertEquals(payload, readText(socket, payload.length()));
+                    assertEquals(1L, proxy.metrics().activeConnections().get("metered"));
+                }
+
+                ProxyMetrics metrics = proxy.metrics();
+                long deadline = System.currentTimeMillis() + 3_000;
+                while (System.currentTimeMillis() < deadline && metrics.activeConnections().get("metered") != 0L) {
+                    Thread.sleep(50);
+                }
+                assertEquals(0L, metrics.activeConnections().get("metered"));
+                assertEquals(1L, metrics.totalConnections().get("metered"));
+                assertEquals((long) payload.length(),
+                        metrics.bytes().get(new ProxyMetrics.RouteDirection("metered", com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET)));
+                assertEquals((long) payload.length(),
+                        metrics.bytes().get(new ProxyMetrics.RouteDirection("metered", com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT)));
+                assertEquals(1L, metrics.exchanges().get(new ProxyMetrics.RouteStatusClass("metered", "4xx")));
+            }
+        }
+    }
+
+    @Test
     void closesIdleConnectionAfterIdleTimeout() throws Exception {
         try (StreamEchoServer echoServer = new StreamEchoServer();
              SessionStore store = new SessionStore(tempDir.resolve("idle"), JsonSupport.objectMapper())) {

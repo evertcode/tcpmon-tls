@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T04:00:00Z"
+last_implementation_at: "2026-12-18T05:40:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -282,7 +282,7 @@ Protect the proxy against stuck and runaway connections.
 - [x] Record the `IDLE_TIMEOUT` lifecycle event and render it in the UI. Rejected connections are logged and counted, not stored.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`), plus `mvn -q verify` for the proxy integration tests. Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 8: Prometheus metrics endpoint
 
@@ -307,12 +307,18 @@ Expose proxy metrics for scraping.
 
 **To-do**
 
-- [ ] Collect counters in the proxy handlers. Keep them lock-free with `LongAdder`.
-- [ ] Implement `MetricsRenderer` and the endpoint.
-- [ ] Document a sample Prometheus scrape config in the README.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Collect counters in the proxy handlers. Keep them lock-free with `LongAdder`.
+- [x] Implement `MetricsRenderer` and the endpoint.
+- [x] Document a sample Prometheus scrape config in the README.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - Counters live in `proxy/ProxyMetrics`, owned by `TcpMonProxy` (`metrics()`), with `LongAdder` counters and an `AtomicLong` per route for the active gauge.
+> - `tcpmon_exchanges_total` counts target chunks that start with an HTTP status line, plus mock responses. Counters are in memory: they reset on restart and ignore retention.
+> - `SessionStore` gained `countSessions()` and `pendingCount()` for the two gauges.
+> - Extra tests: `ProxyMetricsTest` and the integration test `countsConnectionsBytesAndExchangesInMetrics` (`mvn -q verify`).
 
 ### Phase 9: Server-side session export and import
 
@@ -482,6 +488,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 8 (Prometheus metrics endpoint) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 9 (Server-side session export and import) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed and sleepy connections sent to bed by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed and every byte tallied on the scoreboard by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 🐢 💨
