@@ -3715,3 +3715,121 @@ test('compare orders the selection with the earlier exchange first', () => {
   assert.deepEqual(Array.from(ctx.orderCompareSelection([later, earlier]), item => item.sessionId), ['s-1', 's-2']);
   assert.deepEqual(Array.from(ctx.orderCompareSelection([{ sessionId: 'x' }, { sessionId: 'y' }]), item => item.sessionId), ['x', 'y']);
 });
+
+const wsFrame = (seq, direction, opcode, text, extra = {}) => ({
+  seq,
+  direction,
+  opcode,
+  fin: true,
+  length: Buffer.byteLength(text),
+  storedBytes: Buffer.byteLength(text),
+  payloadBase64: Buffer.from(text).toString('base64'),
+  timestamp: '2026-12-18T10:00:00Z',
+  ...extra
+});
+
+test('websocket frame labels name text and binary frames and directions', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.websocketFrameTypeLabel(1), 'Text');
+  assert.equal(ctx.websocketFrameTypeLabel(2), 'Binary');
+  assert.equal(ctx.websocketFrameTypeLabel(9), 'Opcode 0x9');
+  assert.equal(ctx.websocketDirectionLabel('CLIENT_TO_TARGET'), 'Client → Target');
+  assert.equal(ctx.websocketDirectionLabel('TARGET_TO_CLIENT'), 'Target → Client');
+  assert.equal(ctx.formatBytesText(1536), '1.5 KB');
+});
+
+test('frames table lists seq direction type size and time with the selected row marked', () => {
+  const ctx = loadWebHelpers();
+  const table = ctx.buildWebSocketFramesTable([
+    wsFrame(1, 'CLIENT_TO_TARGET', 1, 'hi'),
+    wsFrame(2, 'TARGET_TO_CLIENT', 2, 'abc')
+  ], 2);
+  assert.deepEqual(Array.from(table.querySelectorAll('th'), th => th.textContent), ['#', 'Direction', 'Type', 'Size', 'Time']);
+  const rows = table.querySelectorAll('tr.ws-frame-row');
+  assert.equal(rows.length, 2);
+  assert.deepEqual(Array.from(rows[0].querySelectorAll('td'), td => td.textContent).slice(0, 4),
+    ['1', 'Client → Target', 'Text', '2 B']);
+  assert.equal(rows[1].dataset.action, 'select-ws-frame');
+  assert.equal(rows[1].dataset.seq, '2');
+  assert.ok(rows[1].className.includes('active'));
+  assert.ok(!rows[0].className.includes('active'));
+});
+
+test('frame preview pretty prints json text frames', () => {
+  const ctx = loadWebHelpers();
+  const preview = ctx.buildWebSocketFramePreview(wsFrame(3, 'TARGET_TO_CLIENT', 1, '{"type":"tick","n":1}'));
+  const viewer = preview.querySelector('.body-viewer');
+  assert.equal(viewer.dataset.mode, 'json');
+  assert.match(viewer.querySelector('.body-viewer-code').textContent, /"type": "tick"/);
+  assert.ok(preview.querySelector('[data-body-view="hex"]'));
+  assert.match(preview.querySelector('.payload-body-title').textContent, /Frame #3/);
+});
+
+test('frame preview opens binary frames in hex', async () => {
+  const ctx = loadWebHelpers();
+  const frame = { ...wsFrame(4, 'CLIENT_TO_TARGET', 2, ''), length: 3, storedBytes: 3, payloadBase64: Buffer.from([0, 1, 255]).toString('base64') };
+  const preview = ctx.buildWebSocketFramePreview(frame);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const viewer = preview.querySelector('.body-viewer');
+  assert.equal(viewer.dataset.mode, 'hex');
+  assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  00 01 ff/);
+});
+
+test('websocket sessions show exchange and frames tabs', () => {
+  const ctx = loadWebHelpers();
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false });
+  assert.equal(ctx.document.getElementById('payloads').querySelector('[data-action="select-detail-tab"]'), null);
+
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: true });
+  const tabs = ctx.document.getElementById('payloads').querySelectorAll('[data-action="select-detail-tab"]');
+  assert.deepEqual(Array.from(tabs, tab => tab.textContent), ['Exchange', 'Frames']);
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+});
+
+test('frames tab loads frames and appends new ones after the last seq', async () => {
+  const ctx = loadWebHelpers();
+  const requested = [];
+  ctx.fetchJson = async url => {
+    requested.push(url);
+    return url.includes('afterSeq=2')
+      ? { frames: [wsFrame(3, 'TARGET_TO_CLIENT', 1, 'later')], hasMore: false }
+      : { frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'hi'), wsFrame(2, 'TARGET_TO_CLIENT', 1, 'hello')], hasMore: false };
+  };
+  ctx.document.getElementById('ws-frames-panel');
+  ctx.patchState({ activeSession: 's-ws', detailTab: 'frames' });
+
+  ctx.showWebSocketFrames('s-ws');
+  await new Promise(resolve => setTimeout(resolve, 0));
+  assert.equal(requested[0], '/api/sessions/s-ws/ws-frames?limit=500');
+  assert.equal(ctx.getState('webSocketFrames').selectedSeq, 1);
+  assert.equal(ctx.document.getElementById('ws-frames-panel').querySelectorAll('tr.ws-frame-row').length, 2);
+
+  await ctx.loadWebSocketFrames('s-ws');
+  assert.equal(requested[1], '/api/sessions/s-ws/ws-frames?limit=500&afterSeq=2');
+  assert.deepEqual(Array.from(ctx.getState('webSocketFrames').frames, frame => frame.seq), [1, 2, 3]);
+
+  ctx.selectWebSocketFrame('3');
+  assert.match(ctx.document.getElementById('ws-frames-panel').querySelector('.payload-body-title').textContent, /Frame #3/);
+});
+
+test('request rows show a websocket badge for upgraded sessions', () => {
+  const ctx = loadWebHelpers();
+  const cell = ctx.buildStatusCell({ responseStatusCode: '101', websocket: true });
+  assert.ok(Array.from(cell.querySelectorAll('.status-badge'), badge => badge.textContent).includes('WebSocket'));
+});
+
+test('frames panel keeps the preview while the same frame stays selected', () => {
+  const ctx = loadWebHelpers();
+  const panel = ctx.document.getElementById('ws-frames-panel');
+  ctx.patchState({ webSocketFrames: { sessionId: 's', frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'a')], hasMore: false, selectedSeq: 1, loading: false, error: null } });
+  ctx.renderWebSocketFramesPanel();
+  const preview = panel.querySelector('.ws-frame-preview');
+
+  ctx.patchState({ webSocketFrames: { ...ctx.getState('webSocketFrames'), frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'a'), wsFrame(2, 'TARGET_TO_CLIENT', 1, 'b')] } });
+  ctx.renderWebSocketFramesPanel();
+  assert.equal(panel.querySelector('.ws-frame-preview'), preview);
+  assert.equal(panel.querySelectorAll('tr.ws-frame-row').length, 2);
+
+  ctx.selectWebSocketFrame(2);
+  assert.notEqual(panel.querySelector('.ws-frame-preview'), preview);
+});

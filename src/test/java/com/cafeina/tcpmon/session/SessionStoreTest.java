@@ -6,6 +6,7 @@ import com.cafeina.tcpmon.ListenerConfig;
 import com.cafeina.tcpmon.RouteConfig;
 import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TransportMode;
+import com.cafeina.tcpmon.WebSocketFrame;
 import com.cafeina.tcpmon.util.JsonSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -89,6 +90,8 @@ class SessionStoreTest {
     void pruneRemovesEventsAndExchangesInCascade() throws Exception {
         try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             String sessionId = closedSession(store);
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(Direction.CLIENT_TO_TARGET,
+                    WebSocketFrame.OPCODE_TEXT, true, 1, new byte[]{'x'}, java.time.Instant.now()));
             CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
             store.addChangeListener(changes::add);
 
@@ -96,7 +99,7 @@ class SessionStoreTest {
 
             try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
                  Statement statement = connection.createStatement()) {
-                for (String table : List.of("session_events", "session_exchanges")) {
+                for (String table : List.of("session_events", "session_exchanges", "websocket_frames")) {
                     try (ResultSet rows = statement.executeQuery(
                             "select count(*) from " + table + " where session_id = '" + sessionId + "'")) {
                         assertEquals(0, rows.getInt(1), table);
@@ -110,14 +113,14 @@ class SessionStoreTest {
     }
 
     @Test
-    void migratesSchemaToVersion16() throws Exception {
+    void migratesSchemaToVersion17() throws Exception {
         try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             // opening the store runs the migrations
         }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
-                assertEquals(16, version.getInt(1));
+                assertEquals(17, version.getInt(1));
             }
             boolean hasColumn = false;
             try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
@@ -126,6 +129,53 @@ class SessionStoreTest {
                 }
             }
             assertTrue(hasColumn, "sessions.capture_truncated column");
+            try (ResultSet table = statement.executeQuery(
+                    "select count(*) from sqlite_master where type = 'table' and name = 'websocket_frames'")) {
+                assertEquals(1, table.getInt(1), "websocket_frames table");
+            }
+            try (ResultSet index = statement.executeQuery(
+                    "select count(*) from sqlite_master where type = 'index' and name = 'idx_websocket_frames_session_seq'")) {
+                assertEquals(1, index.getInt(1), "websocket_frames (session_id, seq) index");
+            }
+        }
+    }
+
+    @Test
+    void storesAndListsWebSocketFramesInOrder() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
+            store.addChangeListener(changes::add);
+            java.time.Instant now = java.time.Instant.parse("2026-12-18T10:00:00Z");
+
+            StoredWebSocketFrame first = store.recordWebSocketFrame(sessionId, new WebSocketFrame(
+                    Direction.CLIENT_TO_TARGET, WebSocketFrame.OPCODE_TEXT, true, 5, "hello".getBytes(StandardCharsets.UTF_8), now));
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(
+                    Direction.TARGET_TO_CLIENT, WebSocketFrame.OPCODE_BINARY, true, 2, new byte[]{1, 2}, now.plusMillis(5)));
+
+            assertEquals(1, first.seq());
+            List<StoredWebSocketFrame> frames = store.listWebSocketFrames(sessionId, 10, null);
+            assertEquals(List.of(1L, 2L), frames.stream().map(StoredWebSocketFrame::seq).toList());
+            assertEquals("hello", new String(frames.get(0).frame().payload(), StandardCharsets.UTF_8));
+            assertEquals(Direction.TARGET_TO_CLIENT, frames.get(1).frame().direction());
+            assertEquals(now.plusMillis(5), frames.get(1).frame().timestamp());
+            assertEquals(List.of(2L), store.listWebSocketFrames(sessionId, 10, 1L).stream().map(StoredWebSocketFrame::seq).toList());
+            assertEquals(1, store.listWebSocketFrames(sessionId, 1, null).size());
+            assertEquals(List.of("1", "2"), changes.stream()
+                    .filter(change -> "ws-frame".equals(change.type())).map(SessionChangeEvent::reason).toList());
+        }
+    }
+
+    @Test
+    void flagsSessionAsWebSocketAfterUpgrade() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("default", "client", "listener", "target");
+            assertEquals(false, store.sessionDetails(sessionId).get("websocket"));
+
+            store.recordLifecycle(sessionId, SessionStore.WEBSOCKET_UPGRADED_EVENT, Map.of());
+
+            assertEquals(true, store.sessionDetails(sessionId).get("websocket"));
+            assertEquals(true, store.listSessions().get(0).get("websocket"));
         }
     }
 
@@ -353,7 +403,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(16, version.getInt(1));
+                assertEquals(17, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -778,7 +828,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(16, version.getInt(1));
+                assertEquals(17, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -998,7 +1048,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(16, version.getInt(1));
+                assertEquals(17, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

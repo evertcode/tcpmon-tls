@@ -150,6 +150,20 @@ function renderPayloads(activeExchange, data) {
   const payloads = document.getElementById('payloads');
   const layout = getState('payloadLayout') === 'stacked' ? 'stacked' : 'split';
   const children = [];
+  if (data.websocket) {
+    const tab = getState('detailTab') === 'frames' ? 'frames' : 'exchange';
+    children.push(buildDetailTabs(tab));
+    if (tab === 'frames') {
+      const panel = document.createElement('section');
+      panel.id = 'ws-frames-panel';
+      panel.className = 'ws-frames';
+      panel.setAttribute('role', 'tabpanel');
+      children.push(panel);
+      payloads.replaceChildren(...children);
+      showWebSocketFrames(data.sessionId);
+      return;
+    }
+  }
   const tlsPanel = buildTlsPanel(data);
   if (tlsPanel) {
     children.push(tlsPanel);
@@ -163,6 +177,226 @@ function renderPayloads(activeExchange, data) {
   );
   children.push(grid);
   payloads.replaceChildren(...children);
+}
+
+/** `Exchange` / `Frames` switch shown for sessions upgraded to WebSocket. */
+function buildDetailTabs(activeTab) {
+  const tabs = document.createElement('div');
+  tabs.className = 'segmented-control detail-tabs';
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Session detail');
+  for (const [value, label] of [['exchange', 'Exchange'], ['frames', 'Frames']]) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.className = 'segmented-option';
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(value === activeTab));
+    tab.tabIndex = value === activeTab ? 0 : -1;
+    tab.dataset.action = 'select-detail-tab';
+    tab.dataset.detailTab = value;
+    tab.textContent = label;
+    tabs.appendChild(tab);
+  }
+  return tabs;
+}
+
+function selectDetailTab(tab) {
+  setState('detailTab', tab === 'frames' ? 'frames' : 'exchange');
+  const data = getState('lastLoadedSession');
+  if (!data) return;
+  const exchanges = data.exchanges || [];
+  renderPayloads(exchanges[getState('activeExchangeIndex')] || {}, data);
+}
+
+const WEBSOCKET_FRAMES_PAGE_SIZE = 500;
+
+/** Renders the Frames tab for a session, loading its frames the first time. */
+function showWebSocketFrames(sessionId) {
+  const cache = getState('webSocketFrames');
+  if (cache.sessionId === sessionId) {
+    renderWebSocketFramesPanel();
+    // Frames that arrived while the tab was closed are fetched after the last loaded one.
+    if (!cache.loading && !cache.hasMore && !cache.error) loadWebSocketFrames(sessionId);
+    return;
+  }
+  setState('webSocketFrames', { sessionId, frames: [], hasMore: false, selectedSeq: null, loading: true, error: null });
+  renderWebSocketFramesPanel();
+  loadWebSocketFrames(sessionId);
+}
+
+/** Fetches the frames after the last loaded one and appends them; used for the first page, `Load more` and live updates. */
+async function loadWebSocketFrames(sessionId) {
+  const cache = getState('webSocketFrames');
+  const lastSeq = cache.sessionId === sessionId && cache.frames.length ? cache.frames[cache.frames.length - 1].seq : null;
+  const after = lastSeq == null ? '' : `&afterSeq=${lastSeq}`;
+  try {
+    const page = await fetchJson(`/api/sessions/${encodeURIComponent(sessionId)}/ws-frames?limit=${WEBSOCKET_FRAMES_PAGE_SIZE}${after}`);
+    const current = getState('webSocketFrames');
+    if (current.sessionId !== sessionId) return;
+    const frames = [...current.frames, ...(page.frames || [])];
+    setState('webSocketFrames', {
+      ...current,
+      frames,
+      hasMore: Boolean(page.hasMore),
+      selectedSeq: current.selectedSeq ?? (frames.length ? frames[0].seq : null),
+      loading: false,
+      error: null
+    });
+  } catch (error) {
+    const current = getState('webSocketFrames');
+    if (current.sessionId !== sessionId) return;
+    setState('webSocketFrames', { ...current, loading: false, error: error.message || 'Unexpected error' });
+  }
+  renderWebSocketFramesPanel();
+}
+
+function selectWebSocketFrame(seq) {
+  setState('webSocketFrames', { ...getState('webSocketFrames'), selectedSeq: Number(seq) });
+  renderWebSocketFramesPanel();
+}
+
+/** Live update from the `ws-frame` event: appends new frames when the Frames tab of that session is open. */
+function handleWebSocketFrameEvent(sessionId) {
+  const cache = getState('webSocketFrames');
+  if (getState('activeSession') !== sessionId || getState('detailTab') !== 'frames' || cache.sessionId !== sessionId) return;
+  if (cache.loading || cache.hasMore || getState('webSocketFramesRefreshTimer')) return;
+  setState('webSocketFramesRefreshTimer', setTimeout(() => {
+    setState('webSocketFramesRefreshTimer', null);
+    loadWebSocketFrames(sessionId);
+  }, 250));
+}
+
+function renderWebSocketFramesPanel() {
+  const panel = document.getElementById('ws-frames-panel');
+  if (!panel) return;
+  const { frames, hasMore, selectedSeq, loading, error } = getState('webSocketFrames');
+  if (error) {
+    panel.replaceChildren(buildErrorState(`Could not load frames: ${error}`, 'Retry', () => {
+      const sessionId = getState('webSocketFrames').sessionId;
+      setState('webSocketFrames', { ...getState('webSocketFrames'), error: null, loading: true });
+      loadWebSocketFrames(sessionId);
+    }));
+    return;
+  }
+  if (!frames.length) {
+    const empty = document.createElement('p');
+    empty.className = 'muted ws-frames-empty';
+    empty.textContent = loading ? 'Loading frames…' : 'No frames captured yet.';
+    panel.replaceChildren(empty);
+    return;
+  }
+  const list = document.createElement('div');
+  list.className = 'ws-frames-list';
+  list.appendChild(buildWebSocketFramesTable(frames, selectedSeq));
+  if (hasMore) {
+    const more = document.createElement('button');
+    more.type = 'button';
+    more.className = 'utility ws-frames-more';
+    more.dataset.action = 'load-more-ws-frames';
+    more.textContent = 'Load more frames';
+    list.appendChild(more);
+  }
+  const selected = frames.find(frame => frame.seq === selectedSeq) || frames[0];
+  // Live updates re-render the list often: keep its scroll position, and keep the preview (and its
+  // Pretty/Raw/Hex choice) while the same frame stays selected.
+  const previousList = panel.querySelector('.ws-frames-list');
+  if (previousList) list.scrollTop = previousList.scrollTop;
+  const previousPreview = panel.querySelector('.ws-frame-preview');
+  const preview = previousPreview && previousPreview.dataset.seq === String(selected.seq)
+    ? previousPreview
+    : buildWebSocketFramePreview(selected);
+  panel.replaceChildren(list, preview);
+}
+
+function buildWebSocketFramesTable(frames, selectedSeq) {
+  const table = document.createElement('table');
+  table.className = 'ws-frames-table';
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  for (const label of ['#', 'Direction', 'Type', 'Size', 'Time']) {
+    const th = document.createElement('th');
+    th.textContent = label;
+    headRow.appendChild(th);
+  }
+  thead.appendChild(headRow);
+  const tbody = document.createElement('tbody');
+  for (const frame of frames) {
+    const row = document.createElement('tr');
+    const selected = frame.seq === selectedSeq;
+    row.className = `ws-frame-row ws-frame-${frame.direction === 'CLIENT_TO_TARGET' ? 'out' : 'in'}${selected ? ' active' : ''}`;
+    row.dataset.action = 'select-ws-frame';
+    row.dataset.seq = String(frame.seq);
+    row.tabIndex = selected ? 0 : -1;
+    if (selected) row.setAttribute('aria-selected', 'true');
+    const cells = [
+      String(frame.seq),
+      websocketDirectionLabel(frame.direction),
+      websocketFrameTypeLabel(frame.opcode),
+      formatBytesText(frame.length),
+      formatTime(frame.timestamp)
+    ];
+    for (const text of cells) {
+      const td = document.createElement('td');
+      td.textContent = text;
+      row.appendChild(td);
+    }
+    tbody.appendChild(row);
+  }
+  table.append(thead, tbody);
+  return table;
+}
+
+/** Preview of one frame: Pretty/Raw for JSON or XML text, Text otherwise, and Hex for every frame. */
+function buildWebSocketFramePreview(frame) {
+  const preview = document.createElement('div');
+  preview.className = 'payload-body ws-frame-preview';
+  preview.dataset.seq = String(frame.seq);
+  const bytes = decodeBase64Bytes(frame.payloadBase64 || '');
+  const isText = Number(frame.opcode) === 1;
+  const text = new TextDecoder('utf-8').decode(bytes);
+  const binary = !isText || isBinaryBody({ bytes });
+  const decoded = { isHttp: true, headers: [], bodyText: binary ? '' : text };
+  const mode = binary ? 'text' : detectBodyViewerMode(decoded);
+
+  const head = document.createElement('div');
+  head.className = 'payload-body-head';
+  const title = document.createElement('div');
+  title.className = 'payload-body-title';
+  const label = document.createElement('span');
+  label.className = 'label';
+  label.textContent = `Frame #${frame.seq}`;
+  const chip = document.createElement('span');
+  chip.className = 'payload-meta-chip';
+  chip.textContent = `${websocketFrameTypeLabel(frame.opcode)} · ${formatBytesText(frame.length)}`;
+  title.append(label, chip);
+  if (Number(frame.storedBytes) < Number(frame.length)) {
+    const cut = document.createElement('span');
+    cut.className = 'payload-meta-chip';
+    cut.textContent = `first ${formatBytesText(frame.storedBytes)} stored`;
+    title.appendChild(cut);
+  }
+  head.appendChild(title);
+  const toolbar = document.createElement('div');
+  toolbar.className = 'payload-body-toolbar';
+  head.appendChild(toolbar);
+
+  const formatted = binary ? '' : formatBody(decoded);
+  const viewer = buildBodyViewer(formatted, mode, `Frame ${frame.seq} payload`);
+  const searchHost = document.createElement('div');
+  searchHost.className = 'payload-body-search-host';
+  attachBodyViewerControls({
+    viewer,
+    toolbar,
+    searchHost,
+    formattedText: formatted,
+    rawText: binary ? '' : text,
+    structuredMode: mode,
+    directionKey: 'Frame',
+    loadBodyBytes: async () => ({ bytes, totalBytes: bytes.length }),
+    binary
+  });
+  preview.append(head, searchHost, viewer);
+  return preview;
 }
 
 function buildTlsPanel(data) {

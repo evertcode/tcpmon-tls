@@ -2,6 +2,7 @@ package com.cafeina.tcpmon.session;
 
 import com.cafeina.tcpmon.ClientAuthMode;
 import com.cafeina.tcpmon.Direction;
+import com.cafeina.tcpmon.WebSocketFrame;
 import com.cafeina.tcpmon.ListenerConfig;
 import com.cafeina.tcpmon.MockRule;
 import com.cafeina.tcpmon.RouteConfig;
@@ -51,7 +52,10 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 16;
+    private static final int SCHEMA_VERSION = 17;
+    /** Lifecycle event recorded when the target accepts a WebSocket upgrade; marks the session as WebSocket. */
+    public static final String WEBSOCKET_UPGRADED_EVENT = "WEBSOCKET_UPGRADED";
+
     private static final Set<String> HTTP_METHODS = Set.of(
             "GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "TRACE", "CONNECT");
 
@@ -294,6 +298,90 @@ public final class SessionStore implements AutoCloseable {
         submitWrite(() -> recordPayload(sessionId, direction, payload, pendingId, extraDetails));
     }
 
+    /**
+     * Stores a WebSocket frame with the next sequence number of the session and publishes a {@code ws-frame} change.
+     * The payload counts towards the capture limit; returns {@code null} when the limit was already reached.
+     */
+    public synchronized StoredWebSocketFrame recordWebSocketFrame(String sessionId, WebSocketFrame frame) {
+        requireSessionExists(sessionId);
+        byte[] payload = applyCaptureLimit(sessionId, frame.payload(), null);
+        if (payload.length < frame.payload().length && !captureTruncatedSessions.contains(sessionId)) {
+            markCaptureTruncated(sessionId);
+        }
+        if (payload.length == 0 && frame.payload().length > 0) {
+            return null;
+        }
+        long seq;
+        try (PreparedStatement next = connection.prepareStatement(
+                "select coalesce(max(seq), 0) + 1 from websocket_frames where session_id = ?")) {
+            next.setString(1, sessionId);
+            try (ResultSet resultSet = next.executeQuery()) {
+                resultSet.next();
+                seq = resultSet.getLong(1);
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to number websocket frame for session " + sessionId, exception);
+        }
+        try (PreparedStatement statement = connection.prepareStatement("""
+                insert into websocket_frames (session_id, seq, direction, opcode, fin, length, payload, ts)
+                values (?, ?, ?, ?, ?, ?, ?, ?)
+                """)) {
+            statement.setString(1, sessionId);
+            statement.setLong(2, seq);
+            statement.setString(3, frame.direction().name());
+            statement.setInt(4, frame.opcode());
+            statement.setInt(5, frame.fin() ? 1 : 0);
+            statement.setLong(6, frame.length());
+            statement.setBytes(7, payload);
+            statement.setString(8, frame.timestamp().toString());
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to store websocket frame for session " + sessionId, exception);
+        }
+        publishChange(new SessionChangeEvent("ws-frame", sessionId, routeIdForSession(sessionId), frame.timestamp(),
+                Long.toString(seq)));
+        return new StoredWebSocketFrame(seq, frame.withPayload(payload));
+    }
+
+    public void recordWebSocketFrameAsync(String sessionId, WebSocketFrame frame) {
+        submitWrite(() -> recordWebSocketFrame(sessionId, frame));
+    }
+
+    /**
+     * Frames of a session in order, starting after {@code afterSeq} when given.
+     *
+     * @throws IllegalArgumentException when the session does not exist.
+     */
+    public synchronized List<StoredWebSocketFrame> listWebSocketFrames(String sessionId, int limit, Long afterSeq) {
+        requireSessionExists(sessionId);
+        try (PreparedStatement statement = connection.prepareStatement("""
+                select seq, direction, opcode, fin, length, payload, ts
+                from websocket_frames
+                where session_id = ? and seq > ?
+                order by seq
+                limit ?
+                """)) {
+            statement.setString(1, sessionId);
+            statement.setLong(2, afterSeq == null ? 0L : afterSeq);
+            statement.setInt(3, Math.max(0, limit));
+            try (ResultSet resultSet = statement.executeQuery()) {
+                List<StoredWebSocketFrame> frames = new ArrayList<>();
+                while (resultSet.next()) {
+                    frames.add(new StoredWebSocketFrame(resultSet.getLong("seq"), new WebSocketFrame(
+                            Direction.valueOf(resultSet.getString("direction")),
+                            resultSet.getInt("opcode"),
+                            resultSet.getInt("fin") == 1,
+                            resultSet.getLong("length"),
+                            resultSet.getBytes("payload"),
+                            Instant.parse(resultSet.getString("ts")))));
+                }
+                return frames;
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to list websocket frames for session " + sessionId, exception);
+        }
+    }
+
     public PendingPayload addPending(String sessionId, Direction direction, byte[] payload, Consumer<byte[]> forwarder) {
         return addPending(sessionId, direction, payload, forwarder, () -> { });
     }
@@ -373,6 +461,7 @@ public final class SessionStore implements AutoCloseable {
                     s.listener_address,
                     s.target_address,
                     s.capture_truncated,
+                    exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket,
                     (select count(*) from session_events e where e.session_id = s.session_id) as event_count,
                     (select x.request_method from session_exchanges x
                      where x.session_id = s.session_id order by x.exchange_index desc limit 1) as latest_request_method,
@@ -411,6 +500,7 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("targetAddress", resultSet.getString("target_address"));
                 payload.put("eventCount", resultSet.getInt("event_count"));
                 payload.put("captureTruncated", resultSet.getInt("capture_truncated") == 1);
+                payload.put("websocket", resultSet.getInt("websocket") == 1);
                 payload.put("pendingCount", pendingCount(sessionId));
                 payload.put("requestMethod", emptyIfNull(resultSet.getString("latest_request_method")));
                 payload.put("requestPath", emptyIfNull(resultSet.getString("latest_request_path")));
@@ -510,7 +600,8 @@ public final class SessionStore implements AutoCloseable {
                     s.client_address,
                     s.listener_address,
                     s.target_address,
-                    s.capture_truncated
+                    s.capture_truncated,
+                    exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket
                 from session_exchanges e
                 join sessions s on s.session_id = e.session_id
                 where 1=1
@@ -757,8 +848,9 @@ public final class SessionStore implements AutoCloseable {
                     inbound_tls_json,
                     outbound_tls_json,
                     notes,
-                    capture_truncated
-                from sessions
+                    capture_truncated,
+                    exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket
+                from sessions s
                 where session_id = ?
                 """)) {
             statement.setString(1, sessionId);
@@ -779,6 +871,7 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("outboundTls", readMap(resultSet.getString("outbound_tls_json")));
                 payload.put("notes", resultSet.getString("notes"));
                 payload.put("captureTruncated", resultSet.getInt("capture_truncated") == 1);
+                payload.put("websocket", resultSet.getInt("websocket") == 1);
                 payload.put("events", loadEvents(sessionId));
                 payload.put("pendingPayloads", pendingPayloads(sessionId));
                 return payload;
@@ -1019,6 +1112,10 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion16();
             currentVersion = 16;
         }
+        if (currentVersion < 17) {
+            migrateToVersion17();
+            currentVersion = 17;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1250,6 +1347,27 @@ public final class SessionStore implements AutoCloseable {
             }
         }
         writeSchemaVersion(16);
+    }
+
+    private void migrateToVersion17() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("""
+                    create table if not exists websocket_frames (
+                        id integer primary key autoincrement,
+                        session_id text not null,
+                        seq integer not null,
+                        direction text not null,
+                        opcode integer not null,
+                        fin integer not null,
+                        length integer not null,
+                        payload blob not null,
+                        ts text not null,
+                        foreign key (session_id) references sessions(session_id) on delete cascade
+                    )
+                    """);
+            statement.execute("create index if not exists idx_websocket_frames_session_seq on websocket_frames(session_id, seq)");
+        }
+        writeSchemaVersion(17);
     }
 
     private void migrateToVersion15() throws SQLException {
@@ -1897,6 +2015,7 @@ public final class SessionStore implements AutoCloseable {
         row.put("clientAddress", rs.getString("client_address"));
         row.put("listenerAddress", rs.getString("listener_address"));
         row.put("captureTruncated", rs.getInt("capture_truncated") == 1);
+        row.put("websocket", rs.getInt("websocket") == 1);
         row.put("targetAddress", rs.getString("target_address"));
         row.put("exchangeIndex", rs.getInt("exchange_index"));
         row.put("requestMethod", emptyIfNull(rs.getString("request_method")));

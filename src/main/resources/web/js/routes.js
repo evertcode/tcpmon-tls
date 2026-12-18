@@ -425,6 +425,8 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
     startedAt: activeSession.startedAt || '',
     captureTruncated: Boolean(activeSession.captureTruncated
       || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.captureTruncated)),
+    websocket: Boolean(activeSession.websocket
+      || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.websocket)),
     notes
   };
 }
@@ -1174,6 +1176,7 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   request.append(status);
   if (selection.durationMs != null) request.append(duration);
   if (selection.captureTruncated) request.append(buildCaptureTruncatedBadge());
+  if (selection.websocket) request.append(buildWebSocketBadge());
 
   const controls = document.createElement('div');
   controls.className = 'exchange-header-actions';
@@ -1196,6 +1199,14 @@ function buildCaptureTruncatedBadge() {
   badge.title = limit
     ? `Traffic beyond ${limit} was forwarded but not stored.`
     : 'Traffic beyond the capture limit was forwarded but not stored.';
+  return badge;
+}
+
+function buildWebSocketBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'status-badge status-websocket';
+  badge.textContent = 'WebSocket';
+  badge.title = 'The connection was upgraded to WebSocket; its frames are in the Frames tab.';
   return badge;
 }
 

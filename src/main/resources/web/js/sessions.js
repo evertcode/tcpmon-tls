@@ -969,6 +969,9 @@ function buildStatusCell(request) {
   if (request.captureTruncated && typeof buildCaptureTruncatedBadge === 'function') {
     cell.appendChild(buildCaptureTruncatedBadge());
   }
+  if (request.websocket && typeof buildWebSocketBadge === 'function') {
+    cell.appendChild(buildWebSocketBadge());
+  }
   return cell;
 }
 

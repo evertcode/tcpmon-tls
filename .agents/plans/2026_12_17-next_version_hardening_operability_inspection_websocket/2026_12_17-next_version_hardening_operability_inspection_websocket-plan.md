@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T15:30:00Z"
+last_implementation_at: "2026-12-18T15:50:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -431,7 +431,7 @@ Show what changed between two requests (for example, original vs replay).
 - [x] Add multi-select in `sessions.js` and a compare modal that reuses the shared modal chrome.
 - [x] Add the tests listed above.
 - [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+- [x] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
 
 > Implementation notes:
 > - `diffLines` matches the common prefix and suffix first, then runs an LCS on the middle lines. Above 4 000 000 cells it reports the middle as removed then added, so the browser stays responsive. `diffHeaders` matches names ignoring case, joins repeated headers with `, `, and returns `equal`, `changed`, `added` (only in B) or `removed` (only in A).
@@ -462,12 +462,20 @@ Detect WebSocket upgrades and capture complete text and binary frames end to end
 
 **To-do**
 
-- [ ] Detect `101 Switching Protocols` with `Upgrade: websocket` and switch the session to frame parsing.
-- [ ] Implement the parser, the persistence, the endpoint and the SSE event.
-- [ ] Add the Frames tab in `details.js`.
-- [ ] Add the tests listed above.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
+- [x] Detect `101 Switching Protocols` with `Upgrade: websocket` and switch the session to frame parsing.
+- [x] Implement the parser, the persistence, the endpoint and the SSE event.
+- [x] Add the Frames tab in `details.js`.
+- [x] Add the tests listed above.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`). Fix issues if any.
 - [ ] STOP. Present the changes to the user for review and suggest commit messages. Do NOT proceed to the next phase until the user explicitly asks.
+
+> Implementation notes:
+> - `WebSocketFrame` lives in the root package next to `Direction`, so `session` does not depend on `proxy`. `SessionStore` returns `StoredWebSocketFrame(seq, frame)`, and the endpoint answers with `WebSocketFramesPage(frames, hasMore)` of `WebSocketFrameView` (`storedBytes` < `length` when the capture limit cut a payload).
+> - `proxy/WebSocketCapture` (one per connection, shared by both handlers on the same event loop) detects the `101` + `Upgrade: websocket` response. It stores only the `101` head as the HTTP payload and feeds the bytes after it (and every later read in both directions) to the parser. After the upgrade, mock rules, interception, Host rewriting and status metrics are skipped; route delays still apply.
+> - The parser keeps a buffer per direction, so frames split across TCP reads are already returned whole (the jar smoke test had 70 KB frames). Phase 14 still owns its test, fragmentation reassembly, control-frame details and `permessage-deflate`. Today a frame with RSV bits set (compression) or larger than 16 MiB stops capture for that direction and records `WEBSOCKET_CAPTURE_STOPPED`; forwarding is unaffected.
+> - The session `websocket` flag comes from the `WEBSOCKET_UPGRADED` lifecycle event (no extra column). Frames are deleted with their session through the foreign key cascade. `/api/export` does not include frames yet.
+> - UI: the `WebSocket` badge sits in the request row and the exchange header. The `Exchange`/`Frames` tabs appear only for WebSocket sessions. The Frames tab loads 500 frames per page with `Load more frames`, appends live frames from the `ws-frame` SSE event (debounced 250 ms), and keeps the list scroll and the preview's Pretty/Raw/Hex choice across updates.
+> - Verified: JS 173, Java 183, integration 13 (`mvn -q verify`, includes `captures websocket frames after 101 upgrade`). With the jar, a Node 24 `WebSocket` client went through the proxy to a raw echo server: 9 frames captured in order (text, binary, two 70 KB frames, close frames), one HTTP exchange `GET /chat` → `101`. Playwright: badge, tabs, JSON preview, binary frame in Hex, and live append (19 → 25 frames) with Hex kept. No console warnings.
 
 ### Phase 14: WebSocket edge cases
 
@@ -516,6 +524,6 @@ Document and version the release.
 
 ## ⏭️ Next step
 
-Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 13 (WebSocket frame capture (happy path)) with `/implement-plan-phase`.
+Verify the Phase 4 Docker image (`healthy`, UID 10001) when Docker is available, then implement Phase 14 (WebSocket edge cases) with `/implement-plan-phase`.
 
-Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 🐢 💨
+Intruders bounced, secrets masked, a steady heartbeat, old sessions swept away, oversized captures trimmed, sleepy connections sent to bed, every byte tallied on the scoreboard, whole sessions boxed up for the trip, the clock dialed to just the right window and every last byte read under the magnifying glass and twin requests laid side by side to spot the difference, and a two-way radio tuned in to catch every frame by [Codely](https://codely.com)'s Turbotuga™. 🧱 🛡️ 🔑 💓 🧹 ✂️ 😴 📊 📦 ⏱️ 🔍 👯 📻 🐢 💨

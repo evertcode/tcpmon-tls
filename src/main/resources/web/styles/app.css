@@ -553,6 +553,7 @@ button.action-edit {
 .status-pending { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .status-no-response { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
 .status-mocked { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); margin-left: 4px; }
+.status-websocket { background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 25%, transparent); margin-left: 4px; cursor: help; }
 .status-truncated { background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); margin-left: 4px; cursor: help; }
 .latency-neutral { color: var(--text); }
 .latency-warn { color: var(--warn); font-weight: 600; }
@@ -4109,4 +4110,82 @@ kbd {
 /* Placeholders are examples, so they must not read like values that are already filled in. */
 .modal-box input::placeholder {
   font-style: italic;
+}
+
+.detail-tabs {
+  margin-bottom: var(--space-3);
+}
+
+.ws-frames {
+  display: grid;
+  grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr);
+  gap: var(--space-3);
+  min-height: 360px;
+}
+
+.ws-frames-list {
+  min-width: 0;
+  max-height: 70vh;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.ws-frames-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+}
+
+.ws-frames-table th,
+.ws-frames-table td {
+  padding: 6px 10px;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ws-frames-table th {
+  position: sticky;
+  top: 0;
+  background: var(--surface-2);
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.ws-frame-row {
+  cursor: pointer;
+}
+
+.ws-frame-row:hover {
+  background: var(--surface-2);
+}
+
+.ws-frame-row.active {
+  background: var(--accent-soft);
+}
+
+.ws-frame-out td:nth-child(2) {
+  color: var(--accent);
+}
+
+.ws-frame-in td:nth-child(2) {
+  color: var(--ok);
+}
+
+.ws-frames-more {
+  margin: var(--space-2);
+}
+
+.ws-frame-preview {
+  min-width: 0;
+}
+
+.ws-frames-empty {
+  font-size: var(--text-sm);
+}
+
+@media (max-width: 900px) {
+  .ws-frames {
+    grid-template-columns: 1fr;
+  }
 }

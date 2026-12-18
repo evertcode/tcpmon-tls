@@ -942,6 +942,41 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void webSocketFramesEndpointPagesFramesAfterSeq(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String sessionId = store.openSession("route-a", "client", "listener", "target");
+            java.time.Instant now = java.time.Instant.parse("2026-12-18T10:00:00Z");
+            for (String text : List.of("one", "two", "three")) {
+                store.recordWebSocketFrame(sessionId, new com.cafeina.tcpmon.WebSocketFrame(Direction.CLIENT_TO_TARGET,
+                        com.cafeina.tcpmon.WebSocketFrame.OPCODE_TEXT, true, text.length(),
+                        text.getBytes(StandardCharsets.UTF_8), now));
+            }
+
+            var mapper = JsonSupport.objectMapper();
+            var page = mapper.readTree(api.get("/api/sessions/" + sessionId + "/ws-frames?limit=2").body());
+            assertEquals(2, page.path("frames").size());
+            assertTrue(page.path("hasMore").asBoolean());
+            var first = page.path("frames").get(0);
+            assertEquals(1, first.path("seq").asLong());
+            assertEquals("CLIENT_TO_TARGET", first.path("direction").asText());
+            assertEquals(1, first.path("opcode").asInt());
+            assertTrue(first.path("fin").asBoolean());
+            assertEquals(3, first.path("length").asLong());
+            assertEquals(3, first.path("storedBytes").asInt());
+            assertEquals("one", new String(Base64.getDecoder().decode(first.path("payloadBase64").asText()), StandardCharsets.UTF_8));
+            assertEquals("2026-12-18T10:00:00Z", first.path("timestamp").asText());
+
+            var rest = mapper.readTree(api.get("/api/sessions/" + sessionId + "/ws-frames?afterSeq=2").body());
+            assertEquals(1, rest.path("frames").size());
+            assertEquals(3, rest.path("frames").get(0).path("seq").asLong());
+            assertFalse(rest.path("hasMore").asBoolean());
+
+            assertEquals(400, api.get("/api/sessions/" + sessionId + "/ws-frames?afterSeq=x").statusCode());
+            assertEquals(404, api.get("/api/sessions/missing/ws-frames").statusCode());
+        });
+    }
+
+    @Test
     void importEndpointRejectsOversizedBody(@TempDir Path tempDir) throws Exception {
         int port;
         try (java.net.ServerSocket probe = new java.net.ServerSocket(0)) {

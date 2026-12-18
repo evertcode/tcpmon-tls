@@ -77,6 +77,9 @@ public final class ControlPlaneServer implements AutoCloseable {
     private static final int MAX_JSON_BODY_BYTES = 256 * 1024;
     private static final int MAX_REPLAY_PAYLOAD_BYTES = 1024 * 1024;
     static final int MAX_IMPORT_BODY_BYTES = 50 * 1024 * 1024;
+    private static final String WS_FRAMES_SUFFIX = "/ws-frames";
+    private static final int DEFAULT_WS_FRAMES_LIMIT = 200;
+    private static final int MAX_WS_FRAMES_LIMIT = 1000;
     private static final String INVALID_TIME_RANGE_MESSAGE = "from and to must be ISO-8601 instants, e.g. 2026-12-17T10:00:00Z";
     private static final int MAX_SSE_CLIENTS = 32;
     private static final int HTTP_EXECUTOR_THREADS = Math.max(4, Math.min(16, Runtime.getRuntime().availableProcessors() * 2));
@@ -233,6 +236,10 @@ public final class ControlPlaneServer implements AutoCloseable {
 
         if ("GET".equalsIgnoreCase(exchange.getRequestMethod()) && path.startsWith("/api/sessions/")) {
             String remainder = path.substring("/api/sessions/".length());
+            if (remainder.endsWith(WS_FRAMES_SUFFIX)) {
+                handleWebSocketFrames(exchange, remainder.substring(0, remainder.length() - WS_FRAMES_SUFFIX.length()));
+                return;
+            }
             int exchangesMarker = remainder.indexOf("/exchanges/");
             if (exchangesMarker >= 0 && remainder.endsWith("/body")) {
                 String sessionId = remainder.substring(0, exchangesMarker);
@@ -304,6 +311,33 @@ public final class ControlPlaneServer implements AutoCloseable {
         }
 
         sendJson(exchange, 405, Map.of("error", "method not allowed"));
+    }
+
+    /** {@code GET /api/sessions/{id}/ws-frames?afterSeq=&limit=}: frames in order, {@code limit} up to 1000. */
+    private void handleWebSocketFrames(HttpExchange exchange, String sessionId) throws IOException {
+        Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+        Long afterSeq = null;
+        String afterSeqParam = params.get("afterSeq");
+        if (afterSeqParam != null && !afterSeqParam.isBlank()) {
+            try {
+                afterSeq = Long.parseLong(afterSeqParam);
+            } catch (NumberFormatException ignored) {
+                sendJson(exchange, 400, Map.of("error", "afterSeq must be a frame sequence number"));
+                return;
+            }
+        }
+        int limit = parseIntParam(params.getOrDefault("limit", String.valueOf(DEFAULT_WS_FRAMES_LIMIT)),
+                DEFAULT_WS_FRAMES_LIMIT, 1, MAX_WS_FRAMES_LIMIT);
+        List<com.cafeina.tcpmon.session.StoredWebSocketFrame> frames;
+        try {
+            frames = sessionStore.listWebSocketFrames(sessionId, limit + 1, afterSeq);
+        } catch (IllegalArgumentException exception) {
+            sendJson(exchange, 404, Map.of("error", "session not found"));
+            return;
+        }
+        boolean hasMore = frames.size() > limit;
+        List<WebSocketFrameView> views = frames.stream().limit(limit).map(WebSocketFrameView::from).toList();
+        sendJson(exchange, 200, new WebSocketFramesPage(views, hasMore));
     }
 
     private void handleRequests(HttpExchange exchange) throws IOException {

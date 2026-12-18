@@ -364,9 +364,15 @@ function formatBytes(bytes) {
   if (bytes == null) return '<span class="muted">—</span>';
   const n = Number(bytes);
   if (isNaN(n) || n === 0) return '<span class="muted">0 B</span>';
-  if (n < 1024) return escapeHtml(n + ' B');
-  if (n < 1048576) return escapeHtml((n / 1024).toFixed(1) + ' KB');
-  return escapeHtml((n / 1048576).toFixed(1) + ' MB');
+  return escapeHtml(formatBytesText(n));
+}
+
+/** Plain-text size such as `512 B`, `1.5 KB` or `2.0 MB`. */
+function formatBytesText(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return n + ' B';
+  if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1048576).toFixed(1) + ' MB';
 }
 
 function statusBadge(code) {
@@ -486,6 +492,18 @@ function diffHeaders(a, b) {
     else if (before.value !== after.value) type = 'changed';
     return { name: (before || after).name, type, a: before ? before.value : null, b: after ? after.value : null };
   });
+}
+
+const WEBSOCKET_FRAME_TYPES = { 1: 'Text', 2: 'Binary' };
+
+/** Label of a WebSocket frame opcode for the Frames table. */
+function websocketFrameTypeLabel(opcode) {
+  const value = Number(opcode);
+  return WEBSOCKET_FRAME_TYPES[value] || `Opcode 0x${value.toString(16).toUpperCase()}`;
+}
+
+function websocketDirectionLabel(direction) {
+  return direction === 'CLIENT_TO_TARGET' ? 'Client → Target' : 'Target → Client';
 }
 
 /** The hex view shows this many bytes until the user asks for the whole body. */

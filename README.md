@@ -446,6 +446,16 @@ To compare two requests, for example an original call and its replay, Cmd+click 
 
 `A` is always the exchange that started first. The `Request` and `Response` tabs each show the start line, a header table (matched by name, ignoring case, with changed, added and removed headers highlighted) and a line diff of the body. JSON and XML bodies are pretty-printed before the diff, so a changed field shows up as its own line. Bodies cut off by the capture preview are loaded in full first.
 
+### WebSocket frames
+
+When the target answers a request with `101 Switching Protocols` and `Upgrade: websocket`, the connection is treated as WebSocket from then on. The upgrade request and the `101` response stay in the request table as one exchange with a `WebSocket` badge; every frame after it is stored separately, with client frames unmasked. Mock rules, interception and Host rewriting only apply to the HTTP part.
+
+For those sessions the detail panel shows `Exchange` and `Frames` tabs. `Frames` lists each frame with `#`, `Direction`, `Type`, `Size` and `Time`, and adds new frames live while the connection is open. Selecting a frame shows its payload with the same `Pretty`/`Raw`/`Hex` viewer as HTTP bodies; binary frames open in `Hex`.
+
+Frame payloads count towards the [capture limit](#capture-limit). A frame larger than 16 MiB, or a connection using an extension such as `permessage-deflate`, stops frame capture for that direction and records a `WEBSOCKET_CAPTURE_STOPPED` event; the traffic is still forwarded.
+
+The frames are also available from `GET /api/sessions/{id}/ws-frames?afterSeq=N&limit=N` (`limit` defaults to 200, up to 1000). Each frame has `seq`, `direction`, `opcode`, `fin`, `length`, `storedBytes`, `payloadBase64` and `timestamp`, and `hasMore` tells whether more frames follow. The SSE stream sends a `ws-frame` event for each stored frame. Session export and import (`/api/export`) does not include frames yet.
+
 ### Request Builder
 
 The `New request` button in the sidebar opens a Request Builder modal: pick a route, then compose a method, path, query, HTTP version, headers, and body from scratch, and send it with `Send to target` or `Send via proxy`. The builder stays open after sending and shows the response status, headers and body below the form, so you can tweak the request and send it again. Bodies larger than 1 MiB are truncated in this view. Imported HAR entries prefill the same modal.
@@ -675,9 +685,10 @@ Time a request spends held by the interceptor is recorded separately as `heldMs`
 ## Current limitations
 
 - the UI HTTP parser supports `Content-Length`, `Transfer-Encoding: chunked`, `gzip`, `deflate`, and `br`
-- it still does not interpret:
-  - WebSocket
-  - incremental HTTP streaming
+- it still does not interpret incremental HTTP streaming
+- WebSocket capture covers plain frames: messages split into continuation frames are listed frame by frame, and
+  compressed connections (`permessage-deflate`) stop being split into frames after the upgrade (the traffic is
+  still forwarded)
 - the tool is optimized for local debugging, not high throughput
 - the UI is focused on HTTP; generic TCP traffic falls back to raw view
 

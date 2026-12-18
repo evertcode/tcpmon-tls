@@ -38,6 +38,7 @@ import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -342,6 +343,129 @@ class TcpMonProxyIntegrationTest {
                 null,
                 null,
                 limits);
+    }
+
+    @Test
+    void capturesWebsocketFramesAfter101Upgrade() throws Exception {
+        try (WebSocketEchoServer webSocketServer = new WebSocketEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("ws"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            RouteConfig route = plainRoute("ws", proxyPort, "127.0.0.1", webSocketServer.port());
+            ProxyConfig config = new ProxyConfig(
+                    new UiConfig("127.0.0.1", 0, false, null, null),
+                    tempDir.resolve("ws"),
+                    InterceptMode.NONE,
+                    List.of("TLSv1.3", "TLSv1.2"),
+                    List.of());
+            try (TcpMonProxy proxy = new TcpMonProxy(config, new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket socket = new Socket("127.0.0.1", proxyPort)) {
+                    socket.setSoTimeout(3_000);
+                    send(socket, "GET /chat HTTP/1.1\r\nHost: example\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n");
+                    InputStream input = socket.getInputStream();
+                    String head = readHttpHead(input);
+                    assertTrue(head.startsWith("HTTP/1.1 101"), head);
+                    assertEquals("welcome", readServerTextFrame(input));
+
+                    socket.getOutputStream().write(WebSocketFrameParserTest.frame(0x81,
+                            "hi".getBytes(StandardCharsets.UTF_8), new byte[]{9, 8, 7, 6}));
+                    socket.getOutputStream().flush();
+                    assertEquals("echo:hi", readServerTextFrame(input));
+
+                    String sessionId = (String) store.listSessions().get(0).get("sessionId");
+                    List<com.cafeina.tcpmon.session.StoredWebSocketFrame> frames = awaitFrames(store, sessionId, 3);
+                    assertEquals(List.of("TARGET_TO_CLIENT:welcome", "CLIENT_TO_TARGET:hi", "TARGET_TO_CLIENT:echo:hi"),
+                            frames.stream().map(stored -> stored.frame().direction() + ":"
+                                    + new String(stored.frame().payload(), StandardCharsets.UTF_8)).toList());
+                    assertTrue(frames.stream().allMatch(stored -> stored.frame().opcode() == 1 && stored.frame().fin()));
+                    assertEquals(true, store.sessionDetails(sessionId).get("websocket"));
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> requests = (List<Map<String, Object>>) store
+                            .listRequestRowsPaginated("ws", 10, null, null, null, null).get("requests");
+                    assertEquals(1, requests.size(), "frame bytes are not parsed as extra HTTP exchanges");
+                    assertEquals("101", requests.get(0).get("responseStatusCode"));
+                }
+            }
+        }
+    }
+
+    private static List<com.cafeina.tcpmon.session.StoredWebSocketFrame> awaitFrames(SessionStore store, String sessionId,
+                                                                                    int count) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + 3_000;
+        List<com.cafeina.tcpmon.session.StoredWebSocketFrame> frames = List.of();
+        while (System.currentTimeMillis() < deadline) {
+            frames = store.listWebSocketFrames(sessionId, 100, null);
+            if (frames.size() >= count) {
+                return frames;
+            }
+            Thread.sleep(25);
+        }
+        throw new AssertionError("expected " + count + " frames, got " + frames.size());
+    }
+
+    private static String readHttpHead(InputStream input) throws Exception {
+        StringBuilder head = new StringBuilder();
+        while (!head.toString().endsWith("\r\n\r\n")) {
+            int next = input.read();
+            if (next < 0) {
+                throw new AssertionError("connection closed while reading head: " + head);
+            }
+            head.append((char) next);
+        }
+        return head.toString();
+    }
+
+    /** Reads one unmasked server text frame with a payload shorter than 126 bytes. */
+    private static String readServerTextFrame(InputStream input) throws Exception {
+        byte[] header = input.readNBytes(2);
+        assertEquals(0x81, header[0] & 0xFF);
+        return new String(input.readNBytes(header[1] & 0x7F), StandardCharsets.UTF_8);
+    }
+
+    /** Accepts one connection, answers the upgrade with 101 plus a welcome frame, then echoes one client frame. */
+    private static final class WebSocketEchoServer implements AutoCloseable {
+        private final ServerSocket serverSocket = new ServerSocket(0);
+        private final Thread thread = new Thread(this::serve, "ws-echo-server");
+
+        private WebSocketEchoServer() throws Exception {
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        private int port() {
+            return serverSocket.getLocalPort();
+        }
+
+        private void serve() {
+            try (Socket client = serverSocket.accept()) {
+                InputStream input = client.getInputStream();
+                OutputStream output = client.getOutputStream();
+                readHttpHead(input);
+                byte[] head = ("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1);
+                output.write(WebSocketFrameParserTest.concat(head,
+                        WebSocketFrameParserTest.frame(0x81, "welcome".getBytes(StandardCharsets.UTF_8), null)));
+                output.flush();
+                byte[] header = input.readNBytes(2);
+                byte[] mask = input.readNBytes(4);
+                byte[] payload = input.readNBytes(header[1] & 0x7F);
+                for (int i = 0; i < payload.length; i++) {
+                    payload[i] ^= mask[i & 3];
+                }
+                output.write(WebSocketFrameParserTest.frame(0x81,
+                        ("echo:" + new String(payload, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8), null));
+                output.flush();
+                input.read();
+            } catch (Exception ignored) {
+                // The test fails on its own assertions if the exchange did not complete.
+            }
+        }
+
+        @Override
+        public void close() throws Exception {
+            serverSocket.close();
+        }
     }
 
     private static RouteConfig plainRoute(String id, int listenerPort, String targetHost, int targetPort) {

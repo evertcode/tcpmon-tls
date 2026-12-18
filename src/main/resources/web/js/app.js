@@ -646,6 +646,15 @@ function bindUiEvents() {
         }
         await selectRequestRowAndKeepFocus(actionEl);
         break;
+      case 'select-detail-tab':
+        selectDetailTab(actionEl.dataset.detailTab);
+        break;
+      case 'select-ws-frame':
+        selectWebSocketFrame(actionEl.dataset.seq);
+        break;
+      case 'load-more-ws-frames':
+        await loadWebSocketFrames(getState('webSocketFrames').sessionId);
+        break;
       case 'open-compare-modal':
         await openCompareModal();
         break;
@@ -1022,6 +1031,13 @@ async function connectEventStream() {
   nextEventSource.addEventListener('pending-dropped', handleSessionChange);
   nextEventSource.addEventListener('sessions-pruned', handleSessionChange);
   nextEventSource.addEventListener('sessions-imported', handleSessionChange);
+  nextEventSource.addEventListener('ws-frame', event => {
+    try {
+      handleWebSocketFrameEvent(JSON.parse(event.data || '{}').sessionId);
+    } catch (_) {
+      // Ignore malformed events; the next frame or a manual refresh catches up.
+    }
+  });
 }
 
 async function handleSessionChange(event) {

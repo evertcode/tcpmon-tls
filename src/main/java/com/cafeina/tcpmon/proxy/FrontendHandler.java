@@ -42,6 +42,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
     private volatile String sessionId;
     private volatile String closeStatus = "CLIENT_CLOSED";
     private boolean heldAtLastIdleCheck;
+    private WebSocketCapture webSocket;
     private final ProxyMetrics metrics;
 
     FrontendHandler(ProxyConfig config, RouteConfig route, RouteRegistry registry, SessionStore sessionStore, SslContext outboundSslContext) {
@@ -79,6 +80,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                 client.getHostString() + ":" + client.getPort(),
                 listener.getHostString() + ":" + listener.getPort(),
                 route.target().host() + ":" + route.target().port());
+        this.webSocket = new WebSocketCapture(sessionId, sessionStore);
         log.debug("Client connected routeId={} sessionId={} client={} listener={}",
                 route.id(), sessionId, client, listener);
         sessionStore.recordLifecycleAsync(sessionId, "CLIENT_CONNECTED", Map.of("client", client.toString()));
@@ -89,7 +91,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                 .option(ChannelOption.AUTO_READ, true)
                 .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, (int) Math.min(Integer.MAX_VALUE,
                         config.limits().connectTimeout().toMillis()))
-                .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext, metrics));
+                .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext, metrics, webSocket));
 
         bootstrap.connect(route.target().host(), route.target().port()).addListener((ChannelFutureListener) future -> {
             if (future.isSuccess()) {
@@ -124,6 +126,10 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         metrics.bytesTransferred(route.id(), Direction.CLIENT_TO_TARGET, payload.length);
 
         RouteConfig liveRoute = liveRoute();
+        if (webSocket.upgraded()) {
+            forwardWebSocketBytes(context, liveRoute, payload);
+            return;
+        }
         if (!liveRoute.mockRules().isEmpty()) {
             HttpRequestRewriter.RequestLine requestLine = HttpRequestRewriter.parseRequestLine(payload);
             Optional<MockRule> matchedRule = findMatchingMockRule(liveRoute, requestLine);
@@ -178,6 +184,26 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
             } else {
                 outboundChannel.writeAndFlush(Unpooled.wrappedBuffer(outboundPayload));
             }
+        }
+    }
+
+    /**
+     * After the upgrade the client sends WebSocket frames: they are stored as frames and forwarded as they are.
+     * Mock rules, interception and Host rewriting only apply to HTTP requests, so they are skipped.
+     */
+    private void forwardWebSocketBytes(ChannelHandlerContext context, RouteConfig liveRoute, byte[] payload) {
+        webSocket.capture(Direction.CLIENT_TO_TARGET, payload);
+        if (outboundChannel == null || !outboundChannel.isActive()) {
+            sessionStore.recordLifecycleAsync(sessionId, "DROP", Map.of("reason", "outbound channel unavailable"));
+            closeOnFlush(context.channel());
+            return;
+        }
+        if (liveRoute.requestDelayMs() > 0) {
+            context.executor().schedule(
+                    () -> outboundChannel.writeAndFlush(Unpooled.wrappedBuffer(payload)),
+                    liveRoute.requestDelayMs(), TimeUnit.MILLISECONDS);
+        } else {
+            outboundChannel.writeAndFlush(Unpooled.wrappedBuffer(payload));
         }
     }
 
@@ -370,10 +396,13 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         private final SessionStore sessionStore;
         private final SslContext outboundSslContext;
         private final ProxyMetrics metrics;
+        private final WebSocketCapture webSocket;
 
         private OutboundInitializer(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route,
-                                    SessionStore sessionStore, SslContext outboundSslContext, ProxyMetrics metrics) {
+                                    SessionStore sessionStore, SslContext outboundSslContext, ProxyMetrics metrics,
+                                    WebSocketCapture webSocket) {
             this.metrics = metrics;
+            this.webSocket = webSocket;
             this.inboundChannel = inboundChannel;
             this.sessionId = sessionId;
             this.config = config;
@@ -387,7 +416,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
             if (outboundSslContext != null) {
                 channel.pipeline().addLast("ssl", TlsContextFactory.newClientHandler(route, outboundSslContext, channel.alloc()));
             }
-            channel.pipeline().addLast("backend", new BackendHandler(inboundChannel, sessionId, config, route, sessionStore, metrics));
+            channel.pipeline().addLast("backend", new BackendHandler(inboundChannel, sessionId, config, route, sessionStore, metrics, webSocket));
         }
     }
 }

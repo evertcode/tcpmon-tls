@@ -28,10 +28,12 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
     private final RouteConfig route;
     private final SessionStore sessionStore;
     private final ProxyMetrics metrics;
+    private final WebSocketCapture webSocket;
 
     BackendHandler(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route, SessionStore sessionStore,
-                   ProxyMetrics metrics) {
+                   ProxyMetrics metrics, WebSocketCapture webSocket) {
         this.metrics = metrics;
+        this.webSocket = webSocket;
         this.inboundChannel = inboundChannel;
         this.sessionId = sessionId;
         this.config = config;
@@ -50,7 +52,13 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
         buffer.readBytes(payload);
         buffer.release();
         metrics.bytesTransferred(route.id(), Direction.TARGET_TO_CLIENT, payload.length);
+        if (webSocket.upgraded()) {
+            forwardWebSocketBytes(context, payload);
+            return;
+        }
         metrics.responseObserved(route.id(), payload);
+        // The 101 head is stored as the HTTP response; frames that arrived with it are stored as frames.
+        byte[] httpPayload = webSocket.inspectTargetPayload(payload);
 
         if (!inboundChannel.isActive()) {
             sessionStore.recordLifecycleAsync(sessionId, "DROP", Map.of("reason", "client channel unavailable"));
@@ -68,9 +76,9 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
                     payload,
                     bytes -> inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(bytes)),
                     () -> inboundChannel.close());
-            sessionStore.recordPayloadAsync(sessionId, Direction.TARGET_TO_CLIENT, payload, pendingPayload.pendingId(), Map.of("intercepted", true));
+            sessionStore.recordPayloadAsync(sessionId, Direction.TARGET_TO_CLIENT, httpPayload, pendingPayload.pendingId(), Map.of("intercepted", true));
         } else {
-            sessionStore.recordPayloadAsync(sessionId, Direction.TARGET_TO_CLIENT, payload, null, Map.of("intercepted", false));
+            sessionStore.recordPayloadAsync(sessionId, Direction.TARGET_TO_CLIENT, httpPayload, null, Map.of("intercepted", false));
             if (route.responseDelayMs() > 0) {
                 context.executor().schedule(
                         () -> inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(payload)),
@@ -78,6 +86,22 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
             } else {
                 inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(payload));
             }
+        }
+    }
+
+    /** Frames from the target after the upgrade: stored as frames and forwarded without interception. */
+    private void forwardWebSocketBytes(ChannelHandlerContext context, byte[] payload) {
+        webSocket.capture(Direction.TARGET_TO_CLIENT, payload);
+        if (!inboundChannel.isActive()) {
+            sessionStore.recordLifecycleAsync(sessionId, "DROP", Map.of("reason", "client channel unavailable"));
+            return;
+        }
+        if (route.responseDelayMs() > 0) {
+            context.executor().schedule(
+                    () -> inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(payload)),
+                    route.responseDelayMs(), TimeUnit.MILLISECONDS);
+        } else {
+            inboundChannel.writeAndFlush(Unpooled.wrappedBuffer(payload));
         }
     }
 
