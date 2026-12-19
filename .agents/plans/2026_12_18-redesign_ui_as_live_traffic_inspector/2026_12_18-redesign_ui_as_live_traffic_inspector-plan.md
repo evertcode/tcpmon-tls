@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-19T01:40:00Z"
+last_implementation_at: "2026-12-19T01:50:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -225,15 +225,21 @@ Answer "why does the TLS integration fail?" from the TLS tab.
 
 Show where the time goes: DNS, connect, TLS, wait and transfer.
 
-- [ ] Add record `ConnectionTiming` (`dnsMs`, `connectMs`, `tlsHandshakeMs`); measure DNS by resolving the target before connecting (null when the target is an IP literal), connect from connect start to channel active, TLS from Phase 8 handshake time.
-- [ ] Migration v20: add `sessions.connection_timing_json`; expose `connectionTiming` in `/api/sessions/{id}`.
-- [ ] UI Timing tab: stacked bar DNS / Connect / TLS / Wait / Transfer above the existing waterfall, with values in ms and a legend.
-- [ ] Tests:
-  - [ ] `SessionStoreTest`: `migratesToV20`, `storesAndReadsConnectionTiming`.
-  - [ ] `TcpMonProxyIntegrationTest`: `recordsConnectionTimingForTlsTarget`, `skipsDnsTimingForIpTargets`.
-  - [ ] JS: "timing tab renders the connection breakdown bar", "timing tab hides missing phases for legacy sessions".
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add record `ConnectionTiming` (`dnsMs`, `connectMs`, `tlsHandshakeMs`); measure DNS by resolving the target before connecting (null when the target is an IP literal), connect from connect start to channel active, TLS from Phase 8 handshake time.
+- [x] Migration v20: add `sessions.connection_timing_json`; expose `connectionTiming` in `/api/sessions/{id}`.
+- [x] UI Timing tab: stacked bar DNS / Connect / TLS / Wait / Transfer above the existing waterfall, with values in ms and a legend.
+- [x] Tests:
+  - [x] `SessionStoreTest`: `migratesToV20`, `storesAndReadsConnectionTiming`.
+  - [x] `TcpMonProxyIntegrationTest`: `recordsConnectionTimingForTlsTarget`, `skipsDnsTimingForIpTargets`.
+  - [x] JS: "timing tab renders the connection breakdown bar", "timing tab hides missing phases for legacy sessions".
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+> Deviations:
+> - `ConnectionTiming` lives in `com.cafeina.tcpmon.session` with `toMap()` / `fromMap()` and `merge()`: the connect step (`dnsMs`, `connectMs`) and the outbound TLS step (`tlsHandshakeMs`) are written separately through `SessionStore.recordConnectionTiming`, which merges into `connection_timing_json`. The TLS phase is recorded for failed handshakes too.
+> - DNS is resolved in `FrontendHandler.resolveTarget` on the event loop, the same blocking lookup Netty's default resolver already did inside `connect`; an unknown host stays unresolved and still fails as `TARGET_CONNECT_FAILED`.
+> - Wait (first request byte to first response byte, minus held time, the existing `calcTtfb`) and Transfer (first to last response byte) are computed per session from the payload events in the UI, not stored.
+> - The existing waterfall's "TLS outbound" row measures from session start to the TLS event (so it includes DNS and connect) and can disagree with the bar's TLS value; reconciling both is left for the Phase 12 polish.
 
 ### Phase 10: Keyboard navigation and row context menu
 
@@ -279,6 +285,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 9 (Connection timing breakdown).
+Implement Phase 10 (Keyboard navigation and row context menu).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte.

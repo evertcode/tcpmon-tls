@@ -53,7 +53,7 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 19;
+    private static final int SCHEMA_VERSION = 20;
 
     /**
      * Request rows: one per exchange, plus one per failed connection that never produced an exchange
@@ -286,6 +286,30 @@ public final class SessionStore implements AutoCloseable {
 
     public void recordTlsAsync(String sessionId, boolean inbound, Map<String, Object> details) {
         submitWrite(() -> recordTls(sessionId, inbound, details));
+    }
+
+    /** Merges a measured connection phase into the session; phases already stored are kept unless remeasured. */
+    public synchronized void recordConnectionTiming(String sessionId, ConnectionTiming timing) {
+        requireSessionExists(sessionId);
+        try (PreparedStatement select = connection.prepareStatement(
+                "select connection_timing_json from sessions where session_id = ?");
+             PreparedStatement update = connection.prepareStatement(
+                     "update sessions set connection_timing_json = ? where session_id = ?")) {
+            select.setString(1, sessionId);
+            ConnectionTiming stored = new ConnectionTiming(null, null, null);
+            try (ResultSet resultSet = select.executeQuery()) {
+                if (resultSet.next()) stored = ConnectionTiming.fromMap(readMap(resultSet.getString(1)));
+            }
+            update.setString(1, writeJson(stored.merge(timing).toMap()));
+            update.setString(2, sessionId);
+            update.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to record connection timing for session " + sessionId, exception);
+        }
+    }
+
+    public void recordConnectionTimingAsync(String sessionId, ConnectionTiming timing) {
+        submitWrite(() -> recordConnectionTiming(sessionId, timing));
     }
 
     /**
@@ -984,6 +1008,7 @@ public final class SessionStore implements AutoCloseable {
                     target_address,
                     inbound_tls_json,
                     outbound_tls_json,
+                    connection_timing_json,
                     notes,
                     capture_truncated,
                     exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket
@@ -1006,6 +1031,7 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("targetAddress", resultSet.getString("target_address"));
                 payload.put("inboundTls", readMap(resultSet.getString("inbound_tls_json")));
                 payload.put("outboundTls", readMap(resultSet.getString("outbound_tls_json")));
+                payload.put("connectionTiming", readMap(resultSet.getString("connection_timing_json")));
                 payload.put("notes", resultSet.getString("notes"));
                 payload.put("captureTruncated", resultSet.getInt("capture_truncated") == 1);
                 payload.put("websocket", resultSet.getInt("websocket") == 1);
@@ -1261,6 +1287,10 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion19();
             currentVersion = 19;
         }
+        if (currentVersion < 20) {
+            migrateToVersion20();
+            currentVersion = 20;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1504,6 +1534,17 @@ public final class SessionStore implements AutoCloseable {
                     """.formatted(failureReasonCaseSql("ev.type"), failureEventTypesSql()));
         }
         writeSchemaVersion(19);
+    }
+
+    private void migrateToVersion20() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("alter table sessions add column connection_timing_json text not null default '{}'");
+        } catch (SQLException exception) {
+            if (!String.valueOf(exception.getMessage()).contains("duplicate column")) {
+                throw exception;
+            }
+        }
+        writeSchemaVersion(20);
     }
 
     private static String failureReasonCaseSql(String typeColumn) {

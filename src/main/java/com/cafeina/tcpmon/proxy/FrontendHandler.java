@@ -4,6 +4,7 @@ import com.cafeina.tcpmon.Direction;
 import com.cafeina.tcpmon.MockRule;
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.session.ConnectionTiming;
 import com.cafeina.tcpmon.session.PendingPayload;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.tls.TlsContextFactory;
@@ -21,6 +22,7 @@ import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.SslHandshakeCompletionEvent;
 import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.util.NetUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -95,8 +97,12 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                         config.limits().connectTimeout().toMillis()))
                 .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext, metrics, webSocket));
 
-        bootstrap.connect(route.target().host(), route.target().port()).addListener((ChannelFutureListener) future -> {
+        TargetAddress target = resolveTarget(route.target().host(), route.target().port());
+        long connectStartNanos = System.nanoTime();
+        bootstrap.connect(target.address()).addListener((ChannelFutureListener) future -> {
             if (future.isSuccess()) {
+                sessionStore.recordConnectionTimingAsync(sessionId,
+                        ConnectionTiming.connected(target.dnsMs(), elapsedMillisSince(connectStartNanos)));
                 outboundChannel = future.channel();
                 log.debug("Target connected routeId={} sessionId={} target={}",
                         route.id(), sessionId, future.channel().remoteAddress());
@@ -374,6 +380,24 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         sessionStore.recordLifecycleAsync(sessionId, "IDLE_TIMEOUT", Map.of("idleTimeoutMs", idleMs));
         log.debug("Closing idle connection routeId={} sessionId={} idleTimeoutMs={}", route.id(), sessionId, idleMs);
         context.close();
+    }
+
+    /** The target's socket address plus how long resolving its host took; {@code dnsMs} is null for IP literals. */
+    record TargetAddress(InetSocketAddress address, Long dnsMs) {
+    }
+
+    /**
+     * Resolves the target host up front so the lookup is timed apart from the TCP connect. Netty's default resolver
+     * would do the same blocking lookup on this event loop during {@code connect}, so nothing new blocks here.
+     * An unknown host stays unresolved and fails in {@code connect} as before ({@code TARGET_CONNECT_FAILED}).
+     */
+    static TargetAddress resolveTarget(String host, int port) {
+        if (NetUtil.isValidIpV4Address(host) || NetUtil.isValidIpV6Address(host)) {
+            return new TargetAddress(new InetSocketAddress(host, port), null);
+        }
+        long startNanos = System.nanoTime();
+        InetSocketAddress address = new InetSocketAddress(host, port);
+        return new TargetAddress(address, elapsedMillisSince(startNanos));
     }
 
     /** Handshake time is measured from the TCP connection becoming active, where the TLS handshake starts. */

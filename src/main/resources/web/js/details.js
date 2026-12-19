@@ -1854,8 +1854,92 @@ function buildTimingPanel(data) {
   meta.className = 'muted timing-panel-meta';
   meta.textContent = `${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`;
 
-  panel.append(meta, applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
+  const breakdown = buildConnectionBreakdown(data);
+  panel.append(meta);
+  if (breakdown) panel.append(breakdown);
+  panel.append(applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
   return panel;
+}
+
+const CONNECTION_PHASES = [
+  ['dns', 'DNS'],
+  ['connect', 'Connect'],
+  ['tls', 'TLS'],
+  ['wait', 'Wait'],
+  ['transfer', 'Transfer']
+];
+
+/**
+ * Where the session's time went, in order. DNS, Connect and TLS come from the stored connection timing; Wait
+ * (first request byte to first response byte, minus held time) and Transfer (first to last response byte) come
+ * from the payload events. Phases that did not happen or were not recorded (IP targets, plain TCP, sessions
+ * captured before connection timing existed) are left out rather than shown as zero.
+ */
+function computeConnectionBreakdown(data) {
+  const timing = (data && data.connectionTiming) || {};
+  const events = Array.isArray(data && data.events) ? data.events : [];
+  const responses = events.filter(e => e && e.type === 'PAYLOAD' && isTargetToClient(e.direction));
+  let transfer = null;
+  if (responses.length) {
+    const first = new Date(responses[0].timestamp).getTime();
+    const last = new Date(responses[responses.length - 1].timestamp).getTime();
+    if (!Number.isNaN(first) && !Number.isNaN(last) && last >= first) transfer = last - first;
+  }
+  const values = {
+    dns: timing.dnsMs,
+    connect: timing.connectMs,
+    tls: timing.tlsHandshakeMs,
+    wait: calcTtfb(events),
+    transfer
+  };
+  return CONNECTION_PHASES
+    .filter(([key]) => Number.isFinite(values[key]))
+    .map(([key, label]) => ({ key, label, ms: values[key] }));
+}
+
+function buildConnectionBreakdown(data) {
+  const phases = computeConnectionBreakdown(data);
+  if (!phases.length) return null;
+
+  const section = document.createElement('section');
+  section.className = 'connection-breakdown';
+  section.setAttribute('aria-label', 'Connection breakdown');
+
+  const bar = document.createElement('div');
+  bar.className = 'connection-breakdown-bar';
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', phases.map(phase => `${phase.label} ${formatDurationText(phase.ms)}`).join(', '));
+  const total = phases.reduce((sum, phase) => sum + phase.ms, 0);
+  for (const phase of phases) {
+    const segment = document.createElement('span');
+    segment.className = `connection-breakdown-segment cb-${phase.key}`;
+    segment.dataset.phase = phase.key;
+    // Proportional widths; an all-zero breakdown splits evenly so every phase stays visible.
+    segment.style.flexGrow = String(total > 0 ? phase.ms : 1);
+    segment.title = `${phase.label} ${formatDurationText(phase.ms)}`;
+    bar.appendChild(segment);
+  }
+
+  const legend = document.createElement('ul');
+  legend.className = 'connection-breakdown-legend';
+  for (const phase of phases) {
+    const item = document.createElement('li');
+    item.dataset.phase = phase.key;
+    const swatch = document.createElement('span');
+    swatch.className = `connection-breakdown-swatch cb-${phase.key}`;
+    swatch.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'connection-breakdown-label';
+    label.textContent = phase.label;
+    const value = document.createElement('span');
+    value.className = 'connection-breakdown-value';
+    value.textContent = formatDurationText(phase.ms);
+    item.append(swatch, label, value);
+    legend.appendChild(item);
+  }
+
+  section.append(bar, legend);
+  return section;
 }
 
 /**

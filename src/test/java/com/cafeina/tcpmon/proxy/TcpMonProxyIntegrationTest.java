@@ -698,6 +698,78 @@ class TcpMonProxyIntegrationTest {
     }
 
     @Test
+    void recordsConnectionTimingForTlsTarget() throws Exception {
+        SelfSignedCertificate targetCertificate = new SelfSignedCertificate("localhost");
+        try (TlsEchoServer tlsBackend = new TlsEchoServer(targetCertificate);
+             SessionStore store = new SessionStore(tempDir.resolve("timing-tls"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            // A host name, not an IP literal, so the DNS lookup is timed.
+            TargetConfig target = new TargetConfig(
+                    "target", "TLS", "localhost", tlsBackend.port(), TransportMode.TLS,
+                    null, true, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig(
+                    "timing-tls",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    List.of(target),
+                    "target",
+                    0, 0, null, null, List.of(), false);
+            store.insertRoute(route);
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("timing-tls", null),
+                    new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.setSoTimeout(5_000);
+                    send(client, "hello");
+                    assertEquals("hello", readText(client, 5));
+                }
+
+                Map<String, Object> timing = awaitConnectionTiming(store, "tlsHandshakeMs");
+                assertTrue(((Number) timing.get("dnsMs")).longValue() >= 0, "DNS timed for a host name: " + timing);
+                assertTrue(((Number) timing.get("connectMs")).longValue() >= 0);
+                assertTrue(((Number) timing.get("tlsHandshakeMs")).longValue() >= 0);
+            }
+        } finally {
+            targetCertificate.delete();
+        }
+    }
+
+    @Test
+    void skipsDnsTimingForIpTargets() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("timing-ip"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("timing-ip", null),
+                    new RouteRegistry(List.of(plainRoute("timing-ip", proxyPort, "127.0.0.1", echoServer.port())), store), store)) {
+                proxy.start();
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.setSoTimeout(5_000);
+                    send(client, "ping");
+                    assertEquals("ping", readText(client, 4));
+                }
+
+                Map<String, Object> timing = awaitConnectionTiming(store, "connectMs");
+                assertTrue(!timing.containsKey("dnsMs"), "no DNS lookup for an IP literal: " + timing);
+                assertTrue(!timing.containsKey("tlsHandshakeMs"), "no TLS for a plain target: " + timing);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> awaitConnectionTiming(SessionStore store, String key) throws InterruptedException {
+        Map<String, Object> timing = Map.of();
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline && !timing.containsKey(key)) {
+            if (!store.listSessions().isEmpty()) {
+                String sessionId = store.listSessions().getFirst().get("sessionId").toString();
+                timing = (Map<String, Object>) store.sessionDetails(sessionId).get("connectionTiming");
+            }
+            Thread.sleep(25);
+        }
+        assertTrue(timing.containsKey(key), "connection timing has " + key + ": " + timing);
+        return timing;
+    }
+
+    @Test
     void switchesActiveTargetLiveWithoutRebindingListener() throws Exception {
         SelfSignedCertificate tlsBackendCert = new SelfSignedCertificate("tls-target.local");
         try (ServerSocket plainBackend = new ServerSocket(0);

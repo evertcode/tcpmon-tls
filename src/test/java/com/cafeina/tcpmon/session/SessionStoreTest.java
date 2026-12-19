@@ -216,7 +216,7 @@ class SessionStoreTest {
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
-                assertEquals(19, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             try (ResultSet rows = statement.executeQuery(
                     "select session_id, failure_reason from sessions order by session_id")) {
@@ -357,14 +357,56 @@ class SessionStoreTest {
     }
 
     @Test
-    void migratesSchemaToVersion19() throws Exception {
+    @SuppressWarnings("unchecked")
+    void migratesToV20() throws Exception {
+        String sessionId;
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            sessionId = closedSession(store);
+        }
+        // Pretend the database predates v20: no connection timing column yet.
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            statement.execute("alter table sessions drop column connection_timing_json");
+            statement.execute("pragma user_version = 19");
+        }
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            Map<String, Object> timing = (Map<String, Object>) store.sessionDetails(sessionId).get("connectionTiming");
+            assertTrue(timing.isEmpty(), "sessions captured before v20 have no timing");
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement();
+             ResultSet version = statement.executeQuery("pragma user_version")) {
+            assertEquals(20, version.getInt(1));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void storesAndReadsConnectionTiming() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            store.recordConnectionTiming(sessionId, ConnectionTiming.connected(3L, 12L));
+            store.recordConnectionTiming(sessionId, ConnectionTiming.tlsHandshake(40L));
+
+            Map<String, Object> stored = (Map<String, Object>) store.sessionDetails(sessionId).get("connectionTiming");
+            assertEquals(new ConnectionTiming(3L, 12L, 40L), ConnectionTiming.fromMap(stored));
+
+            String ipTarget = store.openSession("orders", "client", "listener", "target");
+            store.recordConnectionTiming(ipTarget, ConnectionTiming.connected(null, 5L));
+            Map<String, Object> ipTiming = (Map<String, Object>) store.sessionDetails(ipTarget).get("connectionTiming");
+            assertEquals(Map.of("connectMs", 5), ipTiming, "phases that did not happen are left out");
+        }
+    }
+
+    @Test
+    void migratesSchemaToVersion20() throws Exception {
         try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             // opening the store runs the migrations
         }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
-                assertEquals(19, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             boolean hasColumn = false;
             try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
@@ -678,7 +720,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(19, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -1103,7 +1145,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(19, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -1323,7 +1365,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(19, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

@@ -3987,6 +3987,42 @@ test('TLS tab renders legacy sessions without ALPN and certificates', () => {
   assert.equal(ctx.buildTlsPanel({ inboundTls: {}, outboundTls: {} }), null);
 });
 
+test('timing tab renders the connection breakdown bar', () => {
+  const ctx = loadWebHelpers();
+  const section = ctx.buildConnectionBreakdown({
+    connectionTiming: { dnsMs: 4, connectMs: 12, tlsHandshakeMs: 38 },
+    events: [
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-18T12:00:00.000Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.120Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.150Z' }
+    ]
+  });
+
+  const segments = Array.from(section.querySelectorAll('.connection-breakdown-segment'));
+  assert.deepEqual(segments.map(segment => segment.dataset.phase), ['dns', 'connect', 'tls', 'wait', 'transfer']);
+  assert.deepEqual(segments.map(segment => segment.style.flexGrow), ['4', '12', '38', '120', '30'], 'widths follow the time spent');
+  assert.equal(section.querySelector('.connection-breakdown-bar').getAttribute('aria-label'),
+    'DNS 4 ms, Connect 12 ms, TLS 38 ms, Wait 120 ms, Transfer 30 ms');
+  const legend = Array.from(section.querySelectorAll('.connection-breakdown-legend li'), item => item.textContent);
+  assert.deepEqual(legend, ['DNS4 ms', 'Connect12 ms', 'TLS38 ms', 'Wait120 ms', 'Transfer30 ms']);
+});
+
+test('timing tab hides missing phases for legacy sessions', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-18T12:00:00.000Z' },
+    { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.080Z' }
+  ];
+
+  const legacy = ctx.computeConnectionBreakdown({ events });
+  assert.deepEqual(Array.from(legacy, phase => phase.key), ['wait', 'transfer'], 'no connection timing before v20');
+
+  const ipTarget = ctx.computeConnectionBreakdown({ connectionTiming: { connectMs: 2 }, events });
+  assert.deepEqual(Array.from(ipTarget, phase => phase.key), ['connect', 'wait', 'transfer'], 'no DNS or TLS phases for a plain IP target');
+
+  assert.equal(ctx.buildConnectionBreakdown({ connectionTiming: {}, events: [] }), null, 'nothing to show without any phase');
+});
+
 test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
   const ctx = loadWebHelpers();
   const store = new Map();

@@ -742,6 +742,49 @@ button.action-edit {
 .wf-bar-wait    { background: var(--warn); }
 .wf-bar-dl      { background: var(--route); }
 .wf-bar-total   { background: var(--border-strong); }
+.connection-breakdown {
+  margin: var(--space-2) 0 var(--space-3);
+}
+.connection-breakdown-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+.connection-breakdown-segment {
+  flex-basis: 0;
+  min-width: 4px;
+}
+.connection-breakdown-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.connection-breakdown-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.connection-breakdown-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.connection-breakdown-label { color: var(--text-muted); }
+.connection-breakdown-value {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.cb-dns      { background: var(--text-muted); }
+.cb-connect  { background: var(--ok); }
+.cb-tls      { background: var(--accent); }
+.cb-wait     { background: var(--warn); }
+.cb-transfer { background: color-mix(in srgb, var(--ok) 40%, var(--surface)); }
 .wf-dur {
   font-family: var(--mono);
   font-size: var(--text-xs);

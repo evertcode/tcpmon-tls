@@ -3,6 +3,7 @@ package com.cafeina.tcpmon.proxy;
 import com.cafeina.tcpmon.Direction;
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.session.ConnectionTiming;
 import com.cafeina.tcpmon.session.PendingPayload;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.tls.TlsContextFactory;
@@ -137,6 +138,9 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
             // The client handler was created with the SNI host as its peer host (TlsContextFactory.newClientHandler).
             String sniHost = sslHandler.engine().getPeerHost();
             Long handshakeMs = FrontendHandler.elapsedMillisSince(channelActiveNanos);
+            if (handshakeMs != null) {
+                sessionStore.recordConnectionTimingAsync(sessionId, ConnectionTiming.tlsHandshake(handshakeMs));
+            }
             if (handshakeEvent.isSuccess()) {
                 sessionStore.recordTlsAsync(sessionId, false, TlsHandshakeDetails.succeeded(
                         sslHandler, sniHost, handshakeMs, TlsContextFactory.verifiesPeer(route.target())));
