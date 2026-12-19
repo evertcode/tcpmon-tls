@@ -193,14 +193,134 @@ class SessionStoreTest {
     }
 
     @Test
-    void migratesSchemaToVersion18() throws Exception {
+    void migratesToV19AndBackfillsFailureReason() throws Exception {
+        String failed;
+        String healthy;
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.recordLifecycle(failed, "CLIENT_ERROR", Map.of("error", "reset"));
+            store.closeSession(failed, "CLOSED");
+            healthy = closedSession(store, "orders");
+        }
+        // Pretend the database predates v19: the column exists but was never filled.
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            statement.execute("update sessions set failure_reason = null");
+            statement.execute("pragma user_version = 18");
+        }
+        try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            // opening the store runs migration v19
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            try (ResultSet version = statement.executeQuery("pragma user_version")) {
+                assertEquals(19, version.getInt(1));
+            }
+            try (ResultSet rows = statement.executeQuery(
+                    "select session_id, failure_reason from sessions order by session_id")) {
+                Map<String, String> reasons = new java.util.HashMap<>();
+                while (rows.next()) {
+                    reasons.put(rows.getString(1), rows.getString(2));
+                }
+                assertEquals("CONNECT", reasons.get(failed), "the first failure event wins");
+                assertNull(reasons.get(healthy));
+            }
+        }
+    }
+
+    @Test
+    void recordsFailureReasonOnOutboundTlsFailure() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(sessionId, "TLS_OUTBOUND_FAILED", Map.of("error", "handshake"));
+            store.recordLifecycle(sessionId, "TARGET_ERROR", Map.of("error", "closed"));
+            store.closeSession(sessionId, "CLOSED");
+
+            Map<String, Object> row = failedRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, false)).getFirst();
+            assertEquals(sessionId, row.get("sessionId"));
+            assertEquals(FailureReason.TLS_OUTBOUND.name(), row.get("failureReason"));
+        }
+    }
+
+    @Test
+    void listsFailedSessionsWithoutExchanges() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String healthy = closedSession(store, "orders");
+            String failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.closeSession(failed, "CLOSED");
+            String quiet = store.openSession("orders", "client", "listener", "target");
+            store.closeSession(quiet, "CLOSED");
+
+            List<Map<String, Object>> rows = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, false));
+
+            assertEquals(2, rows.size(), "a closed connection without traffic or failure stays out of the list");
+            Map<String, Object> failedRow = rows.stream().filter(row -> failed.equals(row.get("sessionId"))).findFirst().orElseThrow();
+            assertNull(failedRow.get("exchangeIndex"));
+            assertEquals("CONNECT", failedRow.get("failureReason"));
+            assertNotNull(failedRow.get("durationMs"));
+            Map<String, Object> healthyRow = rows.stream().filter(row -> healthy.equals(row.get("sessionId"))).findFirst().orElseThrow();
+            assertEquals(0, healthyRow.get("exchangeIndex"));
+            assertNull(healthyRow.get("failureReason"));
+        }
+    }
+
+    @Test
+    void filtersRequestsByFailed() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            closedSession(store, "orders");
+            String resetAfterResponse = closedSession(store, "orders");
+            store.recordLifecycle(resetAfterResponse, "CLIENT_ERROR", Map.of("error", "reset"));
+            String failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.closeSession(failed, "CLOSED");
+
+            List<Map<String, Object>> rows = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, true));
+
+            assertEquals(1, rows.size(), "a reset after a full response is not a failed request");
+            assertEquals(failed, rows.getFirst().get("sessionId"));
+        }
+    }
+
+    @Test
+    void countsFailedInFacets() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            closedSession(store, "orders");
+            String failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TLS_INBOUND_FAILED", Map.of("error", "bad cert"));
+            store.closeSession(failed, "CLOSED");
+            String elsewhere = store.openSession("billing", "client", "listener", "target");
+            store.recordLifecycle(elsewhere, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+
+            Map<String, Object> facets = store.requestFacets("orders");
+            assertEquals(1L, facets.get("failedCount"));
+            assertEquals(2L, facets.get("totalRequests"), "failed connections count as rows");
+            assertEquals(2L, store.requestFacets(null).get("failedCount"));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> requestRows(Map<String, Object> page) {
+        return (List<Map<String, Object>>) page.get("requests");
+    }
+
+    private static List<Map<String, Object>> failedRows(Map<String, Object> page) {
+        return requestRows(page).stream().filter(row -> row.get("failureReason") != null).toList();
+    }
+
+    @Test
+    void migratesSchemaToVersion19() throws Exception {
         try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             // opening the store runs the migrations
         }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
-                assertEquals(18, version.getInt(1));
+                assertEquals(19, version.getInt(1));
             }
             boolean hasColumn = false;
             try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
@@ -514,7 +634,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(18, version.getInt(1));
+                assertEquals(19, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -939,7 +1059,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(18, version.getInt(1));
+                assertEquals(19, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -1159,7 +1279,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(18, version.getInt(1));
+                assertEquals(19, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

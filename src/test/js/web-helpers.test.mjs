@@ -1978,6 +1978,15 @@ test('describeNoResponse explains why there is no response', () => {
     'No response \u00b7 target connection failed'
   );
   assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'TARGET_CONNECT_FAILED' }, { type: 'DROP', details: { reason: 'outbound channel unavailable' } }] }),
+    'No response \u00b7 target connection failed',
+    'the automatic DROP after a failed connect is not the user dropping it'
+  );
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'TLS_OUTBOUND_FAILED' }] }),
+    'No response \u00b7 TLS handshake with the target failed'
+  );
+  assert.equal(
     ctx.describeNoResponse({
       startedAt: '2026-12-17T01:00:00.000Z',
       endedAt: '2026-12-17T01:00:04.000Z',
@@ -4522,4 +4531,55 @@ test('refreshSessionsView keeps an emptied configured route in scope and drops s
   await ctx.refreshSessionsView(true, false);
   assert.equal(ctx.getState('requestRows').length, 0, 'no stale rows survive a clear of every route');
   assert.equal(ctx.getState('requestFacets').totalRequests, 0);
+});
+
+test('status cell shows failure badge for failed sessions', () => {
+  const ctx = loadWebHelpers();
+  const cases = [
+    ['TLS_OUTBOUND', 'TLS failed', /handshake with the target/],
+    ['TLS_INBOUND', 'TLS failed', /handshake with the client/],
+    ['CONNECT', 'Connect failed', /could not connect/],
+    ['TARGET_ERROR', 'Target error', /target failed/],
+    ['CLIENT_ERROR', 'Client error', /client connection failed/]
+  ];
+  for (const [failureReason, label, description] of cases) {
+    const badge = ctx.buildStatusCell({ sessionId: 's-1', exchangeIndex: null, responseStatusCode: '', failureReason }).querySelector('.status-badge');
+    assert.equal(badge.textContent, label);
+    assert.ok(badge.classList.contains('status-failed'));
+    assert.match(badge.title, description);
+  }
+  const answered = ctx.buildStatusCell({ sessionId: 's-2', responseStatusCode: '200', failureReason: 'CLIENT_ERROR' });
+  assert.equal(answered.querySelector('.status-badge').textContent, '200', 'a response status wins over a late connection error');
+});
+
+test('Failed quick filter sets failed=true and shows the facet count', async () => {
+  const ctx = loadWebHelpers();
+  const requested = [];
+  ctx.fetchJson = async url => {
+    requested.push(url);
+    if (url.startsWith('/api/request-facets')) return { totalRequests: 9, failedCount: 3 };
+    return { requests: [{ sessionId: 'f-1', exchangeIndex: null, routeId: 'orders', failureReason: 'CONNECT' }], hasMore: false };
+  };
+  ctx.patchState({ activeRoute: 'orders', searchAllRoutes: false, requestFacets: { failedCount: 0 } });
+  assert.equal(ctx.buildRequestToolbar('', false).querySelector('#request-failed-filter'), null, 'hidden while the scope has no failures');
+
+  ctx.patchState({ requestFacets: { failedCount: 3 } });
+  const toggle = ctx.buildRequestToolbar('', false).querySelector('#request-failed-filter');
+  assert.equal(toggle.dataset.action, 'toggle-failed-filter');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(toggle.querySelector('.failed-filter-label').textContent, 'Failed');
+  assert.equal(toggle.querySelector('.failed-filter-count').textContent, '3');
+
+  await ctx.toggleFailedFilter();
+  assert.equal(ctx.getState('requestFailedOnly'), true);
+  const rowsUrl = requested.find(url => url.startsWith('/api/requests?'));
+  const facetsUrl = requested.find(url => url.startsWith('/api/request-facets?'));
+  assert.equal(new URLSearchParams(rowsUrl.split('?')[1]).get('failed'), 'true');
+  assert.equal(new URLSearchParams(facetsUrl.split('?')[1]).get('failed'), null, 'the count covers the whole scope');
+  const active = ctx.buildRequestToolbar('', true).querySelector('#request-failed-filter');
+  assert.equal(active.getAttribute('aria-pressed'), 'true');
+  assert.match(ctx.activeFilterSummary(), /failed connections only/);
+
+  ctx.resetRequestFilterState();
+  assert.equal(ctx.getState('requestFailedOnly'), false, 'Clear filters turns it off');
 });

@@ -23,6 +23,7 @@ window.uiState = {
   requestSearchValue: '',
   requestMethodFilterValue: '',
   requestStatusCodeFilterValue: '',
+  requestFailedOnly: false,
   requestTimeRange: { preset: 'all', from: null, to: null },
   requestResolvedRange: { from: null, to: null },
   compareSelection: [],

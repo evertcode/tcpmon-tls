@@ -374,7 +374,9 @@ public final class ControlPlaneServer implements AutoCloseable {
             return;
         }
         long t0 = System.currentTimeMillis();
-        Map<String, Object> result = sessionStore.listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q, from, to);
+        boolean failedOnly = "true".equalsIgnoreCase(params.getOrDefault("failed", "").trim());
+        Map<String, Object> result = sessionStore.listRequestRowsPaginated(
+                routeId, limit, cursor, method, statusCode, q, from, to, failedOnly);
         long t1 = System.currentTimeMillis();
         if (metricsLog.isInfoEnabled()) {
             Object rows = result.get("requests");

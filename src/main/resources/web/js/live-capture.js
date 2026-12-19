@@ -127,6 +127,7 @@ function currentRequestListScopeKey() {
     getState('requestSearchValue') || '',
     getState('requestMethodFilterValue') || '',
     getState('requestStatusCodeFilterValue') || '',
+    getState('requestFailedOnly') ? 'failed' : '',
     range.preset || 'all',
     range.from || '',
     range.to || '',

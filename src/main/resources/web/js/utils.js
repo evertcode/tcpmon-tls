@@ -913,6 +913,7 @@ function activeFilterSummary() {
   if (query) parts.push(`query "${query}"`);
   if (method) parts.push(`method ${method}`);
   if (status) parts.push(`status ${status}`);
+  if (getState('requestFailedOnly')) parts.push('failed connections only');
   const timeRange = typeof describeTimeRange === 'function' ? describeTimeRange() : '';
   if (timeRange) parts.push(`time range ${timeRange}`);
   return parts.join(', ');

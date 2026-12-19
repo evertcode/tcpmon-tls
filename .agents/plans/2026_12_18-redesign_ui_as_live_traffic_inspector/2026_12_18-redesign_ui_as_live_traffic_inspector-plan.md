@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T23:40:00Z"
+last_implementation_at: "2026-12-19T01:30:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -184,17 +184,17 @@ Let the user start from a clean list, per route or globally.
 
 Failed connections must be visible and filterable in the list.
 
-- [ ] Migration v19: add `sessions.failure_reason` (text, nullable), set when the lifecycle events `TLS_INBOUND_FAILED`, `TLS_OUTBOUND_FAILED`, `TARGET_CONNECT_FAILED`, `TARGET_ERROR` or `CLIENT_ERROR` are recorded; backfill from existing events. Add enum `FailureReason` (`TLS_INBOUND`, `TLS_OUTBOUND`, `CONNECT`, `TARGET_ERROR`, `CLIENT_ERROR`).
-- [ ] Include failed sessions without exchanges in `listRequestRowsPaginated` as rows with `exchangeIndex = null`; add `failureReason` to `mapRequestRow`.
-- [ ] Support `GET /api/requests?failed=true` and add `failedCount` to `/api/request-facets`.
-- [ ] UI: failure badge in the status cell ("TLS failed", "Connect failed", "Target error", "Client error") and a "Failed" quick filter with its count.
-- [ ] Tests:
-  - [ ] `SessionStoreTest`: `migratesToV19AndBackfillsFailureReason`, `recordsFailureReasonOnOutboundTlsFailure`, `listsFailedSessionsWithoutExchanges`, `filtersRequestsByFailed`, `countsFailedInFacets`.
-  - [ ] `ControlPlaneServerTest`: `requestsEndpointAcceptsFailedFilter`.
-  - [ ] `TcpMonProxyIntegrationTest`: `failedTargetConnectionAppearsAsFailedRequestRow`.
-  - [ ] JS: "status cell shows failure badge for failed sessions", "Failed quick filter sets failed=true and shows the facet count".
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Migration v19: add `sessions.failure_reason` (text, nullable), set when the lifecycle events `TLS_INBOUND_FAILED`, `TLS_OUTBOUND_FAILED`, `TARGET_CONNECT_FAILED`, `TARGET_ERROR` or `CLIENT_ERROR` are recorded (the first failure of a session wins); backfill from existing events. Add enum `FailureReason` (`TLS_INBOUND`, `TLS_OUTBOUND`, `CONNECT`, `TARGET_ERROR`, `CLIENT_ERROR`), which also carries its event type.
+- [x] Include failed sessions without exchanges in `listRequestRowsPaginated` as rows with `exchangeIndex = null` (the query is now a union over exchanges and those sessions, paginated through a `sort_index`); add `failureReason` to `mapRequestRow`.
+- [x] Support `GET /api/requests?failed=true` and add `failedCount` to `/api/request-facets`. A row counts as failed when its session has a failure reason and the row got no response, so a connection reset after a full response does not mark that request as failed. Deviation: `totalRequests` now counts the failed rows without an exchange too, so the footer matches the list.
+- [x] UI: failure badge in the status cell ("TLS failed", "Connect failed", "Target error", "Client error", with a tooltip saying which side failed) and a "Failed" quick filter with its count (shown once the scope has failures or while it is on; Clear filters turns it off). Fixed along the way: the inspector said "No response · dropped by you" for a refused connection, because the proxy records an automatic DROP; failure events now take precedence. The toolbar may wrap when the Failed toggle or Clear filters is present, and the Response column widens to 108px so "Connect failed" fits.
+- [x] Tests:
+  - [x] `SessionStoreTest`: `migratesToV19AndBackfillsFailureReason`, `recordsFailureReasonOnOutboundTlsFailure`, `listsFailedSessionsWithoutExchanges`, `filtersRequestsByFailed`, `countsFailedInFacets` (and `migratesSchemaToVersion18` became `migratesSchemaToVersion19`).
+  - [x] `ControlPlaneServerTest`: `requestsEndpointAcceptsFailedFilter`.
+  - [x] `TcpMonProxyIntegrationTest`: `failedTargetConnectionAppearsAsFailedRequestRow`.
+  - [x] JS: "status cell shows failure badge for failed sessions", "Failed quick filter sets failed=true and shows the facet count" (plus the updated "describeNoResponse explains why there is no response").
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 8: TLS handshake details
 
@@ -271,6 +271,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 7 (failure markers and the Failed filter).
+Implement Phase 8 (TLS handshake details).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it.

@@ -250,6 +250,7 @@ async function selectRoute(routeId) {
     requestSearchValue: '',
     requestMethodFilterValue: '',
     requestStatusCodeFilterValue: '',
+    requestFailedOnly: false,
     requestCurrentCursor: null,
     requestNextCursor: null,
     requestHasMore: false,

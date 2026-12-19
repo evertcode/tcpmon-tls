@@ -691,11 +691,18 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
 
 function describeNoResponse(data) {
   const events = Array.isArray(data?.events) ? data.events : [];
-  if (events.some(e => e && (e.type === 'PENDING_DROPPED' || e.type === 'DROP'))) {
-    return 'No response \u00b7 dropped by you';
-  }
+  // Failures come first: the proxy also records a DROP of the request it could not forward.
   if (events.some(e => e && e.type === 'TARGET_CONNECT_FAILED')) {
     return 'No response \u00b7 target connection failed';
+  }
+  if (events.some(e => e && e.type === 'TLS_OUTBOUND_FAILED')) {
+    return 'No response \u00b7 TLS handshake with the target failed';
+  }
+  if (events.some(e => e && e.type === 'TLS_INBOUND_FAILED')) {
+    return 'No response \u00b7 TLS handshake with the client failed';
+  }
+  if (events.some(e => e && (e.type === 'PENDING_DROPPED' || e.type === 'DROP'))) {
+    return 'No response \u00b7 dropped by you';
   }
   if (events.some(e => e && e.type === 'IDLE_TIMEOUT')) {
     return 'No response \u00b7 closed by idle timeout';

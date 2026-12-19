@@ -117,6 +117,7 @@ function renderApp(options = {}) {
     getState('requestSearchValue') ||
     getState('requestMethodFilterValue') ||
     getState('requestStatusCodeFilterValue') ||
+    getState('requestFailedOnly') ||
     isTimeRangeActive()
   );
   const workspaceShowsEmptyState = !requestRowsForActiveRoute().length && !hasFilters;
@@ -753,6 +754,9 @@ function bindUiEvents() {
         break;
       case 'download-exchange':
         await downloadExchange(actionEl.dataset.format || 'json');
+        break;
+      case 'toggle-failed-filter':
+        await toggleFailedFilter();
         break;
       case 'clear-request-filters':
         await clearRequestFilters();

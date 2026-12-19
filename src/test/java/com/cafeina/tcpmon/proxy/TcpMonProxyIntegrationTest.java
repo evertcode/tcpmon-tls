@@ -297,6 +297,34 @@ class TcpMonProxyIntegrationTest {
     }
 
     @Test
+    void failedTargetConnectionAppearsAsFailedRequestRow() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir.resolve("failed-target"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            // Nothing listens on this port, so the upstream connect is refused right away.
+            int closedPort = freePort();
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("failed-target", null),
+                    new RouteRegistry(List.of(plainRoute("failed-target", proxyPort, "127.0.0.1", closedPort)), store), store)) {
+                proxy.start();
+                try (Socket ignored = new Socket("127.0.0.1", proxyPort)) {
+                    List<Map<String, Object>> failedRows = List.of();
+                    long deadline = System.currentTimeMillis() + 5_000;
+                    while (System.currentTimeMillis() < deadline && failedRows.isEmpty()) {
+                        @SuppressWarnings("unchecked")
+                        List<Map<String, Object>> rows = (List<Map<String, Object>>) store.listRequestRowsPaginated(
+                                "failed-target", 50, null, null, null, null, null, null, true).get("requests");
+                        failedRows = rows;
+                        Thread.sleep(25);
+                    }
+                    assertEquals(1, failedRows.size(), "the refused connection is listed as a failed request row");
+                    assertEquals("CONNECT", failedRows.getFirst().get("failureReason"));
+                    assertEquals(null, failedRows.getFirst().get("exchangeIndex"));
+                    assertEquals(1L, store.requestFacets("failed-target").get("failedCount"));
+                }
+            }
+        }
+    }
+
+    @Test
     void rejectsConnectionsBeyondMaxConnections() throws Exception {
         try (StreamEchoServer echoServer = new StreamEchoServer();
              SessionStore store = new SessionStore(tempDir.resolve("max-conn"), JsonSupport.objectMapper())) {

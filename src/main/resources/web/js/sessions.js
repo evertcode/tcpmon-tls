@@ -46,7 +46,8 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     patchState({
       requestSearchValue: '',
       requestMethodFilterValue: '',
-      requestStatusCodeFilterValue: ''
+      requestStatusCodeFilterValue: '',
+      requestFailedOnly: false
     });
   }
 
@@ -90,6 +91,7 @@ async function loadRequestsForRoute(routeId) {
     limit: getState('requestPageSize') || 50,
     method: getState('requestMethodFilterValue'),
     statusCode: getState('requestStatusCodeFilterValue'),
+    failed: getState('requestFailedOnly'),
     q: getState('requestSearchValue'),
     range
   });
@@ -124,6 +126,7 @@ async function loadRequestsPage(routeId, cursor, resetStack) {
     cursor,
     method: getState('requestMethodFilterValue'),
     statusCode: getState('requestStatusCodeFilterValue'),
+    failed: getState('requestFailedOnly'),
     q: getState('requestSearchValue'),
     range: getState('requestResolvedRange')
   });
@@ -224,7 +227,7 @@ const REQUEST_TIME_RANGE_PRESETS = [
 ];
 
 /** Query string for /api/requests and /api/request-facets. Empty values are left out. */
-function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, q, range } = {}) {
+function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, q, range, failed } = {}) {
   const params = new URLSearchParams();
   if (limit) params.set('limit', String(limit));
   if (routeId) params.set('routeId', routeId);
@@ -235,6 +238,7 @@ function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, q
   if (query) params.set('q', query);
   if (range?.from) params.set('from', range.from);
   if (range?.to) params.set('to', range.to);
+  if (failed) params.set('failed', 'true');
   return params;
 }
 
@@ -326,7 +330,8 @@ function resetRequestFilterState() {
   patchState({
     requestSearchValue: '',
     requestMethodFilterValue: '',
-    requestStatusCodeFilterValue: ''
+    requestStatusCodeFilterValue: '',
+    requestFailedOnly: false
   });
   setRequestTimeRange({ preset: 'all' });
 }
@@ -376,6 +381,7 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   toolbar.append(
     buildToolbarSelectField('request-method-filter', 'Method', renderMethodOptions(), 'Filter by HTTP method'),
     buildToolbarSelectField('request-status-code-filter', 'Status', renderStatusCodeOptions(), 'Filter by response status'),
+    ...buildFailedFilterToggle(),
     buildToolbarSelectField('request-time-range', 'Time', renderTimeRangeOptions(), 'Filter by request start time')
   );
   const timeRange = normalizeTimeRange(getState('requestTimeRange'));
@@ -398,6 +404,41 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   }
   toolbar.appendChild(buildTableOptionsMenu());
   return toolbar;
+}
+
+/**
+ * "Failed" quick filter: connections that failed (TLS, connect, target or client error) and never
+ * got a response. Shown once the scope has any, or while it is on, with the count from the facets.
+ */
+function buildFailedFilterToggle() {
+  const active = Boolean(getState('requestFailedOnly'));
+  const failedCount = Number((getState('requestFacets') || {}).failedCount || 0);
+  if (!active && failedCount === 0) return [];
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'request-failed-filter';
+  button.className = `utility failed-filter-toggle${active ? ' is-on' : ''}`;
+  button.dataset.action = 'toggle-failed-filter';
+  button.setAttribute('aria-pressed', String(active));
+  button.title = 'Show only connections that failed before getting a response';
+  const label = document.createElement('span');
+  label.className = 'failed-filter-label';
+  label.textContent = 'Failed';
+  const count = document.createElement('span');
+  count.className = 'failed-filter-count';
+  count.textContent = String(failedCount);
+  button.append(label, count);
+  return [button];
+}
+
+async function toggleFailedFilter() {
+  setState('requestFailedOnly', !getState('requestFailedOnly'));
+  const activeRoute = getState('activeRoute');
+  const searchAllRoutes = getState('searchAllRoutes');
+  if (!activeRoute && !searchAllRoutes) return;
+  await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
+  renderRequestTable();
+  document.getElementById('request-failed-filter')?.focus();
 }
 
 /** Settings people change rarely live behind one button, so the filter bar stays on one line. */
@@ -436,6 +477,7 @@ const REQUEST_TABLE_CONTROL_IDS = new Set([
   'request-route-scope',
   'request-method-filter',
   'request-status-code-filter',
+  'request-failed-filter',
   'request-time-range',
   'request-time-from',
   'request-time-to',
@@ -512,7 +554,7 @@ function renderRequestTable() {
   const searchVal = getState('requestSearchValue');
   const methodVal = getState('requestMethodFilterValue');
   const statusVal = getState('requestStatusCodeFilterValue');
-  const hasActiveFilters = Boolean(searchVal || methodVal || statusVal || isTimeRangeActive());
+  const hasActiveFilters = Boolean(searchVal || methodVal || statusVal || getState('requestFailedOnly') || isTimeRangeActive());
   const searchAllRoutes = getState('searchAllRoutes');
   const focusSnapshot = captureRequestTableFocus();
 
@@ -995,6 +1037,15 @@ function buildPathCell(session) {
   return cell;
 }
 
+/** Badge copy for `failureReason` on request rows (see the backend FailureReason enum). */
+const FAILURE_REASON_LABELS = {
+  TLS_INBOUND: { label: 'TLS failed', description: 'The TLS handshake with the client failed.' },
+  TLS_OUTBOUND: { label: 'TLS failed', description: 'The TLS handshake with the target failed.' },
+  CONNECT: { label: 'Connect failed', description: 'The proxy could not connect to the target.' },
+  TARGET_ERROR: { label: 'Target error', description: 'The connection to the target failed before a response arrived.' },
+  CLIENT_ERROR: { label: 'Client error', description: 'The client connection failed before a response arrived.' }
+};
+
 function buildStatusCell(request) {
   const cell = document.createElement('td');
   const value = String(request.responseStatusCode ?? '');
@@ -1004,6 +1055,11 @@ function buildStatusCell(request) {
     const cls = first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
     badge.className = `status-badge ${cls}`;
     badge.textContent = value;
+  } else if (FAILURE_REASON_LABELS[request.failureReason]) {
+    const failure = FAILURE_REASON_LABELS[request.failureReason];
+    badge.className = 'status-badge status-failed';
+    badge.textContent = failure.label;
+    badge.title = failure.description;
   } else if (request.live) {
     badge.className = 'status-badge status-pending';
     badge.textContent = 'Pending';

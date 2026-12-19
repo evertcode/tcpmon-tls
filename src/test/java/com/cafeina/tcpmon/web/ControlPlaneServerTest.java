@@ -1165,6 +1165,30 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void requestsEndpointAcceptsFailedFilter(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            closedSession(store, "route-a");
+            String failed = store.openSession("route-a", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.closeSession(failed, "CLOSED");
+
+            var all = JsonSupport.objectMapper().readTree(api.get("/api/requests?routeId=route-a").body());
+            assertEquals(2, all.path("requests").size());
+
+            java.net.http.HttpResponse<String> response = api.get("/api/requests?routeId=route-a&failed=true");
+            assertEquals(200, response.statusCode());
+            var rows = JsonSupport.objectMapper().readTree(response.body()).path("requests");
+            assertEquals(1, rows.size());
+            assertEquals(failed, rows.get(0).path("sessionId").asText());
+            assertEquals("CONNECT", rows.get(0).path("failureReason").asText());
+            assertTrue(rows.get(0).path("exchangeIndex").isNull());
+
+            var facets = JsonSupport.objectMapper().readTree(api.get("/api/request-facets?routeId=route-a").body());
+            assertEquals(1, facets.path("failedCount").asInt());
+        });
+    }
+
+    @Test
     void togglesRouteInterceptWithoutRebind(@TempDir Path tempDir) throws Exception {
         // The proxy is null: any attempt to unbind or rebind the listener would fail the request.
         withControlPlane(tempDir, (api, registry, store) -> {

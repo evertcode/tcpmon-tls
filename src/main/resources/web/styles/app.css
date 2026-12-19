@@ -554,6 +554,7 @@ button.action-edit {
 .status-other { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-muted); }
 .status-pending { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .status-no-response { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
+.status-failed { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); font-weight: 600; white-space: nowrap; cursor: help; }
 .status-mocked { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); margin-left: 4px; }
 .status-websocket { background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 25%, transparent); margin-left: 4px; cursor: help; }
 .status-truncated { background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); margin-left: 4px; cursor: help; }
@@ -4248,7 +4249,7 @@ kbd {
 }
 .workspace-list .request-table th[data-column="route"] { width: 116px; }
 .workspace-list .request-table th[data-column="method"] { width: 72px; }
-.workspace-list .request-table th[data-column="response"] { width: 88px; }
+.workspace-list .request-table th[data-column="response"] { width: 108px; }
 .workspace-list .request-table th[data-column="duration"] { width: 80px; }
 .workspace-list .request-table th[data-column="size"] { width: 72px; }
 .workspace-list .request-table th[data-column="client"] { width: 140px; }
@@ -4306,8 +4307,10 @@ kbd {
   .request-toolbar {
     flex-wrap: nowrap;
   }
-  /* Custom From/To fields do not fit on one line, so that case may wrap. */
-  .request-toolbar:has(#request-time-from) {
+  /* Custom From/To fields, the Failed toggle and Clear filters do not fit on one line, so those cases wrap. */
+  .request-toolbar:has(#request-time-from),
+  .request-toolbar:has(#request-failed-filter),
+  .request-toolbar:has([data-action="clear-request-filters"]) {
     flex-wrap: wrap;
   }
   .request-toolbar input[type="search"] {
@@ -4578,4 +4581,29 @@ kbd {
 .request-table .started-cell {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+
+/* "Failed" quick filter: a toggle with the facet count, tinted only while it filters. */
+.failed-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.failed-filter-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.failed-filter-toggle.is-on {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  font-weight: 600;
 }

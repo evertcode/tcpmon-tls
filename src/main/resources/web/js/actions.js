@@ -240,6 +240,7 @@ async function fetchAllFilteredRequestRows() {
       cursor,
       method: getState('requestMethodFilterValue'),
       statusCode: getState('requestStatusCodeFilterValue'),
+      failed: getState('requestFailedOnly'),
       q: getState('requestSearchValue'),
       range: getState('requestResolvedRange')
     });
