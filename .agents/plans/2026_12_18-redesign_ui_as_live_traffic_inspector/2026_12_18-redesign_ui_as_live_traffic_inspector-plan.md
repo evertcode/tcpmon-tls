@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-19T02:00:00Z"
+last_implementation_at: "2026-12-19T02:10:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -267,16 +267,22 @@ Make the power-user path fast.
 
 Let the search box speak the tool's language.
 
-- [ ] Add `parseFilterQuery(text)` returning `{ method, status, host, failed, q }` for tokens `method:POST`, `status:5xx` / `status:404`, `host:api`, `failed:true`; free text stays in `q`.
-- [ ] Map parsed tokens to the existing `/api/requests` params (status classes become the matching code filter; extend `statusCode` to accept `5xx` in `SessionStore` if needed).
-- [ ] Add `buildFilterChips()` under the search field; removing a chip removes the token and reloads the list; "Clear filters" clears chips.
-- [ ] Tests:
-  - [ ] "parseFilterQuery extracts method, status, host and failed tokens and keeps free text"
-  - [ ] "status:5xx maps to a status class filter in the request query"
-  - [ ] "removing a filter chip updates the search text and reloads the list"
-  - [ ] `SessionStoreTest`: `filtersRequestsByStatusClass` (only if the backend change is needed).
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `parseFilterQuery(text)` returning `{ method, status, host, failed, q }` for tokens `method:POST`, `status:5xx` / `status:404`, `host:api`, `failed:true`; free text stays in `q`.
+- [x] Map parsed tokens to the existing `/api/requests` params (status classes become the matching code filter; extend `statusCode` to accept `5xx` in `SessionStore` if needed).
+- [x] Add `buildFilterChips()` under the search field; removing a chip removes the token and reloads the list; "Clear filters" clears chips.
+- [x] Tests:
+  - [x] "parseFilterQuery extracts method, status, host and failed tokens and keeps free text"
+  - [x] "status:5xx maps to a status class filter in the request query"
+  - [x] "removing a filter chip updates the search text and reloads the list"
+  - [x] `SessionStoreTest`: `filtersRequestsByStatusClass` (only if the backend change is needed).
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+> Deviations:
+> - `parseFilterQuery` also returns the recognised `tokens` (used for the chips); the last token of a key wins, invalid values (`status:abc`) and unknown keys stay as free text, and `failed:` accepts true/false (yes/no, 1/0). Helpers `removeFilterToken`, `setFilterToken` and `activeRequestFilters` live next to it in `sessions.js`.
+> - Search tokens win over the toolbar's method/status selects and the Failed toggle; one `activeRequestFilters()` feeds the list, pagination and the filtered HAR export.
+> - Backend: `/api/requests` gains a `host` param (matches the target address) and `statusCode` accepts a class (`5xx`, case-insensitive) through a new `listRequestRowsPaginated` overload; covered by `SessionStoreTest.filtersRequestsByStatusClass` and the extra `ControlPlaneServerTest.requestsEndpointAcceptsHostAndStatusClass`.
+> - The chips are a row inside the request toolbar, under its controls. "Filter by host" from the row context menu (Phase 10) now writes a `host:` token instead of plain text. The search placeholder and title describe the syntax ("header, or client" was dropped: the search never matched them).
 
 ### Phase 12: Polish, DESIGN.md and re-critique
 
@@ -292,6 +298,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 11 (Filter query syntax and chips).
+Implement Phase 12 (Polish, DESIGN.md and re-critique).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte, before learning to fly through the list on the keys alone ⌨️ without ever reaching for the mouse.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte, before learning to fly through the list on the keys alone ⌨️ without ever reaching for the mouse, and now pins every search to a row of tidy labels 🏷️ it can peel off one by one.

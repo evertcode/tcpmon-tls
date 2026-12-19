@@ -363,6 +363,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         String cursor = params.getOrDefault("cursor", null);
         String method = params.getOrDefault("method", null);
         String statusCode = params.getOrDefault("statusCode", null);
+        String host = params.getOrDefault("host", null);
         String q = params.getOrDefault("q", null);
         Instant from;
         Instant to;
@@ -376,7 +377,7 @@ public final class ControlPlaneServer implements AutoCloseable {
         long t0 = System.currentTimeMillis();
         boolean failedOnly = "true".equalsIgnoreCase(params.getOrDefault("failed", "").trim());
         Map<String, Object> result = sessionStore.listRequestRowsPaginated(
-                routeId, limit, cursor, method, statusCode, q, from, to, failedOnly);
+                routeId, limit, cursor, method, statusCode, host, q, from, to, failedOnly);
         long t1 = System.currentTimeMillis();
         if (metricsLog.isInfoEnabled()) {
             Object rows = result.get("requests");

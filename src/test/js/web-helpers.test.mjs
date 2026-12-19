@@ -1834,9 +1834,79 @@ test('filter by status from the context menu applies the status filter', async (
   assert.deepEqual(loads, [null], 'the list reloads across all routes with the new filter');
   assert.equal(ctx.isRowContextMenuOpen(), false);
 
+  ctx.patchState({ requestSearchValue: '/orders host:old' });
+  await ctx.applyRequestFilterFromRow('host', '10.0.0.5');
+  assert.equal(ctx.getState('requestSearchValue'), '/orders host:10.0.0.5', 'filter by host writes a host: token');
+
   assert.equal(ctx.hostFromAddress('10.0.0.5:8080'), '10.0.0.5');
   assert.equal(ctx.hostFromAddress('[::1]:443'), '::1');
   assert.equal(ctx.hostFromAddress('payments.internal'), 'payments.internal');
+});
+
+test('parseFilterQuery extracts method, status, host and failed tokens and keeps free text', () => {
+  const ctx = loadWebHelpers();
+  const parsed = ctx.parseFilterQuery('  method:post /orders status:5XX host:api.internal failed:true  checkout ');
+  assert.equal(parsed.method, 'POST');
+  assert.equal(parsed.status, '5xx');
+  assert.equal(parsed.host, 'api.internal');
+  assert.equal(parsed.failed, true);
+  assert.equal(parsed.q, '/orders checkout');
+  assert.deepEqual(Array.from(parsed.tokens, token => token.key), ['method', 'status', 'host', 'failed']);
+
+  const loose = ctx.parseFilterQuery('status:abc foo:bar method:GET method:PUT failed:no');
+  assert.equal(loose.status, null, 'an invalid status stays as text');
+  assert.equal(loose.method, 'PUT', 'the last token of a key wins');
+  assert.equal(loose.failed, false);
+  assert.equal(loose.q, 'status:abc foo:bar', 'unknown keys stay as free text');
+  assert.deepEqual(Array.from(loose.tokens, token => token.key), ['method', 'failed']);
+
+  assert.equal(ctx.parseFilterQuery('').q, '');
+  assert.equal(ctx.setFilterToken('/orders host:old', 'host', 'new.internal'), '/orders host:new.internal');
+  assert.equal(ctx.removeFilterToken('status:404 /orders status:abc', 'status'), '/orders status:abc');
+});
+
+test('status:5xx maps to a status class filter in the request query', async () => {
+  const ctx = loadWebHelpers();
+  const urls = [];
+  ctx.fetchJson = async url => { urls.push(url); return url.startsWith('/api/requests?') ? { requests: [] } : {}; };
+  ctx.patchState({
+    requestSearchValue: 'status:5xx host:payments /charge',
+    requestStatusCodeFilterValue: '200',
+    requestMethodFilterValue: 'GET',
+    requestFailedOnly: false
+  });
+
+  await ctx.loadRequestsForRoute('route-a');
+
+  const requests = new URLSearchParams(urls.find(url => url.startsWith('/api/requests?')).split('?')[1]);
+  assert.equal(requests.get('statusCode'), '5xx', 'the token wins over the status select');
+  assert.equal(requests.get('method'), 'GET', 'toolbar filters without a token still apply');
+  assert.equal(requests.get('host'), 'payments');
+  assert.equal(requests.get('q'), '/charge');
+  assert.equal(requests.get('failed'), null);
+  const facets = new URLSearchParams(urls.find(url => url.startsWith('/api/request-facets?')).split('?')[1]);
+  assert.equal(facets.get('statusCode'), null, 'facets keep counting the whole scope');
+});
+
+test('removing a filter chip updates the search text and reloads the list', async () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ requestSearchValue: 'method:POST /orders status:404', activeRoute: 'route-a', searchAllRoutes: false });
+  const toolbar = ctx.buildRequestToolbar(ctx.getState('requestSearchValue'), true);
+  const chips = toolbar.querySelector('.filter-chips');
+  assert.deepEqual(Array.from(chips.querySelectorAll('.filter-chip-label'), label => label.textContent), ['Method: POST', 'Status: 404']);
+  const removeStatus = chips.querySelector('[data-filter-key="status"] .filter-chip-remove');
+  assert.equal(removeStatus.dataset.action, 'remove-filter-chip');
+  assert.equal(removeStatus.getAttribute('aria-label'), 'Remove status filter');
+
+  const loads = [];
+  ctx.loadRequestsForRoute = async routeId => { loads.push(routeId); };
+  ctx.renderRequestTable = () => {};
+  await ctx.removeFilterChip('status');
+
+  assert.equal(ctx.getState('requestSearchValue'), 'method:POST /orders');
+  assert.equal(ctx.document.getElementById('request-search').value, 'method:POST /orders');
+  assert.deepEqual(loads, ['route-a']);
+  assert.equal(ctx.buildFilterChips('/orders only text'), null, 'no chips without tokens');
 });
 
 test('platformModifierLabel returns ⌘ on macOS', () => {

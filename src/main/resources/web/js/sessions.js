@@ -89,10 +89,7 @@ async function loadRequestsForRoute(routeId) {
   const params = buildRequestQueryParams({
     routeId,
     limit: getState('requestPageSize') || 50,
-    method: getState('requestMethodFilterValue'),
-    statusCode: getState('requestStatusCodeFilterValue'),
-    failed: getState('requestFailedOnly'),
-    q: getState('requestSearchValue'),
+    ...activeRequestFilters(),
     range
   });
   const facetsParams = buildRequestQueryParams({ routeId, range });
@@ -124,10 +121,7 @@ async function loadRequestsPage(routeId, cursor, resetStack) {
     routeId,
     limit: getState('requestPageSize') || 50,
     cursor,
-    method: getState('requestMethodFilterValue'),
-    statusCode: getState('requestStatusCodeFilterValue'),
-    failed: getState('requestFailedOnly'),
-    q: getState('requestSearchValue'),
+    ...activeRequestFilters(),
     range: getState('requestResolvedRange')
   });
 
@@ -227,13 +221,81 @@ const REQUEST_TIME_RANGE_PRESETS = [
 ];
 
 /** Query string for /api/requests and /api/request-facets. Empty values are left out. */
-function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, q, range, failed } = {}) {
+const FILTER_QUERY_KEYS = ['method', 'status', 'host', 'failed'];
+const FILTER_TOKEN_PATTERN = /^([a-z]+):(\S+)$/i;
+
+/** Normalized value for a recognized `key:value` token, or null when the token is plain text. */
+function normalizeFilterToken(key, value) {
+  if (key === 'method') return /^[a-z]+$/i.test(value) ? value.toUpperCase() : null;
+  if (key === 'status') {
+    if (/^[1-5]\d\d$/.test(value)) return value;
+    return /^[1-5]xx$/i.test(value) ? value.toLowerCase() : null;
+  }
+  if (key === 'host') return value;
+  if (key === 'failed') {
+    if (/^(true|yes|1)$/i.test(value)) return true;
+    return /^(false|no|0)$/i.test(value) ? false : null;
+  }
+  return null;
+}
+
+/**
+ * Reads the search box: `method:POST`, `status:404` or `status:5xx`, `host:api` and `failed:true` become
+ * filters (the last one of a key wins); anything else, including unknown keys, stays as free text in `q`.
+ */
+function parseFilterQuery(text) {
+  const result = { method: null, status: null, host: null, failed: null, q: '', tokens: [] };
+  const words = [];
+  for (const word of String(text || '').trim().split(/\s+/).filter(Boolean)) {
+    const match = FILTER_TOKEN_PATTERN.exec(word);
+    const key = match ? match[1].toLowerCase() : null;
+    const value = key && FILTER_QUERY_KEYS.includes(key) ? normalizeFilterToken(key, match[2]) : null;
+    if (value === null) {
+      words.push(word);
+      continue;
+    }
+    result[key] = value;
+    result.tokens = result.tokens.filter(token => token.key !== key);
+    result.tokens.push({ key, value, raw: word });
+  }
+  result.q = words.join(' ');
+  return result;
+}
+
+/** Removes every token of `key` from the search text, keeping the rest as typed. */
+function removeFilterToken(text, key) {
+  return String(text || '').trim().split(/\s+/).filter(Boolean).filter(word => {
+    const match = FILTER_TOKEN_PATTERN.exec(word);
+    return !(match && match[1].toLowerCase() === key && normalizeFilterToken(key, match[2]) !== null);
+  }).join(' ');
+}
+
+/** Replaces the `key` token in the search text (or appends it), e.g. from "Filter by host". */
+function setFilterToken(text, key, value) {
+  const rest = removeFilterToken(text, key);
+  return [rest, `${key}:${value}`].filter(Boolean).join(' ');
+}
+
+/** Filters for /api/requests: search tokens win over the toolbar's method, status and Failed controls. */
+function activeRequestFilters() {
+  const parsed = parseFilterQuery(getState('requestSearchValue'));
+  return {
+    method: parsed.method || getState('requestMethodFilterValue'),
+    statusCode: parsed.status || getState('requestStatusCodeFilterValue'),
+    host: parsed.host,
+    failed: parsed.failed === null ? Boolean(getState('requestFailedOnly')) : parsed.failed,
+    q: parsed.q
+  };
+}
+
+function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, host, q, range, failed } = {}) {
   const params = new URLSearchParams();
   if (limit) params.set('limit', String(limit));
   if (routeId) params.set('routeId', routeId);
   if (cursor) params.set('cursor', cursor);
   if (method) params.set('method', method);
   if (statusCode) params.set('statusCode', statusCode);
+  if (host) params.set('host', host);
   const query = String(q || '').trim();
   if (query) params.set('q', query);
   if (range?.from) params.set('from', range.from);
@@ -374,7 +436,8 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   searchInput.id = 'request-search';
   searchInput.type = 'search';
   searchInput.value = searchVal || '';
-  searchInput.placeholder = 'Filter path, host, header, or client';
+  searchInput.placeholder = 'Path or host, or method:POST status:5xx host:api failed:true';
+  searchInput.title = 'Free text matches the path or target host. Tokens: method:POST, status:404 or status:5xx, host:api, failed:true.';
   searchInput.setAttribute('aria-label', 'Filter requests');
   toolbar.appendChild(searchInput);
 
@@ -403,7 +466,47 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
     toolbar.appendChild(buildCompareButton());
   }
   toolbar.appendChild(buildTableOptionsMenu());
+  const chips = buildFilterChips(searchVal);
+  if (chips) toolbar.appendChild(chips);
   return toolbar;
+}
+
+const FILTER_CHIP_LABELS = { method: 'Method', status: 'Status', host: 'Host', failed: 'Failed' };
+
+/** One removable chip per filter token in the search text, under the toolbar. */
+function buildFilterChips(searchText = getState('requestSearchValue')) {
+  const { tokens } = parseFilterQuery(searchText);
+  if (!tokens.length) return null;
+  const list = document.createElement('ul');
+  list.className = 'filter-chips';
+  list.setAttribute('aria-label', 'Filters from the search');
+  for (const token of tokens) {
+    const item = document.createElement('li');
+    item.className = 'filter-chip';
+    item.dataset.filterKey = token.key;
+    const label = document.createElement('span');
+    label.className = 'filter-chip-label';
+    label.textContent = `${FILTER_CHIP_LABELS[token.key]}: ${token.value === true ? 'yes' : token.value === false ? 'no' : token.value}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'filter-chip-remove';
+    remove.dataset.action = 'remove-filter-chip';
+    remove.dataset.filterKey = token.key;
+    remove.setAttribute('aria-label', `Remove ${FILTER_CHIP_LABELS[token.key].toLowerCase()} filter`);
+    remove.textContent = '\u00d7';
+    item.append(label, remove);
+    list.appendChild(item);
+  }
+  return list;
+}
+
+/** Drops a chip's token from the search text and reloads the list with what is left. */
+async function removeFilterChip(key) {
+  const text = removeFilterToken(getState('requestSearchValue'), key);
+  setState('requestSearchValue', text);
+  const input = document.getElementById('request-search');
+  if (input) input.value = text;
+  await reloadRequestList();
 }
 
 /**

@@ -111,12 +111,16 @@ function hostFromAddress(address) {
 /** Filters the list by one value of a row (host, status or method), keeping the other filters. */
 async function applyRequestFilterFromRow(filter, value) {
   const keys = {
-    host: 'requestSearchValue',
     status: 'requestStatusCodeFilterValue',
     method: 'requestMethodFilterValue'
   };
-  if (!keys[filter] || !value) return;
-  patchState({ [keys[filter]]: String(value) });
+  if (!value || (filter !== 'host' && !keys[filter])) return;
+  if (filter === 'host') {
+    // The host has no toolbar control, so it becomes a host: token (and a chip) in the search text.
+    setState('requestSearchValue', setFilterToken(getState('requestSearchValue'), 'host', value));
+  } else {
+    patchState({ [keys[filter]]: String(value) });
+  }
   await reloadRequestList();
 }
 

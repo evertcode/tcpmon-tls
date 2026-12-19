@@ -115,6 +115,9 @@ public final class SessionStore implements AutoCloseable {
               and not exists (select 1 from session_exchanges x where x.session_id = s.session_id)
             """;
 
+    /** A status class filter such as "5xx" (any 500-599 code). */
+    private static final java.util.regex.Pattern STATUS_CLASS = java.util.regex.Pattern.compile("[1-5]xx", java.util.regex.Pattern.CASE_INSENSITIVE);
+
     /** A row failed when its connection failed and the row never got a response (%s is the row alias). */
     private static final String FAILED_ROW_SQL =
             "(%1$s.failure_reason is not null and (%1$s.response_status_code is null or %1$s.response_status_code = ''))";
@@ -739,6 +742,16 @@ public final class SessionStore implements AutoCloseable {
     public synchronized Map<String, Object> listRequestRowsPaginated(
             String routeId, int limit, String cursor, String method, String statusCode, String q,
             Instant from, Instant to, boolean failedOnly) {
+        return listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, null, q, from, to, failedOnly);
+    }
+
+    /**
+     * {@code statusCode} is an exact code ("404") or a class ("5xx"); {@code host} matches part of the target
+     * address; {@code q} matches path, session id or target address.
+     */
+    public synchronized Map<String, Object> listRequestRowsPaginated(
+            String routeId, int limit, String cursor, String method, String statusCode, String host, String q,
+            Instant from, Instant to, boolean failedOnly) {
         backfillMissingExchangeSummaries();
         StringBuilder sql = new StringBuilder("select * from (\n" + REQUEST_ROWS_SOURCE_SQL + ") r\nwhere 1=1\n");
         List<Object> params = new ArrayList<>();
@@ -772,13 +785,23 @@ public final class SessionStore implements AutoCloseable {
             params.add(method);
         }
         if (statusCode != null && !statusCode.isBlank()) {
-            sql.append("and r.response_status_code = ?\n");
-            params.add(statusCode);
+            String code = statusCode.trim();
+            if (STATUS_CLASS.matcher(code).matches()) {
+                sql.append("and r.response_status_code like ?\n");
+                params.add(code.charAt(0) + "__");
+            } else {
+                sql.append("and r.response_status_code = ?\n");
+                params.add(code);
+            }
+        }
+        if (host != null && !host.isBlank()) {
+            sql.append("and r.target_address like ? escape '\\'\n");
+            params.add(likePattern(host.trim()));
         }
         if (q != null && !q.isBlank()) {
             // The target address carries the host, so "Filter by host" and host searches match it.
             sql.append("and (r.request_path like ? escape '\\' or r.session_id like ? escape '\\' or r.target_address like ? escape '\\')\n");
-            String like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            String like = likePattern(q);
             params.add(like);
             params.add(like);
             params.add(like);
@@ -2495,6 +2518,11 @@ public final class SessionStore implements AutoCloseable {
 
     private String nextEventId() {
         return "e-" + ids.incrementAndGet() + "-" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /** "%text%" for a LIKE ... escape '\\' match, with the wildcards in {@code text} escaped. */
+    private static String likePattern(String text) {
+        return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     private Map<String, Object> readMap(String json) {

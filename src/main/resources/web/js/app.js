@@ -758,6 +758,9 @@ function bindUiEvents() {
       case 'toggle-failed-filter':
         await toggleFailedFilter();
         break;
+      case 'remove-filter-chip':
+        await removeFilterChip(actionEl.dataset.filterKey);
+        break;
       case 'clear-request-filters':
         await clearRequestFilters();
         break;

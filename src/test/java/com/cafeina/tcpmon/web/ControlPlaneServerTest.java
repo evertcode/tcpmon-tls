@@ -1189,6 +1189,25 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void requestsEndpointAcceptsHostAndStatusClass(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String matching = store.openSession("route-a", "client", "listener", "payments.internal:443");
+            store.recordPayload(matching, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET,
+                    "GET /charge HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), null, Map.of());
+            store.recordPayload(matching, com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT,
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), null, Map.of());
+            store.closeSession(matching, "CLOSED");
+            closedSession(store, "route-a");
+
+            java.net.http.HttpResponse<String> response = api.get("/api/requests?routeId=route-a&host=payments&statusCode=5xx");
+            assertEquals(200, response.statusCode());
+            var rows = JsonSupport.objectMapper().readTree(response.body()).path("requests");
+            assertEquals(1, rows.size());
+            assertEquals(matching, rows.get(0).path("sessionId").asText());
+        });
+    }
+
+    @Test
     void togglesRouteInterceptWithoutRebind(@TempDir Path tempDir) throws Exception {
         // The proxy is null: any attempt to unbind or rebind the listener would fail the request.
         withControlPlane(tempDir, (api, registry, store) -> {

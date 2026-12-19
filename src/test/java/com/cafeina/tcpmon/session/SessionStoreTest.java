@@ -348,6 +348,39 @@ class SessionStoreTest {
     }
 
     @Test
+    void filtersRequestsByStatusClass() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String ok = sessionWithResponse(store, "api.internal:443", "200 OK");
+            String badGateway = sessionWithResponse(store, "api.internal:443", "502 Bad Gateway");
+            String unavailable = sessionWithResponse(store, "cdn.internal:443", "503 Service Unavailable");
+
+            List<String> serverErrors = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, "5xx", null, null, null, null, false))
+                    .stream().map(row -> row.get("sessionId").toString()).toList();
+            assertEquals(java.util.Set.of(badGateway, unavailable), java.util.Set.copyOf(serverErrors));
+
+            List<Map<String, Object>> exact = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, "200", null, null, null, null, false));
+            assertEquals(List.of(ok), exact.stream().map(row -> row.get("sessionId")).toList());
+
+            List<Map<String, Object>> apiServerErrors = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, "5XX", "api.internal", null, null, null, false));
+            assertEquals(List.of(badGateway), apiServerErrors.stream().map(row -> row.get("sessionId")).toList(),
+                    "the host filter narrows by target address and the class is case-insensitive");
+        }
+    }
+
+    private static String sessionWithResponse(SessionStore store, String target, String statusLine) {
+        String sessionId = store.openSession("orders", "client", "listener", target);
+        store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                ("HTTP/1.1 " + statusLine + "\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.closeSession(sessionId, "CLOSED");
+        return sessionId;
+    }
+
+    @Test
     void countsFailedInFacets() throws Exception {
         try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             closedSession(store, "orders");

@@ -238,10 +238,7 @@ async function fetchAllFilteredRequestRows() {
       routeId,
       limit: FILTERED_HAR_PAGE_SIZE,
       cursor,
-      method: getState('requestMethodFilterValue'),
-      statusCode: getState('requestStatusCodeFilterValue'),
-      failed: getState('requestFailedOnly'),
-      q: getState('requestSearchValue'),
+      ...activeRequestFilters(),
       range: getState('requestResolvedRange')
     });
     const page = await fetchJson('/api/requests?' + params);
