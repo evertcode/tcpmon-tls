@@ -146,10 +146,32 @@ function buildRequestPaletteCommands(state = {}) {
       });
     }
     commands.push({ id: 'copy-curl', label: 'Copy as cURL', hint: 'Request', run: () => copyCurlFromSession() });
+    commands.push(...buildSelectedRowPaletteCommands(state));
   }
   if (findNewestPendingSession(routeSessions)) {
     commands.push({ id: 'go-to-pending', label: 'Go to pending request', hint: 'Pending', run: () => jumpToNewestPending() });
   }
+  return commands;
+}
+
+/** Filters and focus moves for the selected row, mirroring its context menu (Shift+F10). */
+function buildSelectedRowPaletteCommands(state = {}) {
+  const rows = Array.isArray(state.requestRows) ? state.requestRows : [];
+  const activeIndex = Number(state.activeExchangeIndex || 0);
+  const row = rows.find(request =>
+    request.sessionId === state.activeSession && Number(request.exchangeIndex || 0) === activeIndex);
+  const commands = [
+    { id: 'focus-inspector', label: 'Focus inspector', hint: 'Enter', run: () => focusInspector() },
+    { id: 'next-request', label: 'Next request', hint: 'J', run: () => moveRequestRowSelection(1) },
+    { id: 'previous-request', label: 'Previous request', hint: 'K', run: () => moveRequestRowSelection(-1) }
+  ];
+  if (!row) return commands;
+  const host = hostFromAddress(row.targetAddress);
+  const status = String(row.responseStatusCode || '');
+  const method = String(row.requestMethod || '');
+  if (host) commands.push({ id: 'filter-host', label: `Filter by host ${host}`, hint: 'Filter', run: () => applyRequestFilterFromRow('host', host) });
+  if (status) commands.push({ id: 'filter-status', label: `Filter by status ${status}`, hint: 'Filter', run: () => applyRequestFilterFromRow('status', status) });
+  if (method) commands.push({ id: 'filter-method', label: `Filter by method ${method}`, hint: 'Filter', run: () => applyRequestFilterFromRow('method', method) });
   return commands;
 }
 

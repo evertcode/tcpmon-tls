@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-19T01:50:00Z"
+last_implementation_at: "2026-12-19T02:00:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -245,16 +245,23 @@ Show where the time goes: DNS, connect, TLS, wait and transfer.
 
 Make the power-user path fast.
 
-- [ ] Add `j`/`k` row navigation (same behaviour as the arrow keys), `Enter` focuses the inspector, `Esc` returns focus to the list.
-- [ ] Add `buildRowContextMenu(row)` on right-click and `Shift+F10`/context-menu key: Copy as cURL, Replay, Compare with selected, Filter by host, Filter by status, Filter by method.
-- [ ] Add the new commands to the command palette and the shortcuts modal.
-- [ ] Tests:
-  - [ ] "j and k move the selected request row"
-  - [ ] "Enter focuses the inspector and Esc returns focus to the selected row"
-  - [ ] "row context menu opens from keyboard and offers copy, replay, compare and filter actions"
-  - [ ] "filter by status from the context menu applies the status filter"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `j`/`k` row navigation (same behaviour as the arrow keys), `Enter` focuses the inspector, `Esc` returns focus to the list.
+- [x] Add `buildRowContextMenu(row)` on right-click and `Shift+F10`/context-menu key: Copy as cURL, Replay, Compare with selected, Filter by host, Filter by status, Filter by method.
+- [x] Add the new commands to the command palette and the shortcuts modal.
+- [x] Tests:
+  - [x] "j and k move the selected request row"
+  - [x] "Enter focuses the inspector and Esc returns focus to the selected row"
+  - [x] "row context menu opens from keyboard and offers copy, replay, compare and filter actions"
+  - [x] "filter by status from the context menu applies the status filter"
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+> Deviations:
+> - The keys and the menu live in a new `request-list-keys.js` (`handleRequestListKey`, `moveRequestRowSelection`, `focusInspector`, `buildRowContextMenu`, `openRowContextMenu`, `closeRowContextMenu`, `applyRequestFilterFromRow`), rendered into a new `#row-context-menu-root`. `app.js` only routes keydown, `contextmenu`, outside mousedown, resize and scroll to it.
+> - `j`/`k` also work when focus is outside the list (but not inside text fields or selects), starting from the selected row; ↑/↓ still need a focused row. Enter on a row selects it if needed and focuses the active inspector tab.
+> - The menu's replay entry reuses the existing "Send via proxy" label. Copy and replay select the row first, because both act on the loaded exchange. Compare is disabled on the selected row itself and on failed rows without an exchange.
+> - "Filter by host" uses the row's target host, and the request search (`q`) now also matches `target_address`, so the search box's existing "Filter path, host, …" placeholder holds for hosts (new `SessionStoreTest.searchMatchesTargetHost`). Filters from the menu go through a new `reloadRequestList()` extracted from `resetRequestPageAndRender()`, which reloads from state instead of reading the toolbar DOM.
+> - Command palette: Focus inspector, Next request, Previous request and Filter by host/status/method for the selected request (palette test extended). Shortcuts modal: J/K, Enter, Esc (merged into the existing Esc line) and Shift+F10.
 
 ### Phase 11: Filter query syntax and chips
 
@@ -285,6 +292,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 10 (Keyboard navigation and row context menu).
+Implement Phase 11 (Filter query syntax and chips).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte, before learning to fly through the list on the keys alone ⌨️ without ever reaching for the mouse.

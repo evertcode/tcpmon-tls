@@ -686,8 +686,10 @@
         <dl class="shortcut-list">
           <dt><kbd data-shortcut-modifier>Ctrl</kbd> <kbd>K</kbd></dt><dd>Open command palette</dd>
           <dt><kbd>?</kbd></dt><dd>Show keyboard shortcuts</dd>
-          <dt><kbd>Esc</kbd></dt><dd>Close dialog</dd>
-          <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Select previous or next request</dd>
+          <dt><kbd>Esc</kbd></dt><dd>Close dialog or menu, or return from the inspector to the request list</dd>
+          <dt><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>K</kbd> <kbd>J</kbd></dt><dd>Select previous or next request</dd>
+          <dt><kbd>Enter</kbd></dt><dd>Move focus to the inspector</dd>
+          <dt><kbd>Shift</kbd> <kbd>F10</kbd></dt><dd>Open request actions (or right-click a row)</dd>
           <dt><kbd>Alt</kbd> <kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Reorder route</dd>
           <dt><kbd>/</kbd></dt><dd>Focus request filter</dd>
           <dt><kbd>P</kbd></dt><dd>Pause or resume live capture</dd>
@@ -722,6 +724,8 @@
     </div>
   </div>
 
+  <div id="row-context-menu-root"></div>
+
   <script defer src="/assets/js/initial-visibility.js"></script>
   <script defer src="/assets/js/state.js"></script>
   <script defer src="/assets/js/utils.js"></script>
@@ -734,6 +738,7 @@
   <script defer src="/assets/js/route-modal.js"></script>
   <script defer src="/assets/js/body-modal.js"></script>
   <script defer src="/assets/js/compare-modal.js"></script>
+  <script defer src="/assets/js/request-list-keys.js"></script>
   <script defer src="/assets/js/replay-edit-modal.js"></script>
   <script defer src="/assets/js/request-builder-modal.js"></script>
   <script defer src="/assets/js/har-import-modal.js"></script>

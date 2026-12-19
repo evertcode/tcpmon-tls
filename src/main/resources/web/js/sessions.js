@@ -771,6 +771,11 @@ async function resetRequestPageAndRender() {
     requestStatusCodeFilterValue: document.getElementById('request-status-code-filter')?.value ?? getState('requestStatusCodeFilterValue'),
     requestPageSize: pageSizeEl ? Number(pageSizeEl.value) : getState('requestPageSize')
   });
+  await reloadRequestList();
+}
+
+/** Reloads the first page with the filters already in state; the toolbar re-renders from that state. */
+async function reloadRequestList() {
   const activeRoute = getState('activeRoute');
   const searchAllRoutes = getState('searchAllRoutes');
   if (!activeRoute && !searchAllRoutes) return;

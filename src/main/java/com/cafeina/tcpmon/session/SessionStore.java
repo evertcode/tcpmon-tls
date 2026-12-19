@@ -776,8 +776,10 @@ public final class SessionStore implements AutoCloseable {
             params.add(statusCode);
         }
         if (q != null && !q.isBlank()) {
-            sql.append("and (r.request_path like ? escape '\\' or r.session_id like ? escape '\\')\n");
+            // The target address carries the host, so "Filter by host" and host searches match it.
+            sql.append("and (r.request_path like ? escape '\\' or r.session_id like ? escape '\\' or r.target_address like ? escape '\\')\n");
             String like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            params.add(like);
             params.add(like);
             params.add(like);
         }

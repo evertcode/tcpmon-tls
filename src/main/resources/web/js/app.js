@@ -856,6 +856,16 @@ function bindUiEvents() {
       }
     }
 
+    if (isRowContextMenuOpen() && event.key === 'Escape') {
+      event.preventDefault();
+      closeRowContextMenu({ restoreFocus: true });
+      return;
+    }
+
+    if (!modal && !getState('paletteOpen') && event.key !== 'Escape' && handleRequestListKey(event)) {
+      return;
+    }
+
     if (!modal && !isTextEntryTarget(event.target)) {
       if (event.key === '?') {
         event.preventDefault();
@@ -900,7 +910,7 @@ function bindUiEvents() {
         } else if (modal.id === 'auth-token-modal') {
           cancelAuthTokenModal();
         }
-      } else if (!closeInspectorDrawer()) {
+      } else if (!closeInspectorDrawer() && !handleRequestListKey(event)) {
         closeOpenPayloadMenus();
       }
     }
@@ -922,11 +932,27 @@ function bindUiEvents() {
           moveRouteOrderByKeyboard(row.dataset.routeId, event.key === 'ArrowDown');
         }
       } else {
-        moveListFocus(event, '.route-row-select')
-          || moveListFocus(event, 'tr.session-entry', { select: true, onSelect: selectRequestRowAndKeepFocus });
+        moveListFocus(event, '.route-row-select');
       }
     }
   });
+
+  document.addEventListener('contextmenu', event => {
+    const row = event.target && event.target.closest ? event.target.closest('tr.session-entry') : null;
+    if (!row) return;
+    event.preventDefault();
+    openRowContextMenu(row, { x: event.clientX, y: event.clientY });
+  });
+  document.addEventListener('mousedown', event => {
+    if (isRowContextMenuOpen() && !event.target.closest('.row-context-menu')) closeRowContextMenu();
+  });
+  window.addEventListener('resize', () => closeRowContextMenu());
+  // The menu is placed in the viewport, so any scroll would leave it pointing at the wrong row.
+  document.addEventListener('scroll', event => {
+    if (isRowContextMenuOpen() && !(event.target && event.target.closest && event.target.closest('.row-context-menu'))) {
+      closeRowContextMenu();
+    }
+  }, true);
 
   document.addEventListener('input', event => {
     if (event.target.id === 'request-search') {

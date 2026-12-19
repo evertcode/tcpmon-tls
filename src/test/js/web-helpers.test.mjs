@@ -345,6 +345,7 @@ function loadWebHelpers() {
   loadScript(context, 'command-palette.js');
   loadScript(context, 'actions.js');
   loadScript(context, 'compare-modal.js');
+  loadScript(context, 'request-list-keys.js');
   loadScript(context, 'workspace-split.js');
   return context;
 }
@@ -1713,6 +1714,131 @@ test('arrow keys select the next request row', () => {
   assert.deepEqual(selected, ['s-2']);
 });
 
+function renderRequestListForKeys(ctx, rows, activeSessionId) {
+  ctx.patchState({ requestRows: rows, activeSession: activeSessionId, activeExchangeIndex: 0, activeRoute: 'route-a', searchAllRoutes: true });
+  const table = ctx.buildRequestTableElement(rows, activeSessionId, 0);
+  ctx.document.getElementById('request-table').replaceChildren(table);
+  const selected = [];
+  ctx.selectRequestRowAndKeepFocus = async row => { selected.push(row.dataset.sessionId); };
+  const rowFor = sessionId => ctx.document.querySelector(`tr.session-entry[data-session-id="${sessionId}"]`);
+  return { selected, rowFor };
+}
+
+function keyEvent(key, target, extra = {}) {
+  const event = { key, target, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, prevented: false, ...extra };
+  event.preventDefault = () => { event.prevented = true; };
+  event.stopPropagation = () => { event.stopped = true; };
+  return event;
+}
+
+test('j and k move the selected request row', () => {
+  const ctx = loadWebHelpers();
+  const { selected, rowFor } = renderRequestListForKeys(ctx, [
+    requestRow({ sessionId: 's-1' }),
+    requestRow({ sessionId: 's-2' }),
+    requestRow({ sessionId: 's-3' })
+  ], 's-2');
+  const elsewhere = ctx.document.createElement('main');
+
+  const down = keyEvent('j', elsewhere);
+  assert.equal(ctx.handleRequestListKey(down), true, 'j works without focus on the list');
+  assert.equal(down.prevented, true);
+  assert.equal(ctx.handleRequestListKey(keyEvent('k', rowFor('s-2'))), true);
+  assert.equal(ctx.handleRequestListKey(keyEvent('ArrowDown', rowFor('s-2'))), true, 'arrows keep working on a focused row');
+  assert.deepEqual(selected, ['s-3', 's-1', 's-3'], 'j/k move from the selected row like the arrow keys');
+
+  assert.equal(ctx.handleRequestListKey(keyEvent('j', ctx.document.createElement('input'))), false, 'typing j in a field is left alone');
+  assert.equal(ctx.handleRequestListKey(keyEvent('ArrowDown', elsewhere)), false, 'arrows need a focused row');
+  assert.equal(ctx.handleRequestListKey(keyEvent('j', elsewhere, { ctrlKey: true })), false);
+  assert.deepEqual(selected, ['s-3', 's-1', 's-3']);
+});
+
+test('Enter focuses the inspector and Esc returns focus to the selected row', async () => {
+  const ctx = loadWebHelpers();
+  const { selected, rowFor } = renderRequestListForKeys(ctx, [requestRow({ sessionId: 's-1' }), requestRow({ sessionId: 's-2' })], 's-1');
+  const session = { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] };
+  ctx.patchState({ lastLoadedSession: session, inspectorTab: 'timing' });
+  const detail = ctx.document.createElement('div');
+  detail.className = 'workspace-detail';
+  const payloads = ctx.document.getElementById('payloads');
+  detail.appendChild(payloads);
+  ctx.renderPayloads({}, session);
+
+  const enter = keyEvent('Enter', rowFor('s-1'));
+  assert.equal(ctx.handleRequestListKey(enter), true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const activeTab = payloads.querySelector('[role="tab"][aria-selected="true"]');
+  assert.equal(activeTab.textContent, 'Timing');
+  assert.equal(activeTab.focused, true, 'focus lands on the active inspector tab');
+  assert.deepEqual(selected, [], 'Enter on the selected row does not reload it');
+
+  rowFor('s-1').focused = false;
+  assert.equal(ctx.handleRequestListKey(keyEvent('Escape', activeTab)), true);
+  assert.equal(rowFor('s-1').focused, true);
+  assert.equal(ctx.handleRequestListKey(keyEvent('Escape', ctx.document.createElement('main'))), false, 'Esc outside the inspector is not ours');
+});
+
+test('row context menu opens from keyboard and offers copy, replay, compare and filter actions', () => {
+  const ctx = loadWebHelpers();
+  const { rowFor } = renderRequestListForKeys(ctx, [
+    requestRow({ sessionId: 's-1', targetAddress: 'api.example.com:443', responseStatusCode: '404', requestMethod: 'POST' }),
+    requestRow({ sessionId: 's-2', exchangeIndex: null, requestMethod: '', responseStatusCode: '', failureReason: 'CONNECT' })
+  ], 's-2');
+
+  const event = keyEvent('F10', rowFor('s-1'), { shiftKey: true });
+  assert.equal(ctx.handleRequestListKey(event), true);
+  assert.equal(event.prevented, true);
+  const menu = ctx.document.getElementById('row-context-menu-root').querySelector('[role="menu"]');
+  assert.ok(menu);
+  assert.equal(ctx.isRowContextMenuOpen(), true);
+  const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+  assert.deepEqual(items.map(item => item.textContent), [
+    'Copy as cURL',
+    'Send via proxy',
+    'Compare with selected',
+    'Filter by host api.example.com',
+    'Filter by status 404',
+    'Filter by method POST'
+  ]);
+  assert.equal(items[0].focused, true, 'the first action takes focus');
+  assert.equal(items[2].disabled, undefined, 'another row is selected, so compare is available');
+
+  menu.listeners.keydown(keyEvent('ArrowDown', items[0]));
+  assert.equal(items[1].focused, true);
+  const escape = keyEvent('Escape', items[1]);
+  menu.listeners.keydown(escape);
+  assert.equal(escape.stopped, true, 'Esc closes the menu without reaching the inspector handler');
+  assert.equal(ctx.isRowContextMenuOpen(), false);
+  assert.equal(rowFor('s-1').focused, true, 'focus returns to the row');
+
+  // A failed connection has no request to copy, replay or compare.
+  ctx.handleRequestListKey(keyEvent('ContextMenu', rowFor('s-2')));
+  const failedItems = Array.from(ctx.document.getElementById('row-context-menu-root').querySelectorAll('[role="menuitem"]'));
+  assert.deepEqual(failedItems.filter(item => item.disabled).map(item => item.dataset.rowAction),
+    ['copy-curl', 'replay', 'compare', 'filter-host', 'filter-status', 'filter-method']);
+  ctx.closeRowContextMenu();
+});
+
+test('filter by status from the context menu applies the status filter', async () => {
+  const ctx = loadWebHelpers();
+  const { rowFor } = renderRequestListForKeys(ctx, [requestRow({ sessionId: 's-1', responseStatusCode: '502', targetAddress: '10.0.0.5:8080' })], 's-1');
+  const loads = [];
+  ctx.loadRequestsForRoute = async routeId => { loads.push(routeId); };
+  ctx.renderRequestTable = () => {};
+
+  ctx.openRowContextMenu(rowFor('s-1'));
+  const menu = ctx.document.getElementById('row-context-menu-root').querySelector('[role="menu"]');
+  await menu.querySelector('[data-row-action="filter-status"]').listeners.click();
+
+  assert.equal(ctx.getState('requestStatusCodeFilterValue'), '502');
+  assert.deepEqual(loads, [null], 'the list reloads across all routes with the new filter');
+  assert.equal(ctx.isRowContextMenuOpen(), false);
+
+  assert.equal(ctx.hostFromAddress('10.0.0.5:8080'), '10.0.0.5');
+  assert.equal(ctx.hostFromAddress('[::1]:443'), '::1');
+  assert.equal(ctx.hostFromAddress('payments.internal'), 'payments.internal');
+});
+
 test('platformModifierLabel returns ⌘ on macOS', () => {
   const ctx = loadWebHelpers();
   assert.equal(ctx.platformModifierLabel('MacIntel'), '\u2318');
@@ -1749,6 +1875,15 @@ test('palette includes request actions for the selected request', () => {
 
   const none = ctx.buildPaletteCommands({}).map(command => command.label);
   assert.equal(none.includes('Copy as cURL'), false);
+  assert.equal(none.includes('Focus inspector'), false);
+
+  const withRow = ctx.buildPaletteCommands({
+    ...base,
+    requestRows: [{ sessionId: 's-1', exchangeIndex: 0, targetAddress: 'api.example.com:443', responseStatusCode: '500', requestMethod: 'PUT' }]
+  }).map(command => command.label);
+  for (const label of ['Focus inspector', 'Next request', 'Previous request', 'Filter by host api.example.com', 'Filter by status 500', 'Filter by method PUT']) {
+    assert.ok(withRow.includes(label), label);
+  }
 });
 
 test('heldMsFromEvents measures release minus arrival', () => {

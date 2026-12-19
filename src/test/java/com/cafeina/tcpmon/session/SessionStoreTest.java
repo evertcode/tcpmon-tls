@@ -331,6 +331,23 @@ class SessionStoreTest {
     }
 
     @Test
+    void searchMatchesTargetHost() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String payments = store.openSession("orders", "client", "listener", "payments.internal:443");
+            store.recordPayload(payments, Direction.CLIENT_TO_TARGET,
+                    "GET /charge HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+            store.closeSession(payments, "CLOSED");
+            closedSession(store, "orders");
+
+            List<Map<String, Object>> rows = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, "payments.internal"));
+
+            assertEquals(1, rows.size());
+            assertEquals(payments, rows.getFirst().get("sessionId"));
+        }
+    }
+
+    @Test
     void countsFailedInFacets() throws Exception {
         try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             closedSession(store, "orders");
