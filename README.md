@@ -26,6 +26,7 @@ Current release: `0.7.0`
 - secure-by-default control plane — Bearer token required on any non-loopback host, cross-origin writes rejected, a strict Content Security Policy, and credentials masked in API responses
 - optional HTTPS for the control plane
 - WebSocket frame capture — text, binary, fragmented, control and `permessage-deflate` frames, live in a `Frames` tab
+- live traffic inspector UI — list-first layout, pause/follow/clear live capture, failed-connection markers, `method:`/`status:`/`host:`/`failed:` filter chips, keyboard navigation with a row context menu, and `TLS` and `Timing` tabs with the certificate chain and a DNS/connect/TLS breakdown
 - inspection tools — `Hex` view for binary bodies, side-by-side comparison of two exchanges, and a time range filter with filtered HAR export
 - operations — `GET /api/health` for probes, Prometheus metrics at `/api/metrics`, session retention, a per-session capture limit, proxy timeouts and a connection limit
 - session export and import between `tcpmon-tls` instances, including raw TCP sessions
@@ -404,20 +405,46 @@ Recapturing a request resends it through the route's own local listener so it ge
 
 ## Local UI
 
-The route view is split in two: the captured request list on top and the selected request's detail below, each with its own scroll. Drag the divider (or focus it and use the arrow keys, `Home` and `End`) to resize the split; the size is remembered in the browser. The selected request's method, path, status, duration and client stay pinned at the top of the detail. On narrow windows (1180px or less) the panes stack and the route list becomes a route picker.
+The route view is list-first: the captured request list is the main pane and the selected request opens in an inspector next to it, each with its own scroll. Drag the divider (or focus it and use the arrow keys, `Home` and `End`) to resize the split; the size is remembered in the browser. The selected request's method, path, status, duration and client stay pinned at the top of the inspector. On narrow windows (1180px or less) the routes panel stacks above the list and the inspector opens as a drawer below it. The design tokens and component rules behind the UI are documented in [DESIGN.md](DESIGN.md).
 
 The UI shows:
 
 - route list with Add, Edit, and Delete actions
-- session list with method, path, response status, duration, and response size per request
+- request list with method, path, response status, duration, and response size per request; failed connections (refused, reset, timed out, TLS handshake failures) are marked `Failed` with the reason on hover
 - performance summary per route (average duration, error count)
-- request and response payload with headers and formatted body
-- TLS panel per session (inbound and outbound protocol, cipher suite, SNI)
-- TTFB indicator in the response card
-- session timing waterfall (TLS inbound, TLS outbound, wait, download, total)
+- an inspector with `Headers`, `Body`, `Timing` and `TLS` tabs (plus `Frames` for WebSocket sessions); the selected tab is remembered
+- `TLS` tab: inbound and outbound handshake details (protocol, cipher suite, SNI, ALPN, handshake time, whether the peer was verified) and the certificate chain with subject, issuer, SANs and days until expiry
+- `Timing` tab: a connection breakdown bar (DNS, connect, TLS, wait, transfer) and the session waterfall
 - exchange diff for keep-alive sessions with multiple HTTP exchanges
 - a free-text note per session, opened with the `Note` button in the selected request header
 - a `Search all routes` toggle in the request table to search across every route instead of just the active one
+
+### Live capture
+
+The capture controls sit above the request list:
+
+- `Capturing` / `Paused` (`P`) — pausing freezes the list so rows stop moving while you read; new requests are still recorded and the button counts them. Resuming loads them.
+- `Follow newest` — selects each new request as it arrives.
+- `Clear` — deletes the captured requests of the route, after a confirmation.
+
+### Filtering requests
+
+The search field accepts free text (matched against the request path and the target host) and filter tokens:
+
+| Token | Example | Matches |
+|---|---|---|
+| `method:` | `method:POST` | the request method |
+| `status:` | `status:404`, `status:5xx` | an exact status or a status class |
+| `host:` | `host:api.example.com` | the target host (substring) |
+| `failed:` | `failed:true` | only failed connections |
+
+Each token is shown as a chip under the toolbar; its `×` removes it. The `Failed` toggle in the toolbar does the same as `failed:true` and shows how many failed requests the route has. `GET /api/requests` accepts the same filters as `method`, `status` (`404` or `5xx`), `host` and `failed=true`.
+
+### Keyboard and row actions
+
+- `j` / `k` (or the arrow keys) move the selection in the request list; `Enter` moves focus to the inspector and `Esc` returns it to the selected row.
+- `/` focuses the search field, `Cmd+K` (`Ctrl+K`) opens the command palette and `?` lists every shortcut.
+- Right-click a row, or press `Shift+F10` / the context menu key, for `Copy as cURL`, `Send via proxy`, `Compare with selected` and `Filter by host`, `status` or `method`.
 
 ### Available actions
 

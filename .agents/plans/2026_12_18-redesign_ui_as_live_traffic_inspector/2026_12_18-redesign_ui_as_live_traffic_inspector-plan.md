@@ -17,8 +17,8 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-19T02:10:00Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-19T02:45:00Z"
+has_completed_all_phases: "true"
 ---
 
 # Redesign the web UI as a live traffic inspector
@@ -288,16 +288,23 @@ Let the search box speak the tool's language.
 
 Close the loop and record the resulting design system.
 
-- [ ] Make the Impeccable detector evaluate the stylesheet (run it against a served copy or a path that resolves `/assets/styles/app.css`) and fix real findings.
-- [ ] Run `/impeccable polish` over the changed surfaces (light and dark, 1440px and 1100px).
-- [ ] Run `/impeccable document` to write `DESIGN.md` from the shipped UI.
-- [ ] Update `README.md` screenshots/sections for the list-first layout, live capture, clear, failed filter and filter syntax.
-- [ ] Re-run `/impeccable critique` on `src/main/resources/web/index.html`; target 32/40 or higher with no P0/P1.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Make the Impeccable detector evaluate the stylesheet (run it against a served copy or a path that resolves `/assets/styles/app.css`) and fix real findings.
+- [x] Run `/impeccable polish` over the changed surfaces (light and dark, 1440px and 1100px).
+- [x] Run `/impeccable document` to write `DESIGN.md` from the shipped UI.
+- [x] Update `README.md` screenshots/sections for the list-first layout, live capture, clear, failed filter and filter syntax.
+- [x] Re-run `/impeccable critique` on `src/main/resources/web/index.html`; target 32/40 or higher with no P0/P1.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+> Deviations:
+> - Detector: URL scans of the app timed out on the SSE stream (`/api/events`), so the scan ran through a throwaway local proxy that answers `/api/events` with `204` and forwards everything else to a throwaway instance (port 8090, data under `/tmp`). Findings fixed: the POST method badge text now uses `--accent-strong` (dark theme was 4.0:1). The exchange header's masking `box-shadow` (hides rows scrolling under the sticky header) is intentional and marked `data-impeccable-ignore="hard-offset-shadow"`. Final scans: 0 findings at 1440×900 and 1100×800.
+> - Polish: the Timing waterfall's connect row now uses the measured connection timing when the session has it (`measuredUpstreamMs`), labelled `Connect + TLS` with outbound TLS, so it agrees with the breakdown bar (deferred from Phase 9). In the stacked layout (≤1180px) the sidebar and content align to the start and an empty `#route-header` is hidden, removing about 170px of blank space above the list. The search placeholder is shorter (`Filter, e.g. status:5xx`) and the search field keeps a 210px minimum so the selects wrap first instead of truncating it.
+> - `DESIGN.md` documents tokens, components and rules from `app.css`; the qualitative language (North Star "The Wire Log") was chosen without the interview round. The `.impeccable/design.json` sidecar was not written because `.impeccable/` is gitignored.
+> - README: the Local UI section describes the list-first split, the inspector tabs (TLS, Timing) and failed rows, and gains "Live capture", "Filtering requests" and "Keyboard and row actions" subsections plus a Highlights bullet. No new screenshots were added.
+> - Critique ran single-context (degraded, no sub-agents): 32/40 (from 27/40), 0 P0, 0 P1. Remaining P2/P3: route scope select vs highlighted sidebar route can disagree, "All responses" label, wide "Connect failed" badge.
 
 ## ⏭️ Next step
 
-Implement Phase 12 (Polish, DESIGN.md and re-critique).
+All phases are complete. Open a pull request for the redesign, and consider following up on the P2/P3 items from the final critique.
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte, before learning to fly through the list on the keys alone ⌨️ without ever reaching for the mouse, and now pins every search to a row of tidy labels 🏷️ it can peel off one by one.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires, and finally clocks every hop with a stopwatch ⏱️ from DNS to the last byte, before learning to fly through the list on the keys alone ⌨️ without ever reaching for the mouse, and now pins every search to a row of tidy labels 🏷️ it can peel off one by one, and at last frames the whole journey in a blueprint 📐 so the next turtle builds on the same lines.

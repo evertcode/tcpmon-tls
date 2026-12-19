@@ -576,7 +576,7 @@ button.action-edit {
   text-transform: uppercase;
 }
 .method-get    { background: color-mix(in srgb, var(--ok) 8%, transparent);     color: var(--ok);     border-color: color-mix(in srgb, var(--ok) 20%, transparent); }
-.method-post   { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+.method-post   { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .method-put    { background: color-mix(in srgb, var(--warn) 10%, transparent);  color: var(--warn);   border-color: color-mix(in srgb, var(--warn) 20%, transparent); }
 .method-delete { background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
 .method-patch  { background: color-mix(in srgb, var(--route) 8%, transparent);  color: var(--route);  border-color: color-mix(in srgb, var(--route) 20%, transparent); }
@@ -1247,9 +1247,10 @@ button.route-pending-badge:hover:not(:disabled) {
   gap: var(--space-2);
   margin-bottom: 10px;
 }
+/* The main filter keeps room for its placeholder; the selects wrap before it shrinks. */
 .request-toolbar input[type="search"] {
   flex: 1 1 240px;
-  min-width: 0;
+  min-width: min(100%, 210px);
 }
 /* Chips sit on their own line under the toolbar controls. */
 .filter-chips {
@@ -4228,7 +4229,23 @@ kbd {
   .sidebar {
     max-height: none;
     grid-template-rows: auto auto;
+    align-content: start;
   }
+
+  /* Stacked layout: the routes header keeps its own height and the request list gets the rest,
+     instead of the spare height being split between both rows. */
+  .layout {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .content {
+    align-content: start;
+  }
+}
+
+/* The route header is filled only in some views; empty, it must not reserve a row. */
+#route-header:empty {
+  display: none;
 }
 
 /* Selected exchange header */
@@ -4666,6 +4683,7 @@ kbd {
   top: 0;
   z-index: 3;
 }
+/* A solid, unblurred band in the canvas colour hides rows scrolling behind the sticky summary's top gap. */
 #exchange-header:not(:empty) {
   box-shadow: 0 calc(-1 * var(--space-3)) 0 var(--canvas);
 }

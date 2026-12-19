@@ -1742,6 +1742,13 @@ function buildPayloadCard(title, payload, expectedDirection, data, part = 'all')
   return article;
 }
 
+/** DNS + connect + TLS from the stored connection timing, or null for sessions recorded before it existed. */
+function measuredUpstreamMs(timing) {
+  if (!timing) return null;
+  const phases = [timing.dnsMs, timing.connectMs, timing.tlsHandshakeMs].filter(Number.isFinite);
+  return phases.length ? phases.reduce((sum, ms) => sum + ms, 0) : null;
+}
+
 function renderWaterfall(data) {
   const events = Array.isArray(data.events) ? data.events : [];
   function firstTs(type) {
@@ -1793,12 +1800,19 @@ function renderWaterfall(data) {
   if (tClientConn && tTlsIn && tTlsIn > tClientConn) {
     rows.push(wfRow('TLS Inbound', wfBar(pct(tClientConn), wpct(tClientConn, tTlsIn), 'wf-bar-tls-in'), fmtMs(tClientConn, tTlsIn)));
   }
-  const connStart = tTlsIn || tClientConn || t0;
   const connEnd = tTlsOut || tTargetConn;
-  if (connEnd && connEnd > connStart) {
-    const label = tTlsOut ? 'TLS Outbound' : 'Connect';
+  // With measured connection timing (v20+), the row shows DNS + connect + TLS like the breakdown bar above,
+  // ending at the event that marked the upstream ready. Older sessions span from the client side instead.
+  const measuredConnectMs = measuredUpstreamMs(data.connectionTiming);
+  const connStart = measuredConnectMs != null && connEnd
+    ? Math.max(t0, connEnd - measuredConnectMs)
+    : (tTlsIn || tClientConn || t0);
+  // A measured sub-millisecond connect still gets its row (the bar keeps a minimum visible width).
+  if (connEnd && (connEnd > connStart || (measuredConnectMs != null && connEnd >= connStart))) {
+    const label = tTlsOut ? 'Connect + TLS' : 'Connect';
     const cls = tTlsOut ? 'wf-bar-tls-out' : 'wf-bar-connect';
-    rows.push(wfRow(label, wfBar(pct(connStart), wpct(connStart, connEnd), cls), fmtMs(connStart, connEnd)));
+    const duration = measuredConnectMs != null ? fmtDur(measuredConnectMs) : fmtMs(connStart, connEnd);
+    rows.push(wfRow(label, wfBar(pct(connStart), wpct(connStart, connEnd), cls), duration));
   }
   if (hold && hold.durationMs > 0) {
     rows.push(wfRow('Held', wfBar(pct(hold.start), wpct(hold.start, hold.end), 'wf-bar-held'), fmtDur(hold.durationMs)));

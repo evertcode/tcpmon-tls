@@ -4212,6 +4212,28 @@ test('timing tab renders the connection breakdown bar', () => {
   assert.deepEqual(legend, ['DNS4 ms', 'Connect12 ms', 'TLS38 ms', 'Wait120 ms', 'Transfer30 ms']);
 });
 
+test('waterfall connect row uses the measured connection timing when present', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'CLIENT_CONNECTED', timestamp: '2026-12-18T12:00:00.000Z' },
+    { type: 'TARGET_CONNECTED', timestamp: '2026-12-18T12:00:00.020Z' },
+    { type: 'TLS_OUTBOUND', timestamp: '2026-12-18T12:00:00.090Z' },
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-18T12:00:00.100Z' },
+    { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.200Z' }
+  ];
+  const session = { startedAt: '2026-12-18T12:00:00.000Z', endedAt: '2026-12-18T12:00:00.300Z', events };
+
+  const measured = ctx.renderWaterfall({ ...session, connectionTiming: { dnsMs: 4, connectMs: 12, tlsHandshakeMs: 38 } });
+  assert.match(measured, /Connect \+ TLS<\/span>.*?<span class="wf-dur">54 ms<\/span>/, 'same total as the breakdown bar');
+
+  const legacy = ctx.renderWaterfall(session);
+  assert.match(legacy, /Connect \+ TLS<\/span>.*?<span class="wf-dur">90 ms<\/span>/, 'older sessions keep the event span');
+  const instant = ctx.renderWaterfall({ ...session, connectionTiming: { connectMs: 0, tlsHandshakeMs: 0 } });
+  assert.match(instant, /Connect \+ TLS<\/span>.*?<span class="wf-dur">&lt;1 ms<\/span>/, 'a sub-millisecond connect keeps its row');
+  assert.equal(ctx.measuredUpstreamMs({ connectMs: 2 }), 2);
+  assert.equal(ctx.measuredUpstreamMs({}), null);
+});
+
 test('timing tab hides missing phases for legacy sessions', () => {
   const ctx = loadWebHelpers();
   const events = [

@@ -436,7 +436,8 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   searchInput.id = 'request-search';
   searchInput.type = 'search';
   searchInput.value = searchVal || '';
-  searchInput.placeholder = 'Path or host, or method:POST status:5xx host:api failed:true';
+  // Short enough to stay readable when the toolbar wraps; the title carries the full syntax.
+  searchInput.placeholder = 'Filter, e.g. status:5xx';
   searchInput.title = 'Free text matches the path or target host. Tokens: method:POST, status:404 or status:5xx, host:api, failed:true.';
   searchInput.setAttribute('aria-label', 'Filter requests');
   toolbar.appendChild(searchInput);
