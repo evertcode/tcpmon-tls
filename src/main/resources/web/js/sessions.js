@@ -859,7 +859,7 @@ function renderStatusCodeOptions() {
   const requestStatusCodeFilterValue = getState('requestStatusCodeFilterValue');
   const facets = getState('requestFacets') || {};
   const codes = facets.statusCodes || [];
-  return [{ value: '', label: 'All responses', selected: requestStatusCodeFilterValue === '' }]
+  return [{ value: '', label: 'All statuses', selected: requestStatusCodeFilterValue === '' }]
     .concat(codes.map(code => ({
       value: code,
       label: code,

@@ -261,3 +261,4 @@ Text tabs (Overview, Headers, Payloads, Timing, TLS…) in 12px label weight wit
 - **Don't** add shadows to the request list or table cards.
 - **Don't** use red, amber or green for anything other than traffic outcomes.
 - **Don't** let empty panels stretch in stacked layouts; collapse empty headers with `:empty`.
+- **Don't** set outcome words (`Connect failed`, `No response`, `Pending`) in mono; they are prose, only codes and wire values are mono.

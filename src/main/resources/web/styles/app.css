@@ -558,6 +558,13 @@ button.action-edit {
 .status-mocked { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); margin-left: 4px; }
 .status-websocket { background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 25%, transparent); margin-left: 4px; cursor: help; }
 .status-truncated { background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); margin-left: 4px; cursor: help; }
+/* Outcome words are prose, not wire data: sans keeps "Connect failed" narrow (codes stay mono). */
+.status-failed,
+.status-no-response,
+.status-pending {
+  font-family: var(--sans);
+  font-variant-ligatures: normal;
+}
 .latency-neutral { color: var(--text); }
 .latency-warn { color: var(--warn); font-weight: 600; }
 .latency-danger { color: var(--danger); font-weight: 600; }
@@ -4508,6 +4515,12 @@ kbd {
   .request-toolbar input[type="search"] {
     flex: 1 1 96px;
     min-width: 96px;
+  }
+  /* A wrapping toolbar has room to keep the search placeholder readable. */
+  .request-toolbar:has(#request-time-from) input[type="search"],
+  .request-toolbar:has(#request-failed-filter) input[type="search"],
+  .request-toolbar:has([data-action="clear-request-filters"]) input[type="search"] {
+    min-width: min(100%, 210px);
   }
   .request-toolbar > .toolbar-field {
     flex: 0 1 auto;

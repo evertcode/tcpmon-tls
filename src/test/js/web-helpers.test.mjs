@@ -4915,3 +4915,22 @@ test('Failed quick filter sets failed=true and shows the facet count', async () 
   ctx.resetRequestFilterState();
   assert.equal(ctx.getState('requestFailedOnly'), false, 'Clear filters turns it off');
 });
+
+test('sidebar highlights a route only while the request list is scoped to it', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ activeRoute: 'route-a', searchAllRoutes: true });
+  assert.equal(ctx.sidebarSelectedRouteId(), null);
+  ctx.patchState({ searchAllRoutes: false });
+  assert.equal(ctx.sidebarSelectedRouteId(), 'route-a');
+  ctx.patchState({ activeRoute: null });
+  assert.equal(ctx.sidebarSelectedRouteId(), null);
+});
+
+test('status filter default option reads All statuses', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ requestStatusCodeFilterValue: '', requestFacets: { statusCodes: ['200', '404'] } });
+  const options = ctx.renderStatusCodeOptions();
+  assert.equal(options[0].label, 'All statuses');
+  assert.equal(options[0].value, '');
+  assert.deepEqual(Array.from(options.slice(1), option => option.label), ['200', '404']);
+});

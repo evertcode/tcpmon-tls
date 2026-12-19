@@ -212,9 +212,18 @@ function renderRouteSwitcher(routes, selectedRouteId) {
   switcher.value = selectedRouteId || (routes[0] ? routes[0].routeId : '');
 }
 
+/**
+ * The sidebar marks a route as selected only while the list is scoped to it. Under All routes,
+ * `activeRoute` is just the context of the selected row, so highlighting it would contradict the scope.
+ */
+function sidebarSelectedRouteId(state = window.uiState) {
+  return state.searchAllRoutes ? null : (state.activeRoute || null);
+}
+
 function renderRouteList() {
   const routes = filteredRoutes();
   const selectedRouteId = getState('activeRoute');
+  const highlightedRouteId = sidebarSelectedRouteId();
   const container = document.getElementById('routes');
   renderRouteSwitcher(filteredRoutes(false), selectedRouteId);
   container.setAttribute('role', 'list');
@@ -236,7 +245,7 @@ function renderRouteList() {
     }
     return;
   }
-  const items = routes.map(route => buildRouteListItem(route, selectedRouteId));
+  const items = routes.map(route => buildRouteListItem(route, highlightedRouteId));
   container.replaceChildren(...items);
 }
 
