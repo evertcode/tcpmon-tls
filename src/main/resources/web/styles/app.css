@@ -1975,6 +1975,17 @@ pre {
     justify-content: flex-end;
     flex-wrap: wrap;
   }
+  /* Capture controls and tools each take a full row, so nothing runs off the right edge. */
+  .topbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  #topbar-capture,
+  #topbar-config {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
   .request-grid {
     grid-template-columns: 1fr;
   }
