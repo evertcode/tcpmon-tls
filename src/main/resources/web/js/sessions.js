@@ -2,7 +2,11 @@ async function refreshSessions(preserveSelection = true) {
   return refreshSessionsView(preserveSelection, true);
 }
 
-async function refreshSessionsView(preserveSelection = true, refreshDetail = true) {
+/**
+ * `keepRequestRows` refreshes routes, stats and pending badges but leaves the
+ * request rows alone, which is how a paused live capture stays frozen.
+ */
+async function refreshSessionsView(preserveSelection = true, refreshDetail = true, options = {}) {
   const data = await fetchJson('/api/sessions');
   setState('allSessions', Array.isArray(data.sessions) ? data.sessions : []);
   setState('routeStats', data.routeStats || {});
@@ -13,7 +17,17 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
 
   const routes = groupedRoutes();
   if (!sessions.length || !routes.length) {
-    // Sessions may all belong to routes that are no longer configured: nothing to select.
+    // Sessions may all belong to routes that are no longer configured, or were all cleared:
+    // nothing to select, and the rows from before must not linger.
+    patchState({
+      activeSession: null,
+      activeExchangeIndex: 0,
+      requestRows: [],
+      requestHasMore: false,
+      requestNextCursor: null,
+      requestCursorStack: [],
+      requestFacets: { ...(getState('requestFacets') || {}), totalRequests: 0 }
+    });
     renderApp({
       detail: true,
       detailEmptyMessage: 'No sessions yet.'
@@ -21,7 +35,10 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     return;
   }
 
-  const needsRouteChange = !preserveSelection || !selectedRouteId || !routes.some(r => r.routeId === selectedRouteId);
+  // A configured route with no captured sessions (for example right after a clear) stays in scope.
+  const configuredRouteIds = ((getState('proxyConfig') || {}).routes || []).map(route => route.id);
+  const selectedRouteExists = routes.some(r => r.routeId === selectedRouteId) || configuredRouteIds.includes(selectedRouteId);
+  const needsRouteChange = !preserveSelection || !selectedRouteId || !selectedRouteExists;
   const targetRouteId = needsRouteChange ? routes[0].routeId : selectedRouteId;
 
   if (needsRouteChange) {
@@ -29,11 +46,14 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     patchState({
       requestSearchValue: '',
       requestMethodFilterValue: '',
-      requestStatusCodeFilterValue: ''
+      requestStatusCodeFilterValue: '',
+      requestFailedOnly: false
     });
   }
 
-  await loadRequestsForRoute(targetRouteId);
+  if (!options.keepRequestRows || needsRouteChange) {
+    await loadRequestsForRoute(getState('searchAllRoutes') ? null : targetRouteId);
+  }
 
   const routeRequests = getState('requestRows');
   const routeSessions = sessionsForActiveRoute();
@@ -68,10 +88,8 @@ async function loadRequestsForRoute(routeId) {
   setState('requestResolvedRange', range);
   const params = buildRequestQueryParams({
     routeId,
-    limit: getState('requestPageSize') || 10,
-    method: getState('requestMethodFilterValue'),
-    statusCode: getState('requestStatusCodeFilterValue'),
-    q: getState('requestSearchValue'),
+    limit: getState('requestPageSize') || 50,
+    ...activeRequestFilters(),
     range
   });
   const facetsParams = buildRequestQueryParams({ routeId, range });
@@ -101,11 +119,9 @@ async function loadRequestsPage(routeId, cursor, resetStack) {
   showRequestTableSkeleton();
   const params = buildRequestQueryParams({
     routeId,
-    limit: getState('requestPageSize') || 10,
+    limit: getState('requestPageSize') || 50,
     cursor,
-    method: getState('requestMethodFilterValue'),
-    statusCode: getState('requestStatusCodeFilterValue'),
-    q: getState('requestSearchValue'),
+    ...activeRequestFilters(),
     range: getState('requestResolvedRange')
   });
 
@@ -153,18 +169,27 @@ function sessionsForActiveRoute() {
     .sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')));
 }
 
+/** True once any route is configured or any session was captured (imported sessions count too). */
+function hasAnyRoute() {
+  const config = getState('proxyConfig');
+  const configured = config && Array.isArray(config.routes) ? config.routes.length : 0;
+  return configured > 0 || (getState('allSessions') || []).length > 0;
+}
+
 function requestRowsForActiveRoute() {
   return getState('requestRows');
 }
 
-function buildAllRoutesToggleRow(checked) {
-  const row = document.createElement('label');
-  row.className = 'request-all-routes-toggle';
-  const checkbox = document.createElement('input');
-  checkbox.type = 'checkbox';
-  checkbox.id = 'request-search-all-routes';
-  checkbox.checked = Boolean(checked);
-  row.append(checkbox, document.createTextNode(' Search all routes'));
+/** The route scope select: All routes, or one route. It replaces the old "Search all routes" checkbox. */
+function buildRouteScopeField() {
+  return buildToolbarSelectField('request-route-scope', 'Route', buildRouteScopeOptions(), 'Show requests from');
+}
+
+/** Shown above an empty list, where the toolbar is not, so the scope can still be widened. */
+function buildRouteScopeRow() {
+  const row = document.createElement('div');
+  row.className = 'request-scope-row';
+  row.appendChild(buildRouteScopeField());
   return row;
 }
 
@@ -196,17 +221,86 @@ const REQUEST_TIME_RANGE_PRESETS = [
 ];
 
 /** Query string for /api/requests and /api/request-facets. Empty values are left out. */
-function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, q, range } = {}) {
+const FILTER_QUERY_KEYS = ['method', 'status', 'host', 'failed'];
+const FILTER_TOKEN_PATTERN = /^([a-z]+):(\S+)$/i;
+
+/** Normalized value for a recognized `key:value` token, or null when the token is plain text. */
+function normalizeFilterToken(key, value) {
+  if (key === 'method') return /^[a-z]+$/i.test(value) ? value.toUpperCase() : null;
+  if (key === 'status') {
+    if (/^[1-5]\d\d$/.test(value)) return value;
+    return /^[1-5]xx$/i.test(value) ? value.toLowerCase() : null;
+  }
+  if (key === 'host') return value;
+  if (key === 'failed') {
+    if (/^(true|yes|1)$/i.test(value)) return true;
+    return /^(false|no|0)$/i.test(value) ? false : null;
+  }
+  return null;
+}
+
+/**
+ * Reads the search box: `method:POST`, `status:404` or `status:5xx`, `host:api` and `failed:true` become
+ * filters (the last one of a key wins); anything else, including unknown keys, stays as free text in `q`.
+ */
+function parseFilterQuery(text) {
+  const result = { method: null, status: null, host: null, failed: null, q: '', tokens: [] };
+  const words = [];
+  for (const word of String(text || '').trim().split(/\s+/).filter(Boolean)) {
+    const match = FILTER_TOKEN_PATTERN.exec(word);
+    const key = match ? match[1].toLowerCase() : null;
+    const value = key && FILTER_QUERY_KEYS.includes(key) ? normalizeFilterToken(key, match[2]) : null;
+    if (value === null) {
+      words.push(word);
+      continue;
+    }
+    result[key] = value;
+    result.tokens = result.tokens.filter(token => token.key !== key);
+    result.tokens.push({ key, value, raw: word });
+  }
+  result.q = words.join(' ');
+  return result;
+}
+
+/** Removes every token of `key` from the search text, keeping the rest as typed. */
+function removeFilterToken(text, key) {
+  return String(text || '').trim().split(/\s+/).filter(Boolean).filter(word => {
+    const match = FILTER_TOKEN_PATTERN.exec(word);
+    return !(match && match[1].toLowerCase() === key && normalizeFilterToken(key, match[2]) !== null);
+  }).join(' ');
+}
+
+/** Replaces the `key` token in the search text (or appends it), e.g. from "Filter by host". */
+function setFilterToken(text, key, value) {
+  const rest = removeFilterToken(text, key);
+  return [rest, `${key}:${value}`].filter(Boolean).join(' ');
+}
+
+/** Filters for /api/requests: search tokens win over the toolbar's method, status and Failed controls. */
+function activeRequestFilters() {
+  const parsed = parseFilterQuery(getState('requestSearchValue'));
+  return {
+    method: parsed.method || getState('requestMethodFilterValue'),
+    statusCode: parsed.status || getState('requestStatusCodeFilterValue'),
+    host: parsed.host,
+    failed: parsed.failed === null ? Boolean(getState('requestFailedOnly')) : parsed.failed,
+    q: parsed.q
+  };
+}
+
+function buildRequestQueryParams({ routeId, limit, cursor, method, statusCode, host, q, range, failed } = {}) {
   const params = new URLSearchParams();
   if (limit) params.set('limit', String(limit));
   if (routeId) params.set('routeId', routeId);
   if (cursor) params.set('cursor', cursor);
   if (method) params.set('method', method);
   if (statusCode) params.set('statusCode', statusCode);
+  if (host) params.set('host', host);
   const query = String(q || '').trim();
   if (query) params.set('q', query);
   if (range?.from) params.set('from', range.from);
   if (range?.to) params.set('to', range.to);
+  if (failed) params.set('failed', 'true');
   return params;
 }
 
@@ -298,7 +392,8 @@ function resetRequestFilterState() {
   patchState({
     requestSearchValue: '',
     requestMethodFilterValue: '',
-    requestStatusCodeFilterValue: ''
+    requestStatusCodeFilterValue: '',
+    requestFailedOnly: false
   });
   setRequestTimeRange({ preset: 'all' });
 }
@@ -335,18 +430,22 @@ function buildToolbarDateTimeField(id, labelText, value, titleText) {
 function buildRequestToolbar(searchVal, hasActiveFilters) {
   const toolbar = document.createElement('div');
   toolbar.className = 'request-toolbar';
+  toolbar.appendChild(buildRouteScopeField());
 
   const searchInput = document.createElement('input');
   searchInput.id = 'request-search';
   searchInput.type = 'search';
   searchInput.value = searchVal || '';
-  searchInput.placeholder = 'Filter path, host, header, or client';
+  // Short enough to stay readable when the toolbar wraps; the title carries the full syntax.
+  searchInput.placeholder = 'Filter, e.g. status:5xx';
+  searchInput.title = 'Free text matches the path or target host. Tokens: method:POST, status:404 or status:5xx, host:api, failed:true.';
   searchInput.setAttribute('aria-label', 'Filter requests');
   toolbar.appendChild(searchInput);
 
   toolbar.append(
     buildToolbarSelectField('request-method-filter', 'Method', renderMethodOptions(), 'Filter by HTTP method'),
     buildToolbarSelectField('request-status-code-filter', 'Status', renderStatusCodeOptions(), 'Filter by response status'),
+    ...buildFailedFilterToggle(),
     buildToolbarSelectField('request-time-range', 'Time', renderTimeRangeOptions(), 'Filter by request start time')
   );
   const timeRange = normalizeTimeRange(getState('requestTimeRange'));
@@ -356,11 +455,6 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
       buildToolbarDateTimeField('request-time-to', 'To', toLocalInputValue(timeRange.to), 'Requests started at or before')
     );
   }
-  toolbar.append(
-    buildToolbarSelectField('request-page-size', 'Rows', renderPageSizeOptions(), 'Requests per page'),
-    buildToolbarSelectField('request-density', 'Density', renderDensityOptions(), 'Table row density')
-  );
-
   if (hasActiveFilters) {
     const clearBtn = document.createElement('button');
     clearBtn.type = 'button';
@@ -372,22 +466,122 @@ function buildRequestToolbar(searchVal, hasActiveFilters) {
   if ((getState('compareSelection') || []).length) {
     toolbar.appendChild(buildCompareButton());
   }
-  if (requestRowsForActiveRoute().length) {
-    const exportBtn = document.createElement('button');
-    exportBtn.type = 'button';
-    exportBtn.className = 'utility';
-    exportBtn.dataset.action = 'export-filtered-har';
-    exportBtn.title = 'Export every request that matches the current filters, across all pages';
-    setButtonContent(exportBtn, 'Export filtered as HAR', 'download');
-    toolbar.appendChild(exportBtn);
-  }
+  toolbar.appendChild(buildTableOptionsMenu());
+  const chips = buildFilterChips(searchVal);
+  if (chips) toolbar.appendChild(chips);
   return toolbar;
 }
 
+const FILTER_CHIP_LABELS = { method: 'Method', status: 'Status', host: 'Host', failed: 'Failed' };
+
+/** One removable chip per filter token in the search text, under the toolbar. */
+function buildFilterChips(searchText = getState('requestSearchValue')) {
+  const { tokens } = parseFilterQuery(searchText);
+  if (!tokens.length) return null;
+  const list = document.createElement('ul');
+  list.className = 'filter-chips';
+  list.setAttribute('aria-label', 'Filters from the search');
+  for (const token of tokens) {
+    const item = document.createElement('li');
+    item.className = 'filter-chip';
+    item.dataset.filterKey = token.key;
+    const label = document.createElement('span');
+    label.className = 'filter-chip-label';
+    label.textContent = `${FILTER_CHIP_LABELS[token.key]}: ${token.value === true ? 'yes' : token.value === false ? 'no' : token.value}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'filter-chip-remove';
+    remove.dataset.action = 'remove-filter-chip';
+    remove.dataset.filterKey = token.key;
+    remove.setAttribute('aria-label', `Remove ${FILTER_CHIP_LABELS[token.key].toLowerCase()} filter`);
+    remove.textContent = '\u00d7';
+    item.append(label, remove);
+    list.appendChild(item);
+  }
+  return list;
+}
+
+/** Drops a chip's token from the search text and reloads the list with what is left. */
+async function removeFilterChip(key) {
+  const text = removeFilterToken(getState('requestSearchValue'), key);
+  setState('requestSearchValue', text);
+  const input = document.getElementById('request-search');
+  if (input) input.value = text;
+  await reloadRequestList();
+}
+
+/**
+ * "Failed" quick filter: connections that failed (TLS, connect, target or client error) and never
+ * got a response. Shown once the scope has any, or while it is on, with the count from the facets.
+ */
+function buildFailedFilterToggle() {
+  const active = Boolean(getState('requestFailedOnly'));
+  const failedCount = Number((getState('requestFacets') || {}).failedCount || 0);
+  if (!active && failedCount === 0) return [];
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'request-failed-filter';
+  button.className = `utility failed-filter-toggle${active ? ' is-on' : ''}`;
+  button.dataset.action = 'toggle-failed-filter';
+  button.setAttribute('aria-pressed', String(active));
+  button.title = 'Show only connections that failed before getting a response';
+  const label = document.createElement('span');
+  label.className = 'failed-filter-label';
+  label.textContent = 'Failed';
+  const count = document.createElement('span');
+  count.className = 'failed-filter-count';
+  count.textContent = String(failedCount);
+  button.append(label, count);
+  return [button];
+}
+
+async function toggleFailedFilter() {
+  setState('requestFailedOnly', !getState('requestFailedOnly'));
+  const activeRoute = getState('activeRoute');
+  const searchAllRoutes = getState('searchAllRoutes');
+  if (!activeRoute && !searchAllRoutes) return;
+  await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
+  renderRequestTable();
+  document.getElementById('request-failed-filter')?.focus();
+}
+
+/** Settings people change rarely live behind one button, so the filter bar stays on one line. */
+function buildTableOptionsMenu() {
+  const menu = document.createElement('details');
+  menu.className = 'payload-actions-menu table-options-menu';
+  if (getState('tableOptionsOpen')) {
+    menu.open = true;
+    menu.setAttribute('open', '');
+  }
+
+  const summary = document.createElement('summary');
+  summary.className = 'utility payload-actions-menu-trigger table-options-trigger';
+  setButtonContent(summary, 'Table options', 'settings');
+
+  const panel = document.createElement('div');
+  panel.className = 'payload-actions-menu-items table-options-panel';
+  panel.append(
+    buildToolbarSelectField('request-page-size', 'Rows', renderPageSizeOptions(), 'Requests per page'),
+    buildToolbarSelectField('request-density', 'Density', renderDensityOptions(), 'Table row density')
+  );
+  if (requestRowsForActiveRoute().length) {
+    const exportBtn = document.createElement('button');
+    exportBtn.type = 'button';
+    exportBtn.className = 'payload-menu-item';
+    exportBtn.dataset.action = 'export-filtered-har';
+    exportBtn.title = 'Export every request that matches the current filters, across all pages';
+    setButtonContent(exportBtn, 'Export filtered as HAR', 'download');
+    panel.appendChild(exportBtn);
+  }
+  menu.append(summary, panel);
+  return menu;
+}
+
 const REQUEST_TABLE_CONTROL_IDS = new Set([
-  'request-search-all-routes',
+  'request-route-scope',
   'request-method-filter',
   'request-status-code-filter',
+  'request-failed-filter',
   'request-time-range',
   'request-time-from',
   'request-time-to',
@@ -464,9 +658,8 @@ function renderRequestTable() {
   const searchVal = getState('requestSearchValue');
   const methodVal = getState('requestMethodFilterValue');
   const statusVal = getState('requestStatusCodeFilterValue');
-  const hasActiveFilters = Boolean(searchVal || methodVal || statusVal || isTimeRangeActive());
+  const hasActiveFilters = Boolean(searchVal || methodVal || statusVal || getState('requestFailedOnly') || isTimeRangeActive());
   const searchAllRoutes = getState('searchAllRoutes');
-  const toggleRow = buildAllRoutesToggleRow(searchAllRoutes);
   const focusSnapshot = captureRequestTableFocus();
 
   if (!requestRows.length) {
@@ -491,12 +684,12 @@ function renderRequestTable() {
           hasActiveFilters ? undefined : clearBtn
         )
       );
-      container.replaceChildren(toggleRow, card);
+      container.replaceChildren(buildLiveCaptureSlot(), card);
       restoreRequestTableFocus(focusSnapshot);
       return;
     }
     let emptyContent;
-    if (!searchAllRoutes && !getState('activeRoute')) {
+    if (!hasAnyRoute() || (!searchAllRoutes && !getState('activeRoute'))) {
       const addRouteBtn = document.createElement('button');
       addRouteBtn.type = 'button';
       addRouteBtn.className = 'primary';
@@ -532,14 +725,14 @@ function renderRequestTable() {
         newRequestBtn
       );
     }
-    container.replaceChildren(toggleRow, emptyContent);
+    container.replaceChildren(buildRouteScopeRow(), buildLiveCaptureSlot(), emptyContent);
     return;
   }
   const card = document.createElement('section');
   card.className = 'table-card';
   card.appendChild(buildRequestToolbar(searchVal, hasActiveFilters));
   card.appendChild(renderRequestTableContent(requestRows, searchAllRoutes));
-  container.replaceChildren(toggleRow, card);
+  container.replaceChildren(buildLiveCaptureSlot(), card);
   restoreRequestTableFocus(focusSnapshot);
 }
 
@@ -580,7 +773,7 @@ function renderRequestTableContent(requestRows, showRoute = false) {
   const hasPrev = cursorStack.length > 0;
   const facets = getState('requestFacets') || {};
   const totalRequests = facets.totalRequests != null ? Number(facets.totalRequests) : null;
-  const pageSize = getState('requestPageSize') || 10;
+  const pageSize = getState('requestPageSize') || 50;
   const rangeStart = cursorStack.length * pageSize + 1;
   const rangeEnd = rangeStart + requestRows.length - 1;
   const activeSession = getState('activeSession');
@@ -591,7 +784,8 @@ function renderRequestTableContent(requestRows, showRoute = false) {
   scroller.appendChild(buildRequestTableElement(requestRows, activeSession, activeExchangeIndex, showRoute, {
     sortKey: getState('requestSortKey'),
     sortDirection: getState('requestSortDirection'),
-    density: getState('tableDensity')
+    density: getState('tableDensity'),
+    newRowKeys: takeNewRequestRowKeys(requestRows, currentRequestListScopeKey())
   }));
   fragment.appendChild(scroller);
   fragment.appendChild(buildRequestTableFooter(rangeStart, rangeEnd, totalRequests, hasPrev, hasMore));
@@ -611,7 +805,7 @@ function renderMethodOptions() {
 }
 
 function renderDensityOptions() {
-  const current = getState('tableDensity') === 'compact' ? 'compact' : 'comfortable';
+  const current = getState('tableDensity') === 'comfortable' ? 'comfortable' : 'compact';
   return [
     { value: 'comfortable', label: 'Comfortable', selected: current === 'comfortable' },
     { value: 'compact', label: 'Compact', selected: current === 'compact' }
@@ -641,11 +835,12 @@ function initializeTableDensity() {
   } catch (_) {
     stored = null;
   }
-  setState('tableDensity', stored === 'compact' ? 'compact' : 'comfortable');
+  // Compact is the default: the list is for scanning traffic. Comfortable stays a saved choice.
+  setState('tableDensity', stored === 'comfortable' ? 'comfortable' : 'compact');
 }
 
 function setTableDensity(density) {
-  const next = density === 'compact' ? 'compact' : 'comfortable';
+  const next = density === 'comfortable' ? 'comfortable' : 'compact';
   setState('tableDensity', next);
   try {
     localStorage.setItem(TABLE_DENSITY_STORAGE_KEY, next);
@@ -656,7 +851,7 @@ function setTableDensity(density) {
 }
 
 function renderPageSizeOptions() {
-  const current = getState('requestPageSize') || 10;
+  const current = getState('requestPageSize') || 50;
   return [10, 25, 50, 100].map(n => ({ value: String(n), label: `${n} / page`, selected: n === current }));
 }
 
@@ -664,7 +859,7 @@ function renderStatusCodeOptions() {
   const requestStatusCodeFilterValue = getState('requestStatusCodeFilterValue');
   const facets = getState('requestFacets') || {};
   const codes = facets.statusCodes || [];
-  return [{ value: '', label: 'All responses', selected: requestStatusCodeFilterValue === '' }]
+  return [{ value: '', label: 'All statuses', selected: requestStatusCodeFilterValue === '' }]
     .concat(codes.map(code => ({
       value: code,
       label: code,
@@ -680,6 +875,11 @@ async function resetRequestPageAndRender() {
     requestStatusCodeFilterValue: document.getElementById('request-status-code-filter')?.value ?? getState('requestStatusCodeFilterValue'),
     requestPageSize: pageSizeEl ? Number(pageSizeEl.value) : getState('requestPageSize')
   });
+  await reloadRequestList();
+}
+
+/** Reloads the first page with the filters already in state; the toolbar re-renders from that state. */
+async function reloadRequestList() {
   const activeRoute = getState('activeRoute');
   const searchAllRoutes = getState('searchAllRoutes');
   if (!activeRoute && !searchAllRoutes) return;
@@ -799,6 +999,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
   const sortKey = viewOptions.sortKey || null;
   const sortDirection = viewOptions.sortDirection === 'asc' ? 'asc' : 'desc';
   const density = viewOptions.density === 'compact' ? 'compact' : 'comfortable';
+  const newRowKeys = viewOptions.newRowKeys && typeof viewOptions.newRowKeys.has === 'function'
+    ? viewOptions.newRowKeys
+    : new Set();
 
   const table = document.createElement('table');
   table.className = 'request-table' + (density === 'compact' ? ' request-table-compact' : '');
@@ -810,7 +1013,9 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     ? REQUEST_TABLE_COLUMNS
     : REQUEST_TABLE_COLUMNS.filter(column => column[0] !== 'route');
   for (const [key, label] of columns) {
-    headerRow.appendChild(buildRequestSortHeader(key, label, sortKey, sortDirection));
+    const th = buildRequestSortHeader(key, label, sortKey, sortDirection);
+    th.dataset.column = key;
+    headerRow.appendChild(th);
   }
   thead.appendChild(headerRow);
 
@@ -820,6 +1025,7 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     request.sessionId === activeSession && Number(request.exchangeIndex || 0) === activeExchangeIndex
   );
   const tabbableIndex = activeRowIndex >= 0 ? activeRowIndex : 0;
+  const latencyStats = computeLatencyPageStats(sortedRequests);
 
   for (let i = 0; i < sortedRequests.length; i += 1) {
     const request = sortedRequests[i];
@@ -827,7 +1033,8 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     const exchangeIndex = Number(request.exchangeIndex || 0);
     const isActive = request.sessionId === activeSession && exchangeIndex === activeExchangeIndex;
     const isCompared = isInCompareSelection(request.sessionId, exchangeIndex);
-    row.className = `session-entry${isActive ? ' active' : ''}${isCompared ? ' compare-selected' : ''}`;
+    const isNew = newRowKeys.has(`${request.sessionId}:${exchangeIndex}`);
+    row.className = `session-entry${isActive ? ' active' : ''}${isCompared ? ' compare-selected' : ''}${isNew ? ' is-new' : ''}`;
     row.dataset.action = 'select-session';
     row.dataset.sessionId = request.sessionId;
     row.dataset.exchangeIndex = String(exchangeIndex);
@@ -846,10 +1053,14 @@ function buildRequestTableElement(pageItems, activeSession, activeExchangeIndex,
     row.appendChild(buildMethodCell(request.requestMethod || ''));
     row.appendChild(buildPathCell(request));
     row.appendChild(buildStatusCell(request));
-    row.appendChild(buildDurationCell(request.durationMs, request.heldMs));
+    row.appendChild(buildDurationCell(request.durationMs, request.heldMs, latencyTone(request, latencyStats)));
     row.appendChild(buildBytesCell(request.responseSizeBytes));
     row.appendChild(buildTextCell(request.clientAddress || '', 'mono'));
-    row.appendChild(buildTextCell(formatTime(request.startedAt)));
+    row.appendChild(buildStartedCell(request.startedAt));
+    // Column markers let the stylesheet drop low-value columns when the list pane is narrow.
+    columns.forEach(([key], index) => {
+      if (row.children[index]) row.children[index].dataset.column = key;
+    });
     tbody.appendChild(row);
   }
 
@@ -935,6 +1146,15 @@ function buildPathCell(session) {
   return cell;
 }
 
+/** Badge copy for `failureReason` on request rows (see the backend FailureReason enum). */
+const FAILURE_REASON_LABELS = {
+  TLS_INBOUND: { label: 'TLS failed', description: 'The TLS handshake with the client failed.' },
+  TLS_OUTBOUND: { label: 'TLS failed', description: 'The TLS handshake with the target failed.' },
+  CONNECT: { label: 'Connect failed', description: 'The proxy could not connect to the target.' },
+  TARGET_ERROR: { label: 'Target error', description: 'The connection to the target failed before a response arrived.' },
+  CLIENT_ERROR: { label: 'Client error', description: 'The client connection failed before a response arrived.' }
+};
+
 function buildStatusCell(request) {
   const cell = document.createElement('td');
   const value = String(request.responseStatusCode ?? '');
@@ -944,6 +1164,11 @@ function buildStatusCell(request) {
     const cls = first === '2' ? 'status-2xx' : first === '3' ? 'status-3xx' : first === '4' ? 'status-4xx' : first === '5' ? 'status-5xx' : 'status-other';
     badge.className = `status-badge ${cls}`;
     badge.textContent = value;
+  } else if (FAILURE_REASON_LABELS[request.failureReason]) {
+    const failure = FAILURE_REASON_LABELS[request.failureReason];
+    badge.className = 'status-badge status-failed';
+    badge.textContent = failure.label;
+    badge.title = failure.description;
   } else if (request.live) {
     badge.className = 'status-badge status-pending';
     badge.textContent = 'Pending';
@@ -975,7 +1200,18 @@ function buildStatusCell(request) {
   return cell;
 }
 
-function buildDurationCell(ms, heldMs = null) {
+/** Absolute time reads as a timeline; the relative age stays one hover away. */
+function buildStartedCell(startedAt) {
+  const cell = document.createElement('td');
+  cell.className = 'started-cell';
+  cell.textContent = formatClockTime(startedAt);
+  const relative = formatTime(startedAt);
+  if (relative) cell.title = relative;
+  return cell;
+}
+
+/** `tone` comes from latencyTone (page outliers); without it the fixed thresholds apply. */
+function buildDurationCell(ms, heldMs = null, tone = undefined) {
   const cell = document.createElement('td');
   const value = Number(ms);
   const span = document.createElement('span');
@@ -983,7 +1219,7 @@ function buildDurationCell(ms, heldMs = null) {
     span.className = 'muted';
     span.textContent = '—';
   } else {
-    span.className = latencyClass(value);
+    span.className = tone === undefined ? latencyClass(value) : (LATENCY_TONE_CLASS[tone] || 'muted');
     span.textContent = formatDurationText(value);
   }
   cell.appendChild(span);
@@ -1060,9 +1296,14 @@ async function selectRequestRowAndKeepFocus(row) {
   }
 }
 
+/**
+ * With All routes in scope, a row from any route opens in place: the route becomes the context for
+ * route actions without narrowing the list. With one route in scope, rows only come from that route.
+ */
 async function selectSessionRow(sessionId, exchangeIndex, routeId) {
-  if (routeId && (getState('searchAllRoutes') || routeId !== getState('activeRoute'))) {
-    setState('searchAllRoutes', false);
+  if (routeId && getState('searchAllRoutes')) {
+    setState('activeRoute', routeId);
+  } else if (routeId && routeId !== getState('activeRoute')) {
     await selectRoute(routeId);
   }
   await selectSession(sessionId, exchangeIndex);

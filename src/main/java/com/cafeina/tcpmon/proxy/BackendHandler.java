@@ -3,20 +3,21 @@ package com.cafeina.tcpmon.proxy;
 import com.cafeina.tcpmon.Direction;
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.session.ConnectionTiming;
 import com.cafeina.tcpmon.session.PendingPayload;
 import com.cafeina.tcpmon.session.SessionStore;
+import com.cafeina.tcpmon.tls.TlsContextFactory;
+import com.cafeina.tcpmon.tls.TlsHandshakeDetails;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.channel.Channel;
 import io.netty.channel.ChannelHandlerContext;
 import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.SslHandshakeCompletionEvent;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.net.ssl.SSLPeerUnverifiedException;
-import java.security.cert.Certificate;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -29,6 +30,7 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
     private final SessionStore sessionStore;
     private final ProxyMetrics metrics;
     private final WebSocketCapture webSocket;
+    private long channelActiveNanos;
 
     BackendHandler(Channel inboundChannel, String sessionId, ProxyConfig config, RouteConfig route, SessionStore sessionStore,
                    ProxyMetrics metrics, WebSocketCapture webSocket) {
@@ -39,6 +41,12 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
         this.config = config;
         this.route = route;
         this.sessionStore = sessionStore;
+    }
+
+    @Override
+    public void channelActive(ChannelHandlerContext context) throws Exception {
+        channelActiveNanos = System.nanoTime();
+        super.channelActive(context);
     }
 
     @Override
@@ -126,29 +134,22 @@ final class BackendHandler extends ChannelInboundHandlerAdapter {
     @Override
     public void userEventTriggered(ChannelHandlerContext context, Object event) throws Exception {
         if (event instanceof SslHandshakeCompletionEvent handshakeEvent) {
+            SslHandler sslHandler = (SslHandler) context.pipeline().get("ssl");
+            // The client handler was created with the SNI host as its peer host (TlsContextFactory.newClientHandler).
+            String sniHost = sslHandler.engine().getPeerHost();
+            Long handshakeMs = FrontendHandler.elapsedMillisSince(channelActiveNanos);
+            if (handshakeMs != null) {
+                sessionStore.recordConnectionTimingAsync(sessionId, ConnectionTiming.tlsHandshake(handshakeMs));
+            }
             if (handshakeEvent.isSuccess()) {
-                sessionStore.recordTlsAsync(sessionId, false, sslDetails(context.channel(), handshakeEvent));
+                sessionStore.recordTlsAsync(sessionId, false, TlsHandshakeDetails.succeeded(
+                        sslHandler, sniHost, handshakeMs, TlsContextFactory.verifiesPeer(route.target())));
                 log.debug("Outbound TLS handshake succeeded sessionId={}", sessionId);
             } else {
-                sessionStore.recordLifecycleAsync(sessionId, "TLS_OUTBOUND_FAILED", Map.of("error", handshakeEvent.cause().toString()));
+                sessionStore.recordTlsAsync(sessionId, false, TlsHandshakeDetails.failed(sniHost, handshakeMs, handshakeEvent.cause()));
                 log.warn("Outbound TLS handshake failed sessionId={} error={}", sessionId, handshakeEvent.cause().toString());
             }
         }
         super.userEventTriggered(context, event);
-    }
-
-    private static Map<String, Object> sslDetails(Channel channel, SslHandshakeCompletionEvent event) {
-        Map<String, Object> details = new LinkedHashMap<>();
-        var session = ((io.netty.handler.ssl.SslHandler) channel.pipeline().get("ssl")).engine().getSession();
-        details.put("protocol", session.getProtocol());
-        details.put("cipherSuite", session.getCipherSuite());
-        try {
-            Certificate[] peerCertificates = session.getPeerCertificates();
-            details.put("peerCertificates", peerCertificates.length);
-        } catch (SSLPeerUnverifiedException ignored) {
-            details.put("peerCertificates", 0);
-        }
-        details.put("handshake", event.toString());
-        return details;
     }
 }

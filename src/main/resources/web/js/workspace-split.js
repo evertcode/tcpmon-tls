@@ -1,9 +1,12 @@
-// Resizable split between the request list (top) and the exchange detail (bottom).
-const SPLIT_RATIO_STORAGE_KEY = 'tcpmon-split-ratio';
-const SPLIT_RATIO_DEFAULT = 0.5;
+// Resizable split between the request list (left) and the exchange inspector (right).
+// At 1180px and below there is no room for both, so the inspector becomes a drawer over the list.
+const SPLIT_RATIO_STORAGE_KEY = 'tcpmon-split-ratio-h';
+// The list is the main pane, so it starts wider than the inspector.
+const SPLIT_RATIO_DEFAULT = 0.6;
 const SPLIT_RATIO_MIN = 0.3;
 const SPLIT_RATIO_MAX = 0.7;
 const SPLIT_RATIO_KEYBOARD_STEP = 0.05;
+const INSPECTOR_DRAWER_QUERY = '(max-width: 1180px)';
 
 function clampSplitRatio(value) {
   const ratio = Number(value);
@@ -13,37 +16,26 @@ function clampSplitRatio(value) {
   return Math.round(Math.min(SPLIT_RATIO_MAX, Math.max(SPLIT_RATIO_MIN, ratio)) * 100) / 100;
 }
 
-/** Returns null until the user drags the splitter, so the list can fit its rows by default. */
+/** The list width the user last chose, or the default half when they never dragged. */
 function getStoredSplitRatio() {
   try {
     const stored = localStorage.getItem(SPLIT_RATIO_STORAGE_KEY);
-    return stored === null || stored === undefined || stored === '' ? null : clampSplitRatio(stored);
+    return stored === null || stored === undefined || stored === '' ? SPLIT_RATIO_DEFAULT : clampSplitRatio(stored);
   } catch (error) {
-    return null;
+    return SPLIT_RATIO_DEFAULT;
   }
 }
 
-/**
- * A null ratio means auto mode: the list pane takes the height of its rows, up to half the
- * workspace, and the detail gets the rest. A number fixes the split and leaves auto mode.
- */
 function applySplitRatio(value, persist = true) {
   const workspace = document.getElementById('route-workspace');
   const splitter = document.getElementById('workspace-splitter');
-  if (value === null || value === undefined) {
-    if (workspace) workspace.classList.add('split-auto');
-    if (splitter) splitter.setAttribute('aria-valuetext', 'Fit to the request list');
-    return null;
-  }
   const ratio = clampSplitRatio(value);
   if (workspace) {
-    workspace.classList.remove('split-auto');
     workspace.style.setProperty('--split-list', `${ratio}fr`);
     workspace.style.setProperty('--split-detail', `${(1 - ratio).toFixed(4)}fr`);
   }
   if (splitter) {
     splitter.setAttribute('aria-valuenow', String(Math.round(ratio * 100)));
-    if (typeof splitter.removeAttribute === 'function') splitter.removeAttribute('aria-valuetext');
   }
   if (persist) {
     try {
@@ -55,11 +47,15 @@ function applySplitRatio(value, persist = true) {
   return ratio;
 }
 
-function measuredSplitRatio(workspace) {
-  const list = document.getElementById('request-table');
-  const bounds = workspace.getBoundingClientRect();
-  if (!list || !bounds.height) return SPLIT_RATIO_DEFAULT;
-  return clampSplitRatio(list.getBoundingClientRect().height / bounds.height);
+/** Arrow keys move the vertical divider the way the pointer does: left narrows the list. */
+function nextSplitRatioForKey(ratio, key) {
+  const steps = {
+    ArrowLeft: ratio - SPLIT_RATIO_KEYBOARD_STEP,
+    ArrowRight: ratio + SPLIT_RATIO_KEYBOARD_STEP,
+    Home: SPLIT_RATIO_MIN,
+    End: SPLIT_RATIO_MAX
+  };
+  return key in steps ? clampSplitRatio(steps[key]) : null;
 }
 
 function initWorkspaceSplitter() {
@@ -76,8 +72,8 @@ function initWorkspaceSplitter() {
   splitter.addEventListener('pointermove', event => {
     if (!splitter.hasPointerCapture(event.pointerId)) return;
     const bounds = workspace.getBoundingClientRect();
-    if (!bounds.height) return;
-    ratio = applySplitRatio((event.clientY - bounds.top) / bounds.height, false);
+    if (!bounds.width) return;
+    ratio = applySplitRatio((event.clientX - bounds.left) / bounds.width, false);
   });
   const finishDrag = event => {
     if (!splitter.hasPointerCapture(event.pointerId)) return;
@@ -89,15 +85,49 @@ function initWorkspaceSplitter() {
   splitter.addEventListener('pointercancel', finishDrag);
 
   splitter.addEventListener('keydown', event => {
-    if (ratio === null) ratio = measuredSplitRatio(workspace);
-    const steps = {
-      ArrowUp: ratio - SPLIT_RATIO_KEYBOARD_STEP,
-      ArrowDown: ratio + SPLIT_RATIO_KEYBOARD_STEP,
-      Home: SPLIT_RATIO_MIN,
-      End: SPLIT_RATIO_MAX
-    };
-    if (!(event.key in steps)) return;
+    const next = nextSplitRatioForKey(ratio, event.key);
+    if (next === null) return;
     event.preventDefault();
-    ratio = applySplitRatio(steps[event.key]);
+    ratio = applySplitRatio(next);
   });
+}
+
+function isInspectorDrawerMode() {
+  return typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia(INSPECTOR_DRAWER_QUERY).matches;
+}
+
+function isInspectorDrawerOpen() {
+  const workspace = document.getElementById('route-workspace');
+  return Boolean(workspace && workspace.classList.contains('inspector-open'));
+}
+
+/** Opens the inspector over the list on narrow screens; on wide screens it is always visible. */
+function openInspectorDrawer() {
+  if (!isInspectorDrawerMode()) return false;
+  const workspace = document.getElementById('route-workspace');
+  if (!workspace) return false;
+  // The drawer lives inside the layout's stacking context, so it starts below the sticky topbar.
+  const topbar = document.querySelector('.topbar');
+  const detail = document.getElementById('workspace-detail');
+  if (topbar && detail && detail.style && typeof detail.style.setProperty === 'function') {
+    detail.style.setProperty('--drawer-top', `${Math.max(0, Math.round(topbar.getBoundingClientRect().bottom))}px`);
+  }
+  workspace.classList.add('inspector-open');
+  document.getElementById('inspector-close-btn')?.focus();
+  return true;
+}
+
+/** Closes the drawer and puts focus back on the row whose exchange it was showing. */
+function closeInspectorDrawer() {
+  const workspace = document.getElementById('route-workspace');
+  if (!workspace || !workspace.classList.contains('inspector-open')) return false;
+  workspace.classList.remove('inspector-open');
+  const row = document.querySelector('tr.session-entry.active') || document.querySelector('tr.session-entry');
+  if (row) {
+    if (typeof updateRequestTableRovingTabIndex === 'function') updateRequestTableRovingTabIndex(row);
+    row.focus();
+  }
+  return true;
 }

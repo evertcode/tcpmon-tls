@@ -27,6 +27,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -1114,6 +1115,99 @@ class ControlPlaneServerTest {
     }
 
     @Test
+    void deleteSessionsReturnsDeletedCount(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String first = closedSession(store, "route-a");
+            String second = closedSession(store, "route-a");
+            String other = closedSession(store, "route-b");
+
+            java.net.http.HttpResponse<String> scoped = api.delete("/api/sessions?routeId=route-a");
+            assertEquals(200, scoped.statusCode());
+            var body = JsonSupport.objectMapper().readTree(scoped.body());
+            assertEquals(2, body.path("deletedCount").asInt());
+            assertEquals(0, body.path("keptCount").asInt());
+            assertEquals("route-a", body.path("routeId").asText());
+            assertNull(store.sessionDetails(first));
+            assertNull(store.sessionDetails(second));
+            assertNotNull(store.sessionDetails(other));
+
+            java.net.http.HttpResponse<String> all = api.delete("/api/sessions");
+            assertEquals(200, all.statusCode());
+            assertEquals(1, JsonSupport.objectMapper().readTree(all.body()).path("deletedCount").asInt());
+            assertNull(store.sessionDetails(other));
+        });
+    }
+
+    @Test
+    void deleteSessionsRequiresAuthWhenTokenConfigured(@TempDir Path tempDir) throws Exception {
+        withAuthenticatedControlPlane(tempDir, (client, base) -> {
+            java.net.http.HttpResponse<String> anonymous = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/sessions")).DELETE().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(401, anonymous.statusCode());
+
+            java.net.http.HttpResponse<String> authorized = client.send(
+                    java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + "/api/sessions"))
+                            .header("Authorization", "Bearer secret-token")
+                            .DELETE().build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertEquals(200, authorized.statusCode());
+            assertEquals(0, JsonSupport.objectMapper().readTree(authorized.body()).path("deletedCount").asInt());
+        });
+    }
+
+    private static String closedSession(SessionStore store, String routeId) {
+        String sessionId = store.openSession(routeId, "client", "listener", "target");
+        store.recordPayload(sessionId, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET,
+                "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), null, Map.of());
+        store.closeSession(sessionId, "CLOSED");
+        return sessionId;
+    }
+
+    @Test
+    void requestsEndpointAcceptsFailedFilter(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            closedSession(store, "route-a");
+            String failed = store.openSession("route-a", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.closeSession(failed, "CLOSED");
+
+            var all = JsonSupport.objectMapper().readTree(api.get("/api/requests?routeId=route-a").body());
+            assertEquals(2, all.path("requests").size());
+
+            java.net.http.HttpResponse<String> response = api.get("/api/requests?routeId=route-a&failed=true");
+            assertEquals(200, response.statusCode());
+            var rows = JsonSupport.objectMapper().readTree(response.body()).path("requests");
+            assertEquals(1, rows.size());
+            assertEquals(failed, rows.get(0).path("sessionId").asText());
+            assertEquals("CONNECT", rows.get(0).path("failureReason").asText());
+            assertTrue(rows.get(0).path("exchangeIndex").isNull());
+
+            var facets = JsonSupport.objectMapper().readTree(api.get("/api/request-facets?routeId=route-a").body());
+            assertEquals(1, facets.path("failedCount").asInt());
+        });
+    }
+
+    @Test
+    void requestsEndpointAcceptsHostAndStatusClass(@TempDir Path tempDir) throws Exception {
+        withControlPlane(tempDir, (api, registry, store) -> {
+            String matching = store.openSession("route-a", "client", "listener", "payments.internal:443");
+            store.recordPayload(matching, com.cafeina.tcpmon.Direction.CLIENT_TO_TARGET,
+                    "GET /charge HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), null, Map.of());
+            store.recordPayload(matching, com.cafeina.tcpmon.Direction.TARGET_TO_CLIENT,
+                    "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".getBytes(java.nio.charset.StandardCharsets.ISO_8859_1), null, Map.of());
+            store.closeSession(matching, "CLOSED");
+            closedSession(store, "route-a");
+
+            java.net.http.HttpResponse<String> response = api.get("/api/requests?routeId=route-a&host=payments&statusCode=5xx");
+            assertEquals(200, response.statusCode());
+            var rows = JsonSupport.objectMapper().readTree(response.body()).path("requests");
+            assertEquals(1, rows.size());
+            assertEquals(matching, rows.get(0).path("sessionId").asText());
+        });
+    }
+
+    @Test
     void togglesRouteInterceptWithoutRebind(@TempDir Path tempDir) throws Exception {
         // The proxy is null: any attempt to unbind or rebind the listener would fail the request.
         withControlPlane(tempDir, (api, registry, store) -> {
@@ -1259,6 +1353,8 @@ class ControlPlaneServerTest {
         java.net.http.HttpResponse<String> put(String path, String body) throws Exception;
 
         java.net.http.HttpResponse<String> post(String path, String body) throws Exception;
+
+        java.net.http.HttpResponse<String> delete(String path) throws Exception;
     }
 
     private interface ControlPlaneScenario {
@@ -1307,6 +1403,13 @@ class ControlPlaneServerTest {
                         return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))
                                         .header("Content-Type", "application/json")
                                         .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body)).build(),
+                                java.net.http.HttpResponse.BodyHandlers.ofString());
+                    }
+
+                    @Override
+                    public java.net.http.HttpResponse<String> delete(String path) throws Exception {
+                        return client.send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(base + path))
+                                        .DELETE().build(),
                                 java.net.http.HttpResponse.BodyHandlers.ofString());
                     }
                 };

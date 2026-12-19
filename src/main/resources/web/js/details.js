@@ -144,68 +144,130 @@ function buildPayloadsLayoutBar(activeLayout = 'split') {
   return bar;
 }
 
+const INSPECTOR_TAB_STORAGE_KEY = 'tcpmon-inspector-tab';
+const INSPECTOR_TABS = [
+  ['headers', 'Headers'],
+  ['body', 'Body'],
+  ['timing', 'Timing'],
+  ['tls', 'TLS'],
+  ['frames', 'Frames']
+];
+
+function initializeInspectorTab() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(INSPECTOR_TAB_STORAGE_KEY);
+  } catch (_) {
+    stored = null;
+  }
+  setState('inspectorTab', INSPECTOR_TABS.some(([value]) => value === stored) ? stored : 'headers');
+}
+
+/** Frames only exists for sessions upgraded to WebSocket. */
+function inspectorTabsFor(data) {
+  return INSPECTOR_TABS.filter(([value]) => value !== 'frames' || Boolean(data && data.websocket));
+}
+
+/** The stored tab wins unless this session lacks it (Frames on a plain HTTP session). */
+function resolveInspectorTab(data) {
+  const stored = getState('inspectorTab');
+  return inspectorTabsFor(data).some(([value]) => value === stored) ? stored : 'headers';
+}
+
+/** Arrow keys move along the tablist and wrap; Home and End jump to the ends. */
+function nextInspectorTab(tabValues, current, key) {
+  const index = Math.max(0, tabValues.indexOf(current));
+  if (key === 'ArrowRight') return tabValues[(index + 1) % tabValues.length];
+  if (key === 'ArrowLeft') return tabValues[(index - 1 + tabValues.length) % tabValues.length];
+  if (key === 'Home') return tabValues[0];
+  if (key === 'End') return tabValues[tabValues.length - 1];
+  return null;
+}
+
+function buildInspectorTabs(data, activeTab = resolveInspectorTab(data)) {
+  const tabs = document.createElement('div');
+  tabs.className = 'inspector-tabs';
+  tabs.setAttribute('role', 'tablist');
+  tabs.setAttribute('aria-label', 'Exchange details');
+  const available = inspectorTabsFor(data);
+  for (const [value, label] of available) {
+    const tab = document.createElement('button');
+    tab.type = 'button';
+    tab.id = `inspector-tab-${value}`;
+    tab.className = `inspector-tab${value === activeTab ? ' active' : ''}`;
+    tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-selected', String(value === activeTab));
+    tab.setAttribute('aria-controls', 'inspector-tabpanel');
+    tab.tabIndex = value === activeTab ? 0 : -1;
+    tab.dataset.action = 'select-inspector-tab';
+    tab.dataset.inspectorTab = value;
+    tab.textContent = label;
+    tabs.appendChild(tab);
+  }
+  tabs.addEventListener('keydown', event => {
+    const next = nextInspectorTab(available.map(([value]) => value), resolveInspectorTab(data), event.key);
+    if (!next) return;
+    event.preventDefault();
+    selectInspectorTab(next, { focus: true });
+  });
+  return tabs;
+}
+
+function selectInspectorTab(tab, options = {}) {
+  const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : 'headers';
+  setState('inspectorTab', next);
+  try {
+    localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);
+  } catch (_) {
+    // Ignore storage errors and keep the in-memory tab.
+  }
+  const data = getState('lastLoadedSession');
+  if (!data) return;
+  const exchanges = data.exchanges || [];
+  renderPayloads(exchanges[getState('activeExchangeIndex')] || {}, data);
+  if (options.focus) {
+    document.getElementById('payloads')
+      ?.querySelector(`[data-inspector-tab="${resolveInspectorTab(data)}"]`)
+      ?.focus();
+  }
+}
+
 function renderPayloads(activeExchange, data) {
   const request = activeExchange.request || data.latestRequest;
   const response = activeExchange.response || data.latestResponse;
   const payloads = document.getElementById('payloads');
   const layout = getState('payloadLayout') === 'stacked' ? 'stacked' : 'split';
-  const children = [];
-  if (data.websocket) {
-    const tab = getState('detailTab') === 'frames' ? 'frames' : 'exchange';
-    children.push(buildDetailTabs(tab));
-    if (tab === 'frames') {
-      const panel = document.createElement('section');
-      panel.id = 'ws-frames-panel';
-      panel.className = 'ws-frames';
-      panel.setAttribute('role', 'tabpanel');
-      children.push(panel);
-      payloads.replaceChildren(...children);
-      showWebSocketFrames(data.sessionId);
-      return;
-    }
+  const tab = resolveInspectorTab(data);
+  const panel = document.createElement('section');
+  panel.id = 'inspector-tabpanel';
+  panel.className = `inspector-tabpanel inspector-tabpanel-${tab}`;
+  panel.setAttribute('role', 'tabpanel');
+  panel.setAttribute('aria-labelledby', `inspector-tab-${tab}`);
+  payloads.replaceChildren(buildInspectorTabs(data, tab), panel);
+
+  if (tab === 'frames') {
+    const frames = document.createElement('section');
+    frames.id = 'ws-frames-panel';
+    frames.className = 'ws-frames';
+    panel.appendChild(frames);
+    showWebSocketFrames(data.sessionId);
+    return;
   }
-  const tlsPanel = buildTlsPanel(data);
-  if (tlsPanel) {
-    children.push(tlsPanel);
+  if (tab === 'timing') {
+    panel.appendChild(buildTimingPanel(data));
+    return;
   }
-  children.push(buildPayloadsLayoutBar(layout));
+  if (tab === 'tls') {
+    panel.appendChild(buildTlsPanel(data) || buildPayloadEmptySection('This connection did not use TLS on either side.'));
+    return;
+  }
   const grid = document.createElement('section');
   grid.className = `payload-grid${layout === 'stacked' ? ' payload-grid-stacked' : ''}`;
   grid.append(
-    buildPayloadCard('Request', request, 'CLIENT_TO_TARGET', data),
-    buildPayloadCard('Response', response, 'TARGET_TO_CLIENT', data)
+    buildPayloadCard('Request', request, 'CLIENT_TO_TARGET', data, tab),
+    buildPayloadCard('Response', response, 'TARGET_TO_CLIENT', data, tab)
   );
-  children.push(grid);
-  payloads.replaceChildren(...children);
-}
-
-/** `Exchange` / `Frames` switch shown for sessions upgraded to WebSocket. */
-function buildDetailTabs(activeTab) {
-  const tabs = document.createElement('div');
-  tabs.className = 'segmented-control detail-tabs';
-  tabs.setAttribute('role', 'tablist');
-  tabs.setAttribute('aria-label', 'Session detail');
-  for (const [value, label] of [['exchange', 'Exchange'], ['frames', 'Frames']]) {
-    const tab = document.createElement('button');
-    tab.type = 'button';
-    tab.className = 'segmented-option';
-    tab.setAttribute('role', 'tab');
-    tab.setAttribute('aria-selected', String(value === activeTab));
-    tab.tabIndex = value === activeTab ? 0 : -1;
-    tab.dataset.action = 'select-detail-tab';
-    tab.dataset.detailTab = value;
-    tab.textContent = label;
-    tabs.appendChild(tab);
-  }
-  return tabs;
-}
-
-function selectDetailTab(tab) {
-  setState('detailTab', tab === 'frames' ? 'frames' : 'exchange');
-  const data = getState('lastLoadedSession');
-  if (!data) return;
-  const exchanges = data.exchanges || [];
-  renderPayloads(exchanges[getState('activeExchangeIndex')] || {}, data);
+  panel.append(buildPayloadsLayoutBar(layout), grid);
 }
 
 const WEBSOCKET_FRAMES_PAGE_SIZE = 500;
@@ -258,7 +320,7 @@ function selectWebSocketFrame(seq) {
 /** Live update from the `ws-frame` event: appends new frames when the Frames tab of that session is open. */
 function handleWebSocketFrameEvent(sessionId) {
   const cache = getState('webSocketFrames');
-  if (getState('activeSession') !== sessionId || getState('detailTab') !== 'frames' || cache.sessionId !== sessionId) return;
+  if (getState('activeSession') !== sessionId || getState('inspectorTab') !== 'frames' || cache.sessionId !== sessionId) return;
   if (cache.loading || cache.hasMore || getState('webSocketFramesRefreshTimer')) return;
   setState('webSocketFramesRefreshTimer', setTimeout(() => {
     setState('webSocketFramesRefreshTimer', null);
@@ -458,35 +520,164 @@ function buildWebSocketFramePreview(frame) {
   return preview;
 }
 
-function buildTlsPanel(data) {
+/** TLS tab content: negotiated protocol and cipher on each side of the proxy. */
+function hasTlsDetails(tls) {
+  return Boolean(tls && (tls.protocol || tls.cipherSuite || tls.error));
+}
+
+function buildTlsPanel(data, now = Date.now()) {
   const inbound = data.inboundTls || {};
   const outbound = data.outboundTls || {};
-  if (!inbound.protocol && !inbound.cipherSuite && !outbound.protocol && !outbound.cipherSuite) return null;
-
-  const details = document.createElement('details');
-  details.className = 'route-card tls-panel';
-
-  const summary = document.createElement('summary');
-  summary.className = 'tls-panel-summary';
-
-  const title = document.createElement('strong');
-  title.className = 'tls-panel-title';
-  title.textContent = 'TLS';
-
-  const subtitle = document.createElement('span');
-  subtitle.className = 'muted tls-panel-subtitle';
-  subtitle.textContent = `${inbound.protocol || ''}${inbound.protocol && outbound.protocol ? ' / ' : ''}${inbound.protocol !== outbound.protocol ? outbound.protocol || '' : ''}`;
-  summary.append(title, subtitle);
+  if (!hasTlsDetails(inbound) && !hasTlsDetails(outbound)) return null;
 
   const section = document.createElement('div');
-  section.className = 'tls-section tls-section-padded';
+  section.className = 'route-card tls-panel tls-section tls-section-padded';
   section.append(
-    buildTlsColumn('Inbound (client → proxy)', inbound),
-    buildTlsColumn('Outbound (proxy → target)', outbound)
+    buildTlsColumn('Inbound (client \u2192 proxy)', inbound, 'inbound', now),
+    buildTlsColumn('Outbound (proxy \u2192 target)', outbound, 'outbound', now)
   );
+  return section;
+}
 
-  details.append(summary, section);
-  return details;
+const CERTIFICATE_EXPIRY_WARNING_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Expiry state of one certificate: expired (danger), within 30 days (warn) or valid (ok). */
+function certificateExpiry(notAfter, now = Date.now()) {
+  const expiresAt = notAfter ? new Date(notAfter).getTime() : NaN;
+  if (Number.isNaN(expiresAt)) return null;
+  if (expiresAt <= now) {
+    return { tone: 'danger', text: `Expired ${new Date(expiresAt).toISOString().slice(0, 10)}` };
+  }
+  const days = Math.floor((expiresAt - now) / DAY_MS);
+  const text = days === 0 ? 'Expires today' : `Expires in ${days} ${days === 1 ? 'day' : 'days'}`;
+  return { tone: days <= CERTIFICATE_EXPIRY_WARNING_DAYS ? 'warn' : 'ok', text };
+}
+
+/** "CN=api.example.com,O=Example" reads best as its common name; other names are kept whole. */
+function certificateCommonName(distinguishedName) {
+  const match = /(?:^|,)\s*CN=([^,]+)/.exec(String(distinguishedName || ''));
+  return match ? match[1] : String(distinguishedName || '');
+}
+
+/**
+ * Sessions captured before handshake details existed have no certificates array: they only show protocol,
+ * cipher and the old peer certificate count, never a "None" for fields that were not recorded.
+ */
+function buildTlsColumn(label, tls, side, now = Date.now()) {
+  const column = document.createElement('div');
+  column.className = 'tls-col';
+
+  const title = document.createElement('span');
+  title.className = 'label';
+  title.textContent = label;
+  column.appendChild(title);
+
+  if (!hasTlsDetails(tls)) {
+    const empty = document.createElement('p');
+    empty.className = 'tls-col-empty muted';
+    empty.textContent = side === 'inbound' ? 'Plain TCP from the client.' : 'Plain TCP to the target.';
+    column.appendChild(empty);
+    return column;
+  }
+
+  if (tls.error) {
+    const failure = document.createElement('p');
+    failure.className = 'tls-handshake-error';
+    failure.setAttribute('role', 'status');
+    failure.textContent = `Handshake failed: ${tls.error}`;
+    column.appendChild(failure);
+  }
+
+  const legacy = !Array.isArray(tls.certificates);
+  const rows = [];
+  if (tls.protocol) rows.push(buildTlsRow('Protocol', tls.protocol));
+  if (tls.cipherSuite) rows.push(buildTlsRow('Cipher', tls.cipherSuite));
+  if (!legacy && !tls.error) rows.push(buildTlsRow('ALPN', tls.alpn || 'Not negotiated'));
+  if (tls.sniHost) rows.push(buildTlsRow('SNI', tls.sniHost));
+  else if (!legacy) rows.push(buildTlsRow('SNI', side === 'inbound' ? 'Not sent by the client' : 'None'));
+  if (Number.isFinite(tls.handshakeMs)) rows.push(buildTlsRow('Handshake', formatDurationText(tls.handshakeMs)));
+  if (legacy && tls.peerCertificates != null) rows.push(buildTlsRow('Peer certs', tls.peerCertificates));
+  column.append(...rows);
+
+  if (tls.peerVerified === false) {
+    column.appendChild(buildTlsBadge('Not verified', 'warn',
+      'The target chain was accepted without checking it (insecure trust all).'));
+  }
+
+  if (!legacy && !tls.error) column.appendChild(buildCertificateChain(tls.certificates, side, now));
+  return column;
+}
+
+function buildTlsBadge(text, tone, title) {
+  const badge = document.createElement('span');
+  badge.className = `tls-badge tls-badge-${tone}`;
+  badge.textContent = text;
+  if (title) badge.title = title;
+  return badge;
+}
+
+function buildCertificateChain(certificates, side, now = Date.now()) {
+  const chain = document.createElement('div');
+  chain.className = 'tls-chain';
+  const heading = document.createElement('span');
+  heading.className = 'tls-chain-label';
+  heading.textContent = side === 'inbound' ? 'Client certificate chain' : 'Target certificate chain';
+  chain.appendChild(heading);
+
+  if (!certificates.length) {
+    const empty = document.createElement('p');
+    empty.className = 'tls-col-empty muted';
+    empty.textContent = side === 'inbound' ? 'The client sent no certificate.' : 'The target sent no certificate.';
+    chain.appendChild(empty);
+    return chain;
+  }
+
+  const list = document.createElement('ol');
+  list.className = 'tls-chain-list';
+  for (const certificate of certificates) {
+    list.appendChild(buildCertificateItem(certificate, now));
+  }
+  chain.appendChild(list);
+  return chain;
+}
+
+function buildCertificateItem(certificate, now = Date.now()) {
+  const item = document.createElement('li');
+  item.className = 'tls-cert';
+
+  const header = document.createElement('div');
+  header.className = 'tls-cert-header';
+  const subject = document.createElement('span');
+  subject.className = 'tls-cert-subject';
+  subject.textContent = certificateCommonName(certificate.subject);
+  subject.title = certificate.subject || '';
+  header.appendChild(subject);
+  const expiry = certificateExpiry(certificate.notAfter, now);
+  if (expiry) header.appendChild(buildTlsBadge(expiry.text, expiry.tone, certificate.notAfter));
+  item.appendChild(header);
+
+  const issuer = document.createElement('span');
+  issuer.className = 'tls-cert-meta';
+  issuer.textContent = `Issued by ${certificateCommonName(certificate.issuer)}`;
+  issuer.title = certificate.issuer || '';
+  item.appendChild(issuer);
+
+  const names = Array.isArray(certificate.subjectAltNames) ? certificate.subjectAltNames : [];
+  if (names.length) {
+    const sans = document.createElement('span');
+    sans.className = 'tls-cert-meta tls-cert-sans';
+    sans.textContent = names.join(', ');
+    item.appendChild(sans);
+  }
+
+  if (certificate.sha256Fingerprint) {
+    const fingerprint = document.createElement('span');
+    fingerprint.className = 'tls-cert-fingerprint';
+    fingerprint.textContent = `SHA-256 ${certificate.sha256Fingerprint}`;
+    item.appendChild(fingerprint);
+  }
+  return item;
 }
 
 let interceptHoldTimerId = null;
@@ -548,37 +739,6 @@ function calcTtfb(events) {
   if (isNaN(t1) || isNaN(t2) || t2 < t1) return null;
   const heldMs = heldMsFromEvents(events);
   return Math.max(0, (t2 - t1) - heldMs);
-}
-
-function buildTlsColumn(label, tls) {
-  const column = document.createElement('div');
-  column.className = 'tls-col';
-
-  const title = document.createElement('span');
-  title.className = 'label';
-  title.textContent = label;
-  column.appendChild(title);
-
-  const rows = [];
-  if (tls.protocol) rows.push(buildTlsRow('Protocol', tls.protocol));
-  if (tls.cipherSuite) rows.push(buildTlsRow('Cipher', tls.cipherSuite));
-  if (tls.sni) rows.push(buildTlsRow('SNI', tls.sni));
-  if (tls.peerCertCount != null) rows.push(buildTlsRow('Peer certs', tls.peerCertCount));
-  if (tls.tlsVersion) rows.push(buildTlsRow('Version', tls.tlsVersion));
-
-  if (!rows.length) {
-    const emptyRow = document.createElement('div');
-    emptyRow.className = 'tls-row';
-    const emptyLabel = document.createElement('span');
-    emptyLabel.className = 'tls-key muted';
-    emptyLabel.textContent = 'No details';
-    emptyRow.appendChild(emptyLabel);
-    column.appendChild(emptyRow);
-    return column;
-  }
-
-  column.append(...rows);
-  return column;
 }
 
 function buildTlsRow(key, value) {
@@ -645,11 +805,18 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
 
 function describeNoResponse(data) {
   const events = Array.isArray(data?.events) ? data.events : [];
-  if (events.some(e => e && (e.type === 'PENDING_DROPPED' || e.type === 'DROP'))) {
-    return 'No response \u00b7 dropped by you';
-  }
+  // Failures come first: the proxy also records a DROP of the request it could not forward.
   if (events.some(e => e && e.type === 'TARGET_CONNECT_FAILED')) {
     return 'No response \u00b7 target connection failed';
+  }
+  if (events.some(e => e && e.type === 'TLS_OUTBOUND_FAILED')) {
+    return 'No response \u00b7 TLS handshake with the target failed';
+  }
+  if (events.some(e => e && e.type === 'TLS_INBOUND_FAILED')) {
+    return 'No response \u00b7 TLS handshake with the client failed';
+  }
+  if (events.some(e => e && (e.type === 'PENDING_DROPPED' || e.type === 'DROP'))) {
+    return 'No response \u00b7 dropped by you';
   }
   if (events.some(e => e && e.type === 'IDLE_TIMEOUT')) {
     return 'No response \u00b7 closed by idle timeout';
@@ -1513,7 +1680,11 @@ function buildPayloadToolbarButton(action, dataset, label, icon = 'copy') {
   return button;
 }
 
-function buildPayloadCard(title, payload, expectedDirection, data) {
+/**
+ * `part` picks what the card shows: 'headers' (start line and headers), 'body', or 'all'.
+ * The inspector tabs render one part at a time; 'all' keeps the full card for other callers.
+ */
+function buildPayloadCard(title, payload, expectedDirection, data, part = 'all') {
   const payloadHeadersExpanded = getState('payloadHeadersExpanded');
   const article = document.createElement('article');
   article.className = 'payload-card';
@@ -1547,6 +1718,15 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     article.classList.add('payload-card-raw');
     article.append(
       buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), false),
+      part === 'headers'
+        ? buildPayloadEmptySection('Raw TCP payload: there are no HTTP headers. The bytes are in the Body tab.')
+        : buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false)
+    );
+    return article;
+  }
+  if (part === 'body') {
+    article.append(
+      buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), true),
       buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false)
     );
     return article;
@@ -1555,11 +1735,18 @@ function buildPayloadCard(title, payload, expectedDirection, data) {
     buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), true),
     buildStartLineSection(decoded.startLine || 'No HTTP start line', { showTtfbSpacer: isRequest && responseTtfb != null })
   );
-  article.append(
-    buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded),
-    buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0)
-  );
+  article.appendChild(buildPayloadHeadersDetails(title, headers, decoded, isRequest, payloadHeadersExpanded));
+  if (part !== 'headers') {
+    article.appendChild(buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, headers.length > 0));
+  }
   return article;
+}
+
+/** DNS + connect + TLS from the stored connection timing, or null for sessions recorded before it existed. */
+function measuredUpstreamMs(timing) {
+  if (!timing) return null;
+  const phases = [timing.dnsMs, timing.connectMs, timing.tlsHandshakeMs].filter(Number.isFinite);
+  return phases.length ? phases.reduce((sum, ms) => sum + ms, 0) : null;
 }
 
 function renderWaterfall(data) {
@@ -1613,12 +1800,19 @@ function renderWaterfall(data) {
   if (tClientConn && tTlsIn && tTlsIn > tClientConn) {
     rows.push(wfRow('TLS Inbound', wfBar(pct(tClientConn), wpct(tClientConn, tTlsIn), 'wf-bar-tls-in'), fmtMs(tClientConn, tTlsIn)));
   }
-  const connStart = tTlsIn || tClientConn || t0;
   const connEnd = tTlsOut || tTargetConn;
-  if (connEnd && connEnd > connStart) {
-    const label = tTlsOut ? 'TLS Outbound' : 'Connect';
+  // With measured connection timing (v20+), the row shows DNS + connect + TLS like the breakdown bar above,
+  // ending at the event that marked the upstream ready. Older sessions span from the client side instead.
+  const measuredConnectMs = measuredUpstreamMs(data.connectionTiming);
+  const connStart = measuredConnectMs != null && connEnd
+    ? Math.max(t0, connEnd - measuredConnectMs)
+    : (tTlsIn || tClientConn || t0);
+  // A measured sub-millisecond connect still gets its row (the bar keeps a minimum visible width).
+  if (connEnd && (connEnd > connStart || (measuredConnectMs != null && connEnd >= connStart))) {
+    const label = tTlsOut ? 'Connect + TLS' : 'Connect';
     const cls = tTlsOut ? 'wf-bar-tls-out' : 'wf-bar-connect';
-    rows.push(wfRow(label, wfBar(pct(connStart), wpct(connStart, connEnd), cls), fmtMs(connStart, connEnd)));
+    const duration = measuredConnectMs != null ? fmtDur(measuredConnectMs) : fmtMs(connStart, connEnd);
+    rows.push(wfRow(label, wfBar(pct(connStart), wpct(connStart, connEnd), cls), duration));
   }
   if (hold && hold.durationMs > 0) {
     rows.push(wfRow('Held', wfBar(pct(hold.start), wpct(hold.start, hold.end), 'wf-bar-held'), fmtDur(hold.durationMs)));
@@ -1657,43 +1851,131 @@ function livePendingEvents(data) {
   return candidates.filter(event => !resolved.has(event.pendingId));
 }
 
-function renderEventsAndEditor(data) {
-  const eventsExpanded = getState('eventsExpanded');
+/** Timing tab content: exchange count, net duration and the waterfall. */
+function buildTimingPanel(data) {
   const exchanges = data.exchanges || [];
   const events = data.events || [];
   const startMs = data.startedAt ? new Date(data.startedAt).getTime() : null;
   const endMs = data.endedAt ? new Date(data.endedAt).getTime() : null;
   const heldMs = heldMsFromEvents(events);
   const netDurMs = (startMs && endMs && endMs > startMs) ? Math.max(0, (endMs - startMs) - heldMs) : null;
-  const durLabel = netDurMs != null
-    ? ' \u00b7 ' + formatDurationText(netDurMs)
-    : '';
+  const durLabel = netDurMs != null ? ' \u00b7 ' + formatDurationText(netDurMs) : '';
+
+  const panel = document.createElement('div');
+  panel.className = 'route-card timing-panel';
+
+  const meta = document.createElement('p');
+  meta.className = 'muted timing-panel-meta';
+  meta.textContent = `${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`;
+
+  const breakdown = buildConnectionBreakdown(data);
+  panel.append(meta);
+  if (breakdown) panel.append(breakdown);
+  panel.append(applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
+  return panel;
+}
+
+const CONNECTION_PHASES = [
+  ['dns', 'DNS'],
+  ['connect', 'Connect'],
+  ['tls', 'TLS'],
+  ['wait', 'Wait'],
+  ['transfer', 'Transfer']
+];
+
+/**
+ * Where the session's time went, in order. DNS, Connect and TLS come from the stored connection timing; Wait
+ * (first request byte to first response byte, minus held time) and Transfer (first to last response byte) come
+ * from the payload events. Phases that did not happen or were not recorded (IP targets, plain TCP, sessions
+ * captured before connection timing existed) are left out rather than shown as zero.
+ */
+function computeConnectionBreakdown(data) {
+  const timing = (data && data.connectionTiming) || {};
+  const events = Array.isArray(data && data.events) ? data.events : [];
+  const responses = events.filter(e => e && e.type === 'PAYLOAD' && isTargetToClient(e.direction));
+  let transfer = null;
+  if (responses.length) {
+    const first = new Date(responses[0].timestamp).getTime();
+    const last = new Date(responses[responses.length - 1].timestamp).getTime();
+    if (!Number.isNaN(first) && !Number.isNaN(last) && last >= first) transfer = last - first;
+  }
+  const values = {
+    dns: timing.dnsMs,
+    connect: timing.connectMs,
+    tls: timing.tlsHandshakeMs,
+    wait: calcTtfb(events),
+    transfer
+  };
+  return CONNECTION_PHASES
+    .filter(([key]) => Number.isFinite(values[key]))
+    .map(([key, label]) => ({ key, label, ms: values[key] }));
+}
+
+function buildConnectionBreakdown(data) {
+  const phases = computeConnectionBreakdown(data);
+  if (!phases.length) return null;
+
+  const section = document.createElement('section');
+  section.className = 'connection-breakdown';
+  section.setAttribute('aria-label', 'Connection breakdown');
+
+  const bar = document.createElement('div');
+  bar.className = 'connection-breakdown-bar';
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', phases.map(phase => `${phase.label} ${formatDurationText(phase.ms)}`).join(', '));
+  const total = phases.reduce((sum, phase) => sum + phase.ms, 0);
+  for (const phase of phases) {
+    const segment = document.createElement('span');
+    segment.className = `connection-breakdown-segment cb-${phase.key}`;
+    segment.dataset.phase = phase.key;
+    // Proportional widths; an all-zero breakdown splits evenly so every phase stays visible.
+    segment.style.flexGrow = String(total > 0 ? phase.ms : 1);
+    segment.title = `${phase.label} ${formatDurationText(phase.ms)}`;
+    bar.appendChild(segment);
+  }
+
+  const legend = document.createElement('ul');
+  legend.className = 'connection-breakdown-legend';
+  for (const phase of phases) {
+    const item = document.createElement('li');
+    item.dataset.phase = phase.key;
+    const swatch = document.createElement('span');
+    swatch.className = `connection-breakdown-swatch cb-${phase.key}`;
+    swatch.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.className = 'connection-breakdown-label';
+    label.textContent = phase.label;
+    const value = document.createElement('span');
+    value.className = 'connection-breakdown-value';
+    value.textContent = formatDurationText(phase.ms);
+    item.append(swatch, label, value);
+    legend.appendChild(item);
+  }
+
+  section.append(bar, legend);
+  return section;
+}
+
+/**
+ * Keep-alive sessions carry several exchanges: the switcher (and Compare) sits above the tabs
+ * so it is reachable from every tab. Single-exchange sessions render nothing here.
+ */
+function renderEventsAndEditor(data) {
+  const exchanges = data.exchanges || [];
   const container = document.getElementById('events-and-editor');
-  const details = document.createElement('details');
-  details.className = 'events-card';
-  details.dataset.action = 'toggle-events-expanded';
-  details.open = eventsExpanded;
-
-  const summary = document.createElement('summary');
-  summary.className = 'events-summary';
-
-  const summaryTitle = document.createElement('span');
-  const titleStrong = document.createElement('strong');
-  titleStrong.textContent = 'Timing';
-  summaryTitle.appendChild(titleStrong);
-
-  const summaryMeta = document.createElement('span');
-  summaryMeta.className = 'muted';
-  summaryMeta.appendChild(document.createTextNode(`${exchanges.length} exchange${exchanges.length !== 1 ? 's' : ''}${durLabel}`));
-  summary.append(summaryTitle, summaryMeta);
-
-  const body = document.createElement('div');
-  body.className = 'events-body';
-  body.appendChild(buildExchangeButtons(exchanges));
-  body.appendChild(applyWaterfallGeometry(htmlToFragment(renderWaterfall(data))));
-
-  details.append(summary, body);
-  container.replaceChildren(details);
+  const switcher = buildExchangeButtons(exchanges);
+  if (!switcher.children || !switcher.children.length) {
+    container.replaceChildren();
+    return;
+  }
+  const strip = document.createElement('div');
+  strip.className = 'exchange-switcher';
+  strip.setAttribute('aria-label', 'Exchanges on this connection');
+  const label = document.createElement('span');
+  label.className = 'muted exchange-switcher-label';
+  label.textContent = 'Exchange';
+  strip.append(label, switcher);
+  container.replaceChildren(strip);
 }
 
 /**
@@ -1845,7 +2127,7 @@ function timelineConfig(event) {
     case 'TARGET_CONNECTED':
       return { icon: '\u2192', dotClass: 'dot-ok', label: 'Target connected', detail: details.target || '' };
     case 'TLS_INBOUND':
-      return { icon: '\u25b2', dotClass: 'dot-ok', label: 'TLS inbound', detail: details.sni ? 'SNI: ' + details.sni : 'Handshake OK' };
+      return { icon: '\u25b2', dotClass: 'dot-ok', label: 'TLS inbound', detail: (details.sniHost || details.sni) ? 'SNI: ' + (details.sniHost || details.sni) : 'Handshake OK' };
     case 'TLS_OUTBOUND':
       return { icon: '\u25b2', dotClass: 'dot-ok', label: 'TLS outbound', detail: 'Handshake OK' };
     case 'TLS_INBOUND_FAILED':
@@ -2059,10 +2341,6 @@ function setPayloadHeadersExpanded(title, open) {
     [title]: open
   };
   setState('payloadHeadersExpanded', payloadHeadersExpanded);
-}
-
-function setEventsExpanded(open) {
-  setState('eventsExpanded', open);
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {

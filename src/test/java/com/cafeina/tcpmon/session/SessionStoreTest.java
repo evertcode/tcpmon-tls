@@ -7,6 +7,7 @@ import com.cafeina.tcpmon.RouteConfig;
 import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.WebSocketFrame;
+import com.cafeina.tcpmon.tls.TlsHandshakeDetails;
 import com.cafeina.tcpmon.util.JsonSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -113,14 +114,349 @@ class SessionStoreTest {
     }
 
     @Test
-    void migratesSchemaToVersion18() throws Exception {
+    void deletesSessionsForRoute() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String first = closedSession(store, "orders");
+            String second = closedSession(store, "orders");
+            String other = closedSession(store, "billing");
+
+            SessionsCleared cleared = store.deleteSessions(java.util.Optional.of("orders"));
+
+            assertEquals(2, cleared.deletedCount());
+            assertEquals(0, cleared.keptCount());
+            assertEquals(java.util.Optional.of("orders"), cleared.routeId());
+            assertNull(store.sessionDetails(first));
+            assertNull(store.sessionDetails(second));
+            assertNotNull(store.sessionDetails(other));
+        }
+    }
+
+    @Test
+    void deletesAllSessionsWithoutRoute() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String first = closedSession(store, "orders");
+            String second = closedSession(store, "billing");
+            String open = store.openSession("orders", "client", "listener", "target");
+            String held = closedSession(store, "billing");
+            store.addPending(held, Direction.CLIENT_TO_TARGET, "GET / HTTP/1.1\r\n\r\n".getBytes(), bytes -> { });
+
+            SessionsCleared cleared = store.deleteSessions(java.util.Optional.empty());
+
+            assertEquals(2, cleared.deletedCount());
+            assertEquals(2, cleared.keptCount(), "open connections and held requests stay");
+            assertTrue(cleared.routeId().isEmpty());
+            assertNull(store.sessionDetails(first));
+            assertNull(store.sessionDetails(second));
+            assertNotNull(store.sessionDetails(open));
+            assertNotNull(store.sessionDetails(held));
+        }
+    }
+
+    @Test
+    void deletesPayloadsWithTheSession() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = closedSession(store, "orders");
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(Direction.CLIENT_TO_TARGET,
+                    WebSocketFrame.OPCODE_TEXT, true, 1, new byte[]{'x'}, java.time.Instant.now()));
+
+            store.deleteSessions(java.util.Optional.of("orders"));
+
+            // Payload bytes live in these tables, there are no payload files on disk.
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+                 Statement statement = connection.createStatement()) {
+                for (String table : List.of("session_events", "session_exchanges", "websocket_frames")) {
+                    try (ResultSet rows = statement.executeQuery(
+                            "select count(*) from " + table + " where session_id = '" + sessionId + "'")) {
+                        assertEquals(0, rows.getInt(1), table);
+                    }
+                }
+            }
+            assertTrue(store.payloadChunks(sessionId).isEmpty());
+        }
+    }
+
+    @Test
+    void publishesSessionsClearedEvent() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            closedSession(store, "orders");
+            CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
+            store.addChangeListener(changes::add);
+
+            store.deleteSessions(java.util.Optional.of("orders"));
+            store.deleteSessions(java.util.Optional.of("orders"));
+
+            List<SessionChangeEvent> cleared = changes.stream()
+                    .filter(change -> SessionsCleared.EVENT_TYPE.equals(change.type())).toList();
+            assertEquals(1, cleared.size(), "an empty clear publishes nothing");
+            assertEquals("orders", cleared.get(0).routeId());
+            assertEquals("1", cleared.get(0).reason());
+        }
+    }
+
+    @Test
+    void migratesToV19AndBackfillsFailureReason() throws Exception {
+        String failed;
+        String healthy;
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.recordLifecycle(failed, "CLIENT_ERROR", Map.of("error", "reset"));
+            store.closeSession(failed, "CLOSED");
+            healthy = closedSession(store, "orders");
+        }
+        // Pretend the database predates v19: the column exists but was never filled.
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            statement.execute("update sessions set failure_reason = null");
+            statement.execute("pragma user_version = 18");
+        }
+        try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            // opening the store runs migration v19
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            try (ResultSet version = statement.executeQuery("pragma user_version")) {
+                assertEquals(20, version.getInt(1));
+            }
+            try (ResultSet rows = statement.executeQuery(
+                    "select session_id, failure_reason from sessions order by session_id")) {
+                Map<String, String> reasons = new java.util.HashMap<>();
+                while (rows.next()) {
+                    reasons.put(rows.getString(1), rows.getString(2));
+                }
+                assertEquals("CONNECT", reasons.get(failed), "the first failure event wins");
+                assertNull(reasons.get(healthy));
+            }
+        }
+    }
+
+    @Test
+    void recordsFailureReasonOnOutboundTlsFailure() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(sessionId, "TLS_OUTBOUND_FAILED", Map.of("error", "handshake"));
+            store.recordLifecycle(sessionId, "TARGET_ERROR", Map.of("error", "closed"));
+            store.closeSession(sessionId, "CLOSED");
+
+            Map<String, Object> row = failedRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, false)).getFirst();
+            assertEquals(sessionId, row.get("sessionId"));
+            assertEquals(FailureReason.TLS_OUTBOUND.name(), row.get("failureReason"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void marksFailureWhenTlsHandshakeDetailsCarryAnError() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            store.recordTls(sessionId, false, TlsHandshakeDetails.failed(
+                    "api.example.com", 12L, new javax.net.ssl.SSLHandshakeException("PKIX path building failed")));
+            store.closeSession(sessionId, "CLOSED");
+
+            Map<String, Object> outbound = (Map<String, Object>) store.sessionDetails(sessionId).get("outboundTls");
+            assertEquals("PKIX path building failed", outbound.get("error"));
+            assertEquals("api.example.com", outbound.get("sniHost"));
+            Map<String, Object> row = failedRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, false)).getFirst();
+            assertEquals(FailureReason.TLS_OUTBOUND.name(), row.get("failureReason"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void readsLegacyTlsJsonWithoutNewFields() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            // The shape stored before handshake details existed.
+            store.recordTls(sessionId, true, Map.of(
+                    "protocol", "TLSv1.3",
+                    "cipherSuite", "TLS_AES_128_GCM_SHA256",
+                    "peerCertificates", 0,
+                    "handshake", "SslHandshakeCompletionEvent(SUCCESS)"));
+
+            Map<String, Object> stored = (Map<String, Object>) store.sessionDetails(sessionId).get("inboundTls");
+            TlsHandshakeDetails details = TlsHandshakeDetails.fromMap(stored);
+            assertEquals("TLSv1.3", details.protocol());
+            assertEquals("TLS_AES_128_GCM_SHA256", details.cipherSuite());
+            assertNull(details.alpn());
+            assertNull(details.sniHost());
+            assertNull(details.handshakeMs());
+            assertNull(details.peerVerified());
+            assertTrue(details.certificates().isEmpty());
+            assertFalse(details.failed());
+        }
+    }
+
+    @Test
+    void listsFailedSessionsWithoutExchanges() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String healthy = closedSession(store, "orders");
+            String failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.closeSession(failed, "CLOSED");
+            String quiet = store.openSession("orders", "client", "listener", "target");
+            store.closeSession(quiet, "CLOSED");
+
+            List<Map<String, Object>> rows = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, false));
+
+            assertEquals(2, rows.size(), "a closed connection without traffic or failure stays out of the list");
+            Map<String, Object> failedRow = rows.stream().filter(row -> failed.equals(row.get("sessionId"))).findFirst().orElseThrow();
+            assertNull(failedRow.get("exchangeIndex"));
+            assertEquals("CONNECT", failedRow.get("failureReason"));
+            assertNotNull(failedRow.get("durationMs"));
+            Map<String, Object> healthyRow = rows.stream().filter(row -> healthy.equals(row.get("sessionId"))).findFirst().orElseThrow();
+            assertEquals(0, healthyRow.get("exchangeIndex"));
+            assertNull(healthyRow.get("failureReason"));
+        }
+    }
+
+    @Test
+    void filtersRequestsByFailed() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            closedSession(store, "orders");
+            String resetAfterResponse = closedSession(store, "orders");
+            store.recordLifecycle(resetAfterResponse, "CLIENT_ERROR", Map.of("error", "reset"));
+            String failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+            store.closeSession(failed, "CLOSED");
+
+            List<Map<String, Object>> rows = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, true));
+
+            assertEquals(1, rows.size(), "a reset after a full response is not a failed request");
+            assertEquals(failed, rows.getFirst().get("sessionId"));
+        }
+    }
+
+    @Test
+    void searchMatchesTargetHost() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String payments = store.openSession("orders", "client", "listener", "payments.internal:443");
+            store.recordPayload(payments, Direction.CLIENT_TO_TARGET,
+                    "GET /charge HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+            store.closeSession(payments, "CLOSED");
+            closedSession(store, "orders");
+
+            List<Map<String, Object>> rows = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, "payments.internal"));
+
+            assertEquals(1, rows.size());
+            assertEquals(payments, rows.getFirst().get("sessionId"));
+        }
+    }
+
+    @Test
+    void filtersRequestsByStatusClass() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String ok = sessionWithResponse(store, "api.internal:443", "200 OK");
+            String badGateway = sessionWithResponse(store, "api.internal:443", "502 Bad Gateway");
+            String unavailable = sessionWithResponse(store, "cdn.internal:443", "503 Service Unavailable");
+
+            List<String> serverErrors = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, "5xx", null, null, null, null, false))
+                    .stream().map(row -> row.get("sessionId").toString()).toList();
+            assertEquals(java.util.Set.of(badGateway, unavailable), java.util.Set.copyOf(serverErrors));
+
+            List<Map<String, Object>> exact = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, "200", null, null, null, null, false));
+            assertEquals(List.of(ok), exact.stream().map(row -> row.get("sessionId")).toList());
+
+            List<Map<String, Object>> apiServerErrors = requestRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, "5XX", "api.internal", null, null, null, false));
+            assertEquals(List.of(badGateway), apiServerErrors.stream().map(row -> row.get("sessionId")).toList(),
+                    "the host filter narrows by target address and the class is case-insensitive");
+        }
+    }
+
+    private static String sessionWithResponse(SessionStore store, String target, String statusLine) {
+        String sessionId = store.openSession("orders", "client", "listener", target);
+        store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
+                "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
+                ("HTTP/1.1 " + statusLine + "\r\nContent-Length: 0\r\n\r\n").getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
+        store.closeSession(sessionId, "CLOSED");
+        return sessionId;
+    }
+
+    @Test
+    void countsFailedInFacets() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            closedSession(store, "orders");
+            String failed = store.openSession("orders", "client", "listener", "target");
+            store.recordLifecycle(failed, "TLS_INBOUND_FAILED", Map.of("error", "bad cert"));
+            store.closeSession(failed, "CLOSED");
+            String elsewhere = store.openSession("billing", "client", "listener", "target");
+            store.recordLifecycle(elsewhere, "TARGET_CONNECT_FAILED", Map.of("error", "refused"));
+
+            Map<String, Object> facets = store.requestFacets("orders");
+            assertEquals(1L, facets.get("failedCount"));
+            assertEquals(2L, facets.get("totalRequests"), "failed connections count as rows");
+            assertEquals(2L, store.requestFacets(null).get("failedCount"));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> requestRows(Map<String, Object> page) {
+        return (List<Map<String, Object>>) page.get("requests");
+    }
+
+    private static List<Map<String, Object>> failedRows(Map<String, Object> page) {
+        return requestRows(page).stream().filter(row -> row.get("failureReason") != null).toList();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void migratesToV20() throws Exception {
+        String sessionId;
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            sessionId = closedSession(store);
+        }
+        // Pretend the database predates v20: no connection timing column yet.
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement()) {
+            statement.execute("alter table sessions drop column connection_timing_json");
+            statement.execute("pragma user_version = 19");
+        }
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            Map<String, Object> timing = (Map<String, Object>) store.sessionDetails(sessionId).get("connectionTiming");
+            assertTrue(timing.isEmpty(), "sessions captured before v20 have no timing");
+        }
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+             Statement statement = connection.createStatement();
+             ResultSet version = statement.executeQuery("pragma user_version")) {
+            assertEquals(20, version.getInt(1));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void storesAndReadsConnectionTiming() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            store.recordConnectionTiming(sessionId, ConnectionTiming.connected(3L, 12L));
+            store.recordConnectionTiming(sessionId, ConnectionTiming.tlsHandshake(40L));
+
+            Map<String, Object> stored = (Map<String, Object>) store.sessionDetails(sessionId).get("connectionTiming");
+            assertEquals(new ConnectionTiming(3L, 12L, 40L), ConnectionTiming.fromMap(stored));
+
+            String ipTarget = store.openSession("orders", "client", "listener", "target");
+            store.recordConnectionTiming(ipTarget, ConnectionTiming.connected(null, 5L));
+            Map<String, Object> ipTiming = (Map<String, Object>) store.sessionDetails(ipTarget).get("connectionTiming");
+            assertEquals(Map.of("connectMs", 5), ipTiming, "phases that did not happen are left out");
+        }
+    }
+
+    @Test
+    void migratesSchemaToVersion20() throws Exception {
         try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             // opening the store runs the migrations
         }
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
-                assertEquals(18, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             boolean hasColumn = false;
             try (ResultSet columns = statement.executeQuery("pragma table_info(sessions)")) {
@@ -338,7 +674,11 @@ class SessionStoreTest {
     }
 
     private static String closedSession(SessionStore store) {
-        String sessionId = store.openSession("default", "client", "listener", "target");
+        return closedSession(store, "default");
+    }
+
+    private static String closedSession(SessionStore store, String routeId) {
+        String sessionId = store.openSession(routeId, "client", "listener", "target");
         store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
                 "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
         store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,
@@ -430,7 +770,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(18, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             RouteConfig legacy = migrated.loadRoutes().getFirst();
             assertEquals("legacy", legacy.id());
@@ -855,7 +1195,7 @@ class SessionStoreTest {
              Statement statement = connection.createStatement()) {
             try (ResultSet version = statement.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(18, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             try (ResultSet columns = statement.executeQuery("pragma table_info(routes)")) {
                 List<String> names = new java.util.ArrayList<>();
@@ -1075,7 +1415,7 @@ class SessionStoreTest {
                  Statement st = connection.createStatement();
                  ResultSet version = st.executeQuery("pragma user_version")) {
                 assertTrue(version.next());
-                assertEquals(18, version.getInt(1));
+                assertEquals(20, version.getInt(1));
             }
             var routes = migrated.loadRoutes();
             assertEquals(1, routes.size());

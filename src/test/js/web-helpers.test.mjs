@@ -339,11 +339,13 @@ function loadWebHelpers() {
   loadScript(context, 'routes.js');
   loadScript(context, 'route-modal.js');
   loadScript(context, 'sessions.js');
+  loadScript(context, 'live-capture.js');
   loadScript(context, 'details.js');
   loadScript(context, 'overview.js');
   loadScript(context, 'command-palette.js');
   loadScript(context, 'actions.js');
   loadScript(context, 'compare-modal.js');
+  loadScript(context, 'request-list-keys.js');
   loadScript(context, 'workspace-split.js');
   return context;
 }
@@ -617,11 +619,14 @@ test('renderRequestActions keeps primary actions visible and secondary actions i
   const visibleButtons = actions.children.filter(child => child.tagName === 'button');
   const menu = findFirst(actions, node => node.className === 'payload-actions-menu');
 
-  assert.equal(visibleButtons.length, 2);
+  assert.equal(visibleButtons.length, 3);
   assert.ok(menu);
   assert.equal(visibleButtons[0].textContent, 'Send via proxy');
   assert.equal(visibleButtons[1].textContent, 'Send to target');
-  assert.equal(findFirst(menu, node => node.textContent === 'Copy as cURL').dataset.action, 'copy-curl-from-session');
+  assert.equal(visibleButtons[2].textContent, 'Copy as cURL');
+  assert.equal(visibleButtons[2].dataset.action, 'copy-curl-from-session');
+  assert.equal(findFirst(menu, node => node.textContent === 'Copy as cURL'), null, 'Copy as cURL is no longer hidden in More');
+  assert.ok(findFirst(menu, node => node.textContent === 'Edit & send'));
   assert.equal(findFirst(menu, node => node.textContent === 'Download JSON').dataset.format, 'json');
   assert.equal(findFirst(menu, node => node.textContent === 'Download XML').dataset.format, 'xml');
 });
@@ -793,7 +798,7 @@ test('loadSessionDetails hydrates truncated request and response bodies before r
     }
     return {};
   };
-  ctx.patchState({ activeSession: null, activeExchangeIndex: 0 });
+  ctx.patchState({ activeSession: null, activeExchangeIndex: 0, inspectorTab: 'body' });
 
   await ctx.loadSessionDetails('session-1');
 
@@ -1536,9 +1541,9 @@ test('clampSplitRatio keeps ratio between 0.3 and 0.7', () => {
   assert.equal(ctx.clampSplitRatio(0.95), 0.7);
   assert.equal(ctx.clampSplitRatio('0.6'), 0.6);
   assert.equal(ctx.clampSplitRatio(0.35000000000000003), 0.35);
-  assert.equal(ctx.clampSplitRatio(null), 0.5);
-  assert.equal(ctx.clampSplitRatio(''), 0.5);
-  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.5);
+  assert.equal(ctx.clampSplitRatio(null), 0.6);
+  assert.equal(ctx.clampSplitRatio(''), 0.6);
+  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.6);
 });
 
 test('formatReplayOutcome includes destination, status and duration', () => {
@@ -1630,7 +1635,7 @@ test('exchange header shows method, path, status and duration in one line', () =
   assert.equal(empty.querySelector('.exchange-header-empty').textContent, 'Select a request above to inspect its payloads and timing.');
 });
 
-test('split pane fits the list to its rows until the splitter is dragged', () => {
+test('inspector uses a horizontal split with the list on the left and remembers the width', () => {
   const ctx = loadWebHelpers();
   const store = new Map();
   ctx.localStorage = {
@@ -1641,14 +1646,53 @@ test('split pane fits the list to its rows until the splitter is dragged', () =>
   const splitVars = {};
   workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
 
-  assert.equal(ctx.getStoredSplitRatio(), null);
-  assert.equal(ctx.applySplitRatio(ctx.getStoredSplitRatio(), false), null);
-  assert.ok(workspace.classList.contains('split-auto'));
-
+  assert.equal(ctx.getStoredSplitRatio(), 0.6, 'the list starts wider than the inspector until the splitter is dragged');
   assert.equal(ctx.applySplitRatio(0.4), 0.4);
-  assert.equal(workspace.classList.contains('split-auto'), false);
   assert.equal(splitVars['--split-list'], '0.4fr');
+  assert.equal(splitVars['--split-detail'], '0.6000fr');
+  assert.equal(store.get('tcpmon-split-ratio-h'), '0.4');
   assert.equal(ctx.getStoredSplitRatio(), 0.4);
+
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'ArrowLeft'), 0.45);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'ArrowRight'), 0.55);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'Home'), 0.3);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'End'), 0.7);
+  assert.equal(ctx.nextSplitRatioForKey(0.5, 'ArrowUp'), null, 'a vertical divider ignores up and down');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="workspace-splitter"[^>]*aria-orientation="vertical"/);
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /grid-template-columns:\s*minmax\(0, var\(--split-list, 0\.5fr\)\)\s*12px\s*minmax\(0, var\(--split-detail, 0\.5fr\)\)/);
+  assert.match(css, /cursor: col-resize/);
+});
+
+test('inspector renders as a drawer at narrow widths and Esc returns focus to the selected row', () => {
+  const ctx = loadWebHelpers();
+  let narrow = false;
+  ctx.matchMedia = () => ({ matches: narrow });
+  const workspace = ctx.document.getElementById('route-workspace');
+  const list = ctx.document.getElementById('request-table');
+  const row = ctx.document.createElement('tr');
+  row.className = 'session-entry active';
+  list.appendChild(row);
+
+  assert.equal(ctx.openInspectorDrawer(), false, 'wide screens always show the inspector');
+  assert.equal(workspace.classList.contains('inspector-open'), false);
+
+  narrow = true;
+  assert.equal(ctx.openInspectorDrawer(), true);
+  assert.equal(workspace.classList.contains('inspector-open'), true);
+  assert.equal(ctx.document.getElementById('inspector-close-btn').focused, true);
+
+  assert.equal(ctx.closeInspectorDrawer(), true);
+  assert.equal(workspace.classList.contains('inspector-open'), false);
+  assert.equal(row.focused, true);
+  assert.equal(ctx.closeInspectorDrawer(), false, 'Esc falls through to other handlers when no drawer is open');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /id="inspector-close-btn"[^>]*data-action="close-inspector"[^>]*data-icon-label="Back to requests"/);
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /\.route-workspace\.inspector-open \.workspace-detail \{\s*display: flex;\s*position: fixed;/);
 });
 
 test('arrow keys select the next request row', () => {
@@ -1668,6 +1712,201 @@ test('arrow keys select the next request row', () => {
   assert.equal(handled, true);
   assert.equal(prevented, true);
   assert.deepEqual(selected, ['s-2']);
+});
+
+function renderRequestListForKeys(ctx, rows, activeSessionId) {
+  ctx.patchState({ requestRows: rows, activeSession: activeSessionId, activeExchangeIndex: 0, activeRoute: 'route-a', searchAllRoutes: true });
+  const table = ctx.buildRequestTableElement(rows, activeSessionId, 0);
+  ctx.document.getElementById('request-table').replaceChildren(table);
+  const selected = [];
+  ctx.selectRequestRowAndKeepFocus = async row => { selected.push(row.dataset.sessionId); };
+  const rowFor = sessionId => ctx.document.querySelector(`tr.session-entry[data-session-id="${sessionId}"]`);
+  return { selected, rowFor };
+}
+
+function keyEvent(key, target, extra = {}) {
+  const event = { key, target, shiftKey: false, ctrlKey: false, metaKey: false, altKey: false, prevented: false, ...extra };
+  event.preventDefault = () => { event.prevented = true; };
+  event.stopPropagation = () => { event.stopped = true; };
+  return event;
+}
+
+test('j and k move the selected request row', () => {
+  const ctx = loadWebHelpers();
+  const { selected, rowFor } = renderRequestListForKeys(ctx, [
+    requestRow({ sessionId: 's-1' }),
+    requestRow({ sessionId: 's-2' }),
+    requestRow({ sessionId: 's-3' })
+  ], 's-2');
+  const elsewhere = ctx.document.createElement('main');
+
+  const down = keyEvent('j', elsewhere);
+  assert.equal(ctx.handleRequestListKey(down), true, 'j works without focus on the list');
+  assert.equal(down.prevented, true);
+  assert.equal(ctx.handleRequestListKey(keyEvent('k', rowFor('s-2'))), true);
+  assert.equal(ctx.handleRequestListKey(keyEvent('ArrowDown', rowFor('s-2'))), true, 'arrows keep working on a focused row');
+  assert.deepEqual(selected, ['s-3', 's-1', 's-3'], 'j/k move from the selected row like the arrow keys');
+
+  assert.equal(ctx.handleRequestListKey(keyEvent('j', ctx.document.createElement('input'))), false, 'typing j in a field is left alone');
+  assert.equal(ctx.handleRequestListKey(keyEvent('ArrowDown', elsewhere)), false, 'arrows need a focused row');
+  assert.equal(ctx.handleRequestListKey(keyEvent('j', elsewhere, { ctrlKey: true })), false);
+  assert.deepEqual(selected, ['s-3', 's-1', 's-3']);
+});
+
+test('Enter focuses the inspector and Esc returns focus to the selected row', async () => {
+  const ctx = loadWebHelpers();
+  const { selected, rowFor } = renderRequestListForKeys(ctx, [requestRow({ sessionId: 's-1' }), requestRow({ sessionId: 's-2' })], 's-1');
+  const session = { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] };
+  ctx.patchState({ lastLoadedSession: session, inspectorTab: 'timing' });
+  const detail = ctx.document.createElement('div');
+  detail.className = 'workspace-detail';
+  const payloads = ctx.document.getElementById('payloads');
+  detail.appendChild(payloads);
+  ctx.renderPayloads({}, session);
+
+  const enter = keyEvent('Enter', rowFor('s-1'));
+  assert.equal(ctx.handleRequestListKey(enter), true);
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const activeTab = payloads.querySelector('[role="tab"][aria-selected="true"]');
+  assert.equal(activeTab.textContent, 'Timing');
+  assert.equal(activeTab.focused, true, 'focus lands on the active inspector tab');
+  assert.deepEqual(selected, [], 'Enter on the selected row does not reload it');
+
+  rowFor('s-1').focused = false;
+  assert.equal(ctx.handleRequestListKey(keyEvent('Escape', activeTab)), true);
+  assert.equal(rowFor('s-1').focused, true);
+  assert.equal(ctx.handleRequestListKey(keyEvent('Escape', ctx.document.createElement('main'))), false, 'Esc outside the inspector is not ours');
+});
+
+test('row context menu opens from keyboard and offers copy, replay, compare and filter actions', () => {
+  const ctx = loadWebHelpers();
+  const { rowFor } = renderRequestListForKeys(ctx, [
+    requestRow({ sessionId: 's-1', targetAddress: 'api.example.com:443', responseStatusCode: '404', requestMethod: 'POST' }),
+    requestRow({ sessionId: 's-2', exchangeIndex: null, requestMethod: '', responseStatusCode: '', failureReason: 'CONNECT' })
+  ], 's-2');
+
+  const event = keyEvent('F10', rowFor('s-1'), { shiftKey: true });
+  assert.equal(ctx.handleRequestListKey(event), true);
+  assert.equal(event.prevented, true);
+  const menu = ctx.document.getElementById('row-context-menu-root').querySelector('[role="menu"]');
+  assert.ok(menu);
+  assert.equal(ctx.isRowContextMenuOpen(), true);
+  const items = Array.from(menu.querySelectorAll('[role="menuitem"]'));
+  assert.deepEqual(items.map(item => item.textContent), [
+    'Copy as cURL',
+    'Send via proxy',
+    'Compare with selected',
+    'Filter by host api.example.com',
+    'Filter by status 404',
+    'Filter by method POST'
+  ]);
+  assert.equal(items[0].focused, true, 'the first action takes focus');
+  assert.equal(items[2].disabled, undefined, 'another row is selected, so compare is available');
+
+  menu.listeners.keydown(keyEvent('ArrowDown', items[0]));
+  assert.equal(items[1].focused, true);
+  const escape = keyEvent('Escape', items[1]);
+  menu.listeners.keydown(escape);
+  assert.equal(escape.stopped, true, 'Esc closes the menu without reaching the inspector handler');
+  assert.equal(ctx.isRowContextMenuOpen(), false);
+  assert.equal(rowFor('s-1').focused, true, 'focus returns to the row');
+
+  // A failed connection has no request to copy, replay or compare.
+  ctx.handleRequestListKey(keyEvent('ContextMenu', rowFor('s-2')));
+  const failedItems = Array.from(ctx.document.getElementById('row-context-menu-root').querySelectorAll('[role="menuitem"]'));
+  assert.deepEqual(failedItems.filter(item => item.disabled).map(item => item.dataset.rowAction),
+    ['copy-curl', 'replay', 'compare', 'filter-host', 'filter-status', 'filter-method']);
+  ctx.closeRowContextMenu();
+});
+
+test('filter by status from the context menu applies the status filter', async () => {
+  const ctx = loadWebHelpers();
+  const { rowFor } = renderRequestListForKeys(ctx, [requestRow({ sessionId: 's-1', responseStatusCode: '502', targetAddress: '10.0.0.5:8080' })], 's-1');
+  const loads = [];
+  ctx.loadRequestsForRoute = async routeId => { loads.push(routeId); };
+  ctx.renderRequestTable = () => {};
+
+  ctx.openRowContextMenu(rowFor('s-1'));
+  const menu = ctx.document.getElementById('row-context-menu-root').querySelector('[role="menu"]');
+  await menu.querySelector('[data-row-action="filter-status"]').listeners.click();
+
+  assert.equal(ctx.getState('requestStatusCodeFilterValue'), '502');
+  assert.deepEqual(loads, [null], 'the list reloads across all routes with the new filter');
+  assert.equal(ctx.isRowContextMenuOpen(), false);
+
+  ctx.patchState({ requestSearchValue: '/orders host:old' });
+  await ctx.applyRequestFilterFromRow('host', '10.0.0.5');
+  assert.equal(ctx.getState('requestSearchValue'), '/orders host:10.0.0.5', 'filter by host writes a host: token');
+
+  assert.equal(ctx.hostFromAddress('10.0.0.5:8080'), '10.0.0.5');
+  assert.equal(ctx.hostFromAddress('[::1]:443'), '::1');
+  assert.equal(ctx.hostFromAddress('payments.internal'), 'payments.internal');
+});
+
+test('parseFilterQuery extracts method, status, host and failed tokens and keeps free text', () => {
+  const ctx = loadWebHelpers();
+  const parsed = ctx.parseFilterQuery('  method:post /orders status:5XX host:api.internal failed:true  checkout ');
+  assert.equal(parsed.method, 'POST');
+  assert.equal(parsed.status, '5xx');
+  assert.equal(parsed.host, 'api.internal');
+  assert.equal(parsed.failed, true);
+  assert.equal(parsed.q, '/orders checkout');
+  assert.deepEqual(Array.from(parsed.tokens, token => token.key), ['method', 'status', 'host', 'failed']);
+
+  const loose = ctx.parseFilterQuery('status:abc foo:bar method:GET method:PUT failed:no');
+  assert.equal(loose.status, null, 'an invalid status stays as text');
+  assert.equal(loose.method, 'PUT', 'the last token of a key wins');
+  assert.equal(loose.failed, false);
+  assert.equal(loose.q, 'status:abc foo:bar', 'unknown keys stay as free text');
+  assert.deepEqual(Array.from(loose.tokens, token => token.key), ['method', 'failed']);
+
+  assert.equal(ctx.parseFilterQuery('').q, '');
+  assert.equal(ctx.setFilterToken('/orders host:old', 'host', 'new.internal'), '/orders host:new.internal');
+  assert.equal(ctx.removeFilterToken('status:404 /orders status:abc', 'status'), '/orders status:abc');
+});
+
+test('status:5xx maps to a status class filter in the request query', async () => {
+  const ctx = loadWebHelpers();
+  const urls = [];
+  ctx.fetchJson = async url => { urls.push(url); return url.startsWith('/api/requests?') ? { requests: [] } : {}; };
+  ctx.patchState({
+    requestSearchValue: 'status:5xx host:payments /charge',
+    requestStatusCodeFilterValue: '200',
+    requestMethodFilterValue: 'GET',
+    requestFailedOnly: false
+  });
+
+  await ctx.loadRequestsForRoute('route-a');
+
+  const requests = new URLSearchParams(urls.find(url => url.startsWith('/api/requests?')).split('?')[1]);
+  assert.equal(requests.get('statusCode'), '5xx', 'the token wins over the status select');
+  assert.equal(requests.get('method'), 'GET', 'toolbar filters without a token still apply');
+  assert.equal(requests.get('host'), 'payments');
+  assert.equal(requests.get('q'), '/charge');
+  assert.equal(requests.get('failed'), null);
+  const facets = new URLSearchParams(urls.find(url => url.startsWith('/api/request-facets?')).split('?')[1]);
+  assert.equal(facets.get('statusCode'), null, 'facets keep counting the whole scope');
+});
+
+test('removing a filter chip updates the search text and reloads the list', async () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ requestSearchValue: 'method:POST /orders status:404', activeRoute: 'route-a', searchAllRoutes: false });
+  const toolbar = ctx.buildRequestToolbar(ctx.getState('requestSearchValue'), true);
+  const chips = toolbar.querySelector('.filter-chips');
+  assert.deepEqual(Array.from(chips.querySelectorAll('.filter-chip-label'), label => label.textContent), ['Method: POST', 'Status: 404']);
+  const removeStatus = chips.querySelector('[data-filter-key="status"] .filter-chip-remove');
+  assert.equal(removeStatus.dataset.action, 'remove-filter-chip');
+  assert.equal(removeStatus.getAttribute('aria-label'), 'Remove status filter');
+
+  const loads = [];
+  ctx.loadRequestsForRoute = async routeId => { loads.push(routeId); };
+  ctx.renderRequestTable = () => {};
+  await ctx.removeFilterChip('status');
+
+  assert.equal(ctx.getState('requestSearchValue'), 'method:POST /orders');
+  assert.equal(ctx.document.getElementById('request-search').value, 'method:POST /orders');
+  assert.deepEqual(loads, ['route-a']);
+  assert.equal(ctx.buildFilterChips('/orders only text'), null, 'no chips without tokens');
 });
 
 test('platformModifierLabel returns ⌘ on macOS', () => {
@@ -1706,6 +1945,15 @@ test('palette includes request actions for the selected request', () => {
 
   const none = ctx.buildPaletteCommands({}).map(command => command.label);
   assert.equal(none.includes('Copy as cURL'), false);
+  assert.equal(none.includes('Focus inspector'), false);
+
+  const withRow = ctx.buildPaletteCommands({
+    ...base,
+    requestRows: [{ sessionId: 's-1', exchangeIndex: 0, targetAddress: 'api.example.com:443', responseStatusCode: '500', requestMethod: 'PUT' }]
+  }).map(command => command.label);
+  for (const label of ['Focus inspector', 'Next request', 'Previous request', 'Filter by host api.example.com', 'Filter by status 500', 'Filter by method PUT']) {
+    assert.ok(withRow.includes(label), label);
+  }
 });
 
 test('heldMsFromEvents measures release minus arrival', () => {
@@ -1935,6 +2183,15 @@ test('describeNoResponse explains why there is no response', () => {
     'No response \u00b7 target connection failed'
   );
   assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'TARGET_CONNECT_FAILED' }, { type: 'DROP', details: { reason: 'outbound channel unavailable' } }] }),
+    'No response \u00b7 target connection failed',
+    'the automatic DROP after a failed connect is not the user dropping it'
+  );
+  assert.equal(
+    ctx.describeNoResponse({ events: [{ type: 'TLS_OUTBOUND_FAILED' }] }),
+    'No response \u00b7 TLS handshake with the target failed'
+  );
+  assert.equal(
     ctx.describeNoResponse({
       startedAt: '2026-12-17T01:00:00.000Z',
       endedAt: '2026-12-17T01:00:04.000Z',
@@ -2147,10 +2404,24 @@ test('loadSessionDetails clears loading overlay and shows retry state on error',
   assert.ok(errorState.querySelector('button'), 'expected Retry button');
 });
 
-test('route header exposes edit, duplicate and delete actions for narrow viewports', () => {
+test('route scope bar exposes edit, duplicate and delete actions for narrow viewports', () => {
   const ctx = loadWebHelpers();
   ctx.patchState({ proxyConfig: { routes: [{ id: 'orders-api' }] } });
-  const actions = ctx.buildRouteHeaderActions('orders-api', 0, true);
+  const bar = ctx.buildRouteScopeBar({
+    routeId: 'orders-api',
+    listenerAddress: '127.0.0.1:9000',
+    targetAddress: 'orders.internal:443',
+    total: 3,
+    liveCount: 0,
+    pendingCount: 0,
+    avgDurationMs: 120,
+    pendingStatClass: ''
+  });
+  assert.equal(bar.className, 'route-card route-header-card route-scope-bar');
+  assert.equal(bar.getAttribute('aria-label'), 'Route orders-api');
+  assert.ok(bar.querySelector('[data-action="toggle-route-intercept"]'), 'intercept stays one click away');
+  assert.ok(bar.querySelector('.route-stats'));
+  const actions = bar.querySelector('.route-header-actions');
   const editBtn = actions.querySelector('[data-action="edit-route"]');
   const dupBtn = actions.querySelector('[data-action="duplicate-route"]');
   const delBtn = actions.querySelector('[data-action="delete-route"]');
@@ -2634,7 +2905,7 @@ test('app.css uses flex-column shell layout instead of hardcoded 100vh - 65px vi
   assert.match(css, /\.app:has\(#app-layout:not\(\[hidden\]\)\)\s+#status-banner\s*\{[^}]*left:\s*calc\(var\(--sidebar-width\)\s*\+\s*12px\)/);
 });
 
-test('renderRouteHeader renders compact cross-route bar instead of large empty state when searchAllRoutes is active', () => {
+test('renderRouteHeader hides the route bar when All routes is in scope and keeps the exchange header', () => {
   const ctx = loadWebHelpers();
   ctx.updateTopbarSubtitle = () => {};
   ctx.patchState({
@@ -2664,14 +2935,7 @@ test('renderRouteHeader renders compact cross-route bar instead of large empty s
   ctx.renderRouteHeader();
 
   const header = ctx.document.getElementById('route-header');
-  const bar = header.querySelector('.cross-route-header-bar');
-  assert.ok(bar, 'should render compact .cross-route-header-bar');
-  assert.equal(header.querySelector('.empty-state'), null, 'should not render a large .empty-state in #route-header');
-  assert.match(bar.textContent, /Searching all routes/);
-  assert.match(bar.textContent, /Showing 1 of 12 matching requests/);
-  const backBtn = bar.querySelector('[data-action="exit-search-all-routes"]');
-  assert.ok(backBtn);
-  assert.equal(backBtn.textContent, 'Back to route');
+  assert.equal(header.children.length, 0, 'All routes needs no route bar: the toolbar scope select says what is shown');
 
   const exchangeHeader = ctx.document.getElementById('exchange-header');
   assert.ok(exchangeHeader.querySelector('.exchange-header'), 'should keep #exchange-header synced when a cross-route session is selected');
@@ -2725,18 +2989,19 @@ test('idle route and zero-route states avoid triple redundant empty-state boxes 
   assert.equal(ctx.document.getElementById('payloads').children.length, 0, '#payloads should not render a third redundant empty state');
 });
 
-test('buildRequestToolbar renders labeled controls for Method, Status, Time, Rows, and Density', () => {
+test('buildRequestToolbar renders labeled filters for Route, Method, Status and Time plus a Table options menu', () => {
   const ctx = loadWebHelpers();
   const toolbar = ctx.buildRequestToolbar('', false);
-  const fields = toolbar.querySelectorAll('label.toolbar-field');
-  assert.equal(fields.length, 5);
-  const labels = fields.map(field => field.querySelector('.toolbar-field-label').textContent);
-  assert.deepEqual(labels, ['Method', 'Status', 'Time', 'Rows', 'Density']);
-  assert.equal(fields[0].getAttribute('for'), 'request-method-filter');
-  assert.equal(fields[1].getAttribute('for'), 'request-status-code-filter');
-  assert.equal(fields[2].getAttribute('for'), 'request-time-range');
-  assert.equal(fields[3].getAttribute('for'), 'request-page-size');
-  assert.equal(fields[4].getAttribute('for'), 'request-density');
+  const filters = toolbar.children.filter(child => child.tagName === 'label' && child.className === 'toolbar-field');
+  const labels = filters.map(field => field.querySelector('.toolbar-field-label').textContent);
+  assert.deepEqual(labels, ['Route', 'Method', 'Status', 'Time']);
+  assert.equal(filters[0].getAttribute('for'), 'request-route-scope');
+  assert.equal(filters[1].getAttribute('for'), 'request-method-filter');
+  assert.equal(filters[2].getAttribute('for'), 'request-status-code-filter');
+  assert.equal(filters[3].getAttribute('for'), 'request-time-range');
+  const menu = toolbar.children[toolbar.children.length - 1];
+  assert.equal(menu.className, 'payload-actions-menu table-options-menu');
+  assert.match(menu.querySelector('summary').textContent, /Table options/);
 });
 
 test('buildRequestSortHeader renders semantic button inside th with aria-sort state', () => {
@@ -2781,6 +3046,7 @@ test('request table re-renders and intercept toggle preserve keyboard focus inst
   const ctx = loadWebHelpers();
   ctx.updateTopbarSubtitle = () => {};
   ctx.patchState({
+    searchAllRoutes: false,
     activeRoute: 'api',
     proxyConfig: {
       routes: [{
@@ -2920,7 +3186,7 @@ test('app.css defines 4-row .payload-card grid, >= 24px fold targets, 1-column .
   assert.equal(css.includes('.tl-item'), false);
 });
 
-test('renderPayloads renders Side-by-side and Stacked layout switcher and applies stacked class', () => {
+test('Headers and Body tabs render the Side-by-side and Stacked layout switcher and apply the stacked class', () => {
   const ctx = loadWebHelpers();
   const exchange = {
     request: { direction: 'CLIENT_TO_TARGET', size: 12, decoded: { isHttp: true, startLine: 'GET / HTTP/1.1', headers: [], bodyText: '' } },
@@ -2938,11 +3204,21 @@ test('renderPayloads renders Side-by-side and Stacked layout switcher and applie
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'false');
   assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), false);
 
+  assert.equal(payloads.querySelectorAll('.payload-details').length, 2, 'Headers tab shows both header sections');
+  assert.equal(payloads.querySelectorAll('.body-viewer').length, 0, 'Headers tab leaves bodies to the Body tab');
+
   ctx.setPayloadLayout('stacked');
   assert.equal(ctx.getState('payloadLayout'), 'stacked');
   assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), true);
   assert.equal(buttons[0].getAttribute('aria-pressed'), 'false');
   assert.equal(buttons[1].getAttribute('aria-pressed'), 'true');
+
+  ctx.setState('inspectorTab', 'body');
+  ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
+  assert.equal(payloads.querySelectorAll('.payload-layout-btn').length, 2);
+  assert.equal(payloads.querySelector('.payload-grid').classList.contains('payload-grid-stacked'), true);
+  assert.equal(payloads.querySelectorAll('.payload-details').length, 0, 'Body tab leaves headers to the Headers tab');
+  assert.match(payloads.textContent, /ok/);
 });
 
 test('buildPayloadCard renders compact empty-body state without line-number gutter when body is empty', () => {
@@ -3527,9 +3803,46 @@ test('request toolbar offers filtered HAR export only when rows are shown', () =
   const ctx = loadWebHelpers();
   assert.equal(ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]'), null);
   ctx.patchState({ requestRows: [{ sessionId: 's-1', exchangeIndex: 0 }] });
-  const button = ctx.buildRequestToolbar('', false).querySelector('[data-action="export-filtered-har"]');
+  const button = ctx.buildRequestToolbar('', false).querySelector('.table-options-panel [data-action="export-filtered-har"]');
   assert.ok(button);
   assert.match(button.textContent, /Export filtered as HAR/);
+});
+
+test('table options menu holds rows, density and filtered HAR export', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ requestRows: [{ sessionId: 's-1', exchangeIndex: 0 }] });
+  const menu = ctx.buildTableOptionsMenu();
+  const panel = menu.querySelector('.table-options-panel');
+  const fields = panel.querySelectorAll('label.toolbar-field');
+  assert.deepEqual(fields.map(field => field.getAttribute('for')), ['request-page-size', 'request-density']);
+  assert.deepEqual(fields.map(field => field.querySelector('.toolbar-field-label').textContent), ['Rows', 'Density']);
+  assert.ok(panel.querySelector('[data-action="export-filtered-har"]'));
+  assert.equal(menu.open, undefined, 'the menu starts closed');
+
+  ctx.patchState({ tableOptionsOpen: true });
+  assert.equal(ctx.buildTableOptionsMenu().open, true, 'a re-render keeps the menu open while a control inside it changes');
+});
+
+test('table density defaults to compact and page size defaults to 50 without stored preferences', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.window.uiState.requestPageSize, 50);
+  assert.equal(ctx.window.uiState.tableDensity, 'compact');
+
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  ctx.initializeTableDensity();
+  assert.equal(ctx.window.uiState.tableDensity, 'compact');
+  store.set('tcpmon-table-density', 'comfortable');
+  ctx.initializeTableDensity();
+  assert.equal(ctx.window.uiState.tableDensity, 'comfortable', 'a saved Comfortable choice still wins');
+
+  const pageSizes = ctx.renderPageSizeOptions.call(null);
+  ctx.window.uiState.requestPageSize = undefined;
+  assert.equal(ctx.renderPageSizeOptions().find(option => option.selected)?.value, '50');
+  assert.equal(pageSizes.length, 4);
 });
 
 test('formats hex dump rows with offset hex and ascii', () => {
@@ -3780,15 +4093,238 @@ test('frame preview opens binary frames in hex', async () => {
   assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  00 01 ff/);
 });
 
-test('websocket sessions show exchange and frames tabs', () => {
+test('inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions', () => {
   const ctx = loadWebHelpers();
-  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false });
-  assert.equal(ctx.document.getElementById('payloads').querySelector('[data-action="select-detail-tab"]'), null);
+  const payloads = ctx.document.getElementById('payloads');
+  const tabLabels = () => Array.from(payloads.querySelectorAll('[role="tab"]'), tab => tab.textContent);
 
-  ctx.renderPayloads({}, { sessionId: 's-1', websocket: true });
-  const tabs = ctx.document.getElementById('payloads').querySelectorAll('[data-action="select-detail-tab"]');
-  assert.deepEqual(Array.from(tabs, tab => tab.textContent), ['Exchange', 'Frames']);
-  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
+  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS']);
+  assert.equal(payloads.querySelector('[role="tablist"]').getAttribute('aria-label'), 'Exchange details');
+  assert.equal(payloads.querySelector('[role="tab"]').getAttribute('aria-selected'), 'true');
+  assert.equal(payloads.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), 'inspector-tab-headers');
+
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: true, events: [] });
+  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS', 'Frames']);
+
+  ctx.setState('inspectorTab', 'frames');
+  ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
+  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Headers', 'a stored Frames tab falls back on plain sessions');
+
+  ctx.setState('inspectorTab', 'tls');
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [], inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256' } });
+  assert.match(payloads.querySelector('[role="tabpanel"]').textContent, /TLS_AES_128_GCM_SHA256/);
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [] });
+  assert.match(payloads.querySelector('[role="tabpanel"]').textContent, /did not use TLS/);
+
+  ctx.setState('inspectorTab', 'timing');
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] });
+  assert.ok(payloads.querySelector('.timing-panel'));
+  assert.match(payloads.querySelector('.timing-panel-meta').textContent, /1 exchange/);
+});
+
+test('TLS tab renders certificate chain with expiry warning', () => {
+  const ctx = loadWebHelpers();
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const panel = ctx.buildTlsPanel({
+    inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256', sniHost: 'api.local', handshakeMs: 4, certificates: [] },
+    outboundTls: {
+      protocol: 'TLSv1.2',
+      cipherSuite: 'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256',
+      sniHost: 'api.example.com',
+      handshakeMs: 38,
+      peerVerified: false,
+      certificates: [
+        {
+          subject: 'CN=api.example.com,O=Example',
+          issuer: 'CN=Example CA,O=Example',
+          notAfter: '2027-01-07T12:00:00Z',
+          subjectAltNames: ['api.example.com', 'www.example.com'],
+          sha256Fingerprint: 'AB:CD'
+        },
+        { subject: 'CN=Example CA,O=Example', issuer: 'CN=Example Root', notAfter: '2026-11-30T00:00:00Z', subjectAltNames: [] }
+      ]
+    }
+  }, now);
+
+  const [inbound, outbound] = Array.from(panel.querySelectorAll('.tls-col'));
+  assert.match(inbound.textContent, /ALPN.*Not negotiated/);
+  assert.match(inbound.textContent, /SNI.*api\.local/);
+  assert.match(inbound.textContent, /The client sent no certificate/);
+
+  assert.match(outbound.textContent, /Handshake.*38 ms/);
+  assert.equal(outbound.querySelector('.tls-badge-warn').textContent, 'Not verified');
+  const certificates = Array.from(outbound.querySelectorAll('.tls-cert'));
+  assert.equal(certificates.length, 2);
+  assert.equal(certificates[0].querySelector('.tls-cert-subject').textContent, 'api.example.com');
+  assert.match(certificates[0].textContent, /Issued by Example CA/);
+  assert.match(certificates[0].textContent, /api\.example\.com, www\.example\.com/);
+  assert.match(certificates[0].textContent, /SHA-256 AB:CD/);
+  const expiringSoon = certificates[0].querySelector('.tls-badge');
+  assert.equal(expiringSoon.textContent, 'Expires in 20 days');
+  assert.ok(expiringSoon.className.includes('tls-badge-warn'), 'expiry within 30 days is a warning');
+  const expired = certificates[1].querySelector('.tls-badge');
+  assert.equal(expired.textContent, 'Expired 2026-11-30');
+  assert.ok(expired.className.includes('tls-badge-danger'));
+
+  assert.equal(ctx.certificateExpiry('2027-06-01T00:00:00Z', now).tone, 'ok');
+  assert.equal(ctx.certificateExpiry('2026-12-19T13:00:00Z', now).text, 'Expires in 1 day');
+
+  const failed = ctx.buildTlsPanel({ outboundTls: { sniHost: 'api.example.com', error: 'PKIX path building failed', certificates: [] } }, now);
+  const failedOutbound = Array.from(failed.querySelectorAll('.tls-col'))[1];
+  assert.equal(failedOutbound.querySelector('.tls-handshake-error').textContent, 'Handshake failed: PKIX path building failed');
+  assert.equal(failedOutbound.querySelector('.tls-chain'), null, 'a failed handshake has no chain to show');
+  assert.match(Array.from(failed.querySelectorAll('.tls-col'))[0].textContent, /Plain TCP from the client/);
+});
+
+test('TLS tab renders legacy sessions without ALPN and certificates', () => {
+  const ctx = loadWebHelpers();
+  const panel = ctx.buildTlsPanel({
+    inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256', peerCertificates: 0, handshake: 'SslHandshakeCompletionEvent(SUCCESS)' },
+    outboundTls: {}
+  });
+
+  const inbound = panel.querySelector('.tls-col');
+  assert.match(inbound.textContent, /TLS_AES_128_GCM_SHA256/);
+  assert.match(inbound.textContent, /Peer certs/);
+  assert.doesNotMatch(inbound.textContent, /ALPN|SNI|Not negotiated/, 'fields that were never recorded are not shown as missing');
+  assert.equal(inbound.querySelector('.tls-chain'), null);
+  assert.equal(ctx.buildTlsPanel({ inboundTls: {}, outboundTls: {} }), null);
+});
+
+test('timing tab renders the connection breakdown bar', () => {
+  const ctx = loadWebHelpers();
+  const section = ctx.buildConnectionBreakdown({
+    connectionTiming: { dnsMs: 4, connectMs: 12, tlsHandshakeMs: 38 },
+    events: [
+      { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-18T12:00:00.000Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.120Z' },
+      { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.150Z' }
+    ]
+  });
+
+  const segments = Array.from(section.querySelectorAll('.connection-breakdown-segment'));
+  assert.deepEqual(segments.map(segment => segment.dataset.phase), ['dns', 'connect', 'tls', 'wait', 'transfer']);
+  assert.deepEqual(segments.map(segment => segment.style.flexGrow), ['4', '12', '38', '120', '30'], 'widths follow the time spent');
+  assert.equal(section.querySelector('.connection-breakdown-bar').getAttribute('aria-label'),
+    'DNS 4 ms, Connect 12 ms, TLS 38 ms, Wait 120 ms, Transfer 30 ms');
+  const legend = Array.from(section.querySelectorAll('.connection-breakdown-legend li'), item => item.textContent);
+  assert.deepEqual(legend, ['DNS4 ms', 'Connect12 ms', 'TLS38 ms', 'Wait120 ms', 'Transfer30 ms']);
+});
+
+test('waterfall connect row uses the measured connection timing when present', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'CLIENT_CONNECTED', timestamp: '2026-12-18T12:00:00.000Z' },
+    { type: 'TARGET_CONNECTED', timestamp: '2026-12-18T12:00:00.020Z' },
+    { type: 'TLS_OUTBOUND', timestamp: '2026-12-18T12:00:00.090Z' },
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-18T12:00:00.100Z' },
+    { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.200Z' }
+  ];
+  const session = { startedAt: '2026-12-18T12:00:00.000Z', endedAt: '2026-12-18T12:00:00.300Z', events };
+
+  const measured = ctx.renderWaterfall({ ...session, connectionTiming: { dnsMs: 4, connectMs: 12, tlsHandshakeMs: 38 } });
+  assert.match(measured, /Connect \+ TLS<\/span>.*?<span class="wf-dur">54 ms<\/span>/, 'same total as the breakdown bar');
+
+  const legacy = ctx.renderWaterfall(session);
+  assert.match(legacy, /Connect \+ TLS<\/span>.*?<span class="wf-dur">90 ms<\/span>/, 'older sessions keep the event span');
+  const instant = ctx.renderWaterfall({ ...session, connectionTiming: { connectMs: 0, tlsHandshakeMs: 0 } });
+  assert.match(instant, /Connect \+ TLS<\/span>.*?<span class="wf-dur">&lt;1 ms<\/span>/, 'a sub-millisecond connect keeps its row');
+  assert.equal(ctx.measuredUpstreamMs({ connectMs: 2 }), 2);
+  assert.equal(ctx.measuredUpstreamMs({}), null);
+});
+
+test('timing tab hides missing phases for legacy sessions', () => {
+  const ctx = loadWebHelpers();
+  const events = [
+    { type: 'PAYLOAD', direction: 'CLIENT_TO_TARGET', timestamp: '2026-12-18T12:00:00.000Z' },
+    { type: 'PAYLOAD', direction: 'TARGET_TO_CLIENT', timestamp: '2026-12-18T12:00:00.080Z' }
+  ];
+
+  const legacy = ctx.computeConnectionBreakdown({ events });
+  assert.deepEqual(Array.from(legacy, phase => phase.key), ['wait', 'transfer'], 'no connection timing before v20');
+
+  const ipTarget = ctx.computeConnectionBreakdown({ connectionTiming: { connectMs: 2 }, events });
+  assert.deepEqual(Array.from(ipTarget, phase => phase.key), ['connect', 'wait', 'transfer'], 'no DNS or TLS phases for a plain IP target');
+
+  assert.equal(ctx.buildConnectionBreakdown({ connectionTiming: {}, events: [] }), null, 'nothing to show without any phase');
+});
+
+test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  const session = { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] };
+  ctx.patchState({ lastLoadedSession: session, activeExchangeIndex: 0 });
+  ctx.initializeInspectorTab();
+  assert.equal(ctx.getState('inspectorTab'), 'headers', 'Headers is the default tab');
+
+  const payloads = ctx.document.getElementById('payloads');
+  ctx.renderPayloads({}, session);
+  const pressKey = key => {
+    let prevented = false;
+    payloads.querySelector('[role="tablist"]').listeners.keydown({ key, preventDefault: () => { prevented = true; } });
+    return prevented;
+  };
+
+  assert.equal(pressKey('ArrowRight'), true);
+  assert.equal(ctx.getState('inspectorTab'), 'body');
+  const selected = payloads.querySelector('[aria-selected="true"]');
+  assert.equal(selected.textContent, 'Body');
+  assert.equal(selected.tabIndex, 0);
+  assert.equal(selected.focused, true, 'focus follows the selected tab');
+  assert.equal(store.get('tcpmon-inspector-tab'), 'body');
+
+  pressKey('End');
+  assert.equal(ctx.getState('inspectorTab'), 'tls');
+  pressKey('ArrowRight');
+  assert.equal(ctx.getState('inspectorTab'), 'headers', 'ArrowRight wraps to the first tab');
+  pressKey('ArrowLeft');
+  assert.equal(ctx.getState('inspectorTab'), 'tls', 'ArrowLeft wraps to the last tab');
+  pressKey('Home');
+  assert.equal(ctx.getState('inspectorTab'), 'headers');
+  assert.equal(pressKey('a'), false, 'other keys are left alone');
+
+  ctx.selectInspectorTab('timing');
+  ctx.setState('inspectorTab', 'headers');
+  ctx.initializeInspectorTab();
+  assert.equal(ctx.getState('inspectorTab'), 'timing', 'the stored tab is restored');
+});
+
+test('inspector summary shows method, url, status, duration and size', () => {
+  const ctx = loadWebHelpers();
+  const session = {
+    sessionId: 's-1',
+    inboundTls: { protocol: 'TLSv1.3' },
+    exchanges: [{
+      index: 0,
+      request: { decoded: { headers: [{ name: 'Host', value: 'api.example.test' }] } }
+    }]
+  };
+  const selection = ctx.buildActiveSelectionViewModel({
+    sessionId: 's-1',
+    exchangeIndex: 0,
+    requestMethod: 'POST',
+    requestPath: '/orders?id=7',
+    responseStatusCode: 201,
+    durationMs: 42,
+    responseSizeBytes: 2048
+  }, 's-1', session);
+
+  const summary = ctx.buildInspectorSummary(selection);
+  assert.equal(summary.querySelector('.method-badge').textContent, 'POST');
+  assert.equal(summary.querySelector('.exchange-header-path').textContent, 'https://api.example.test/orders?id=7');
+  assert.equal(summary.querySelector('.status-badge').textContent, '201');
+  assert.equal(summary.querySelector('.exchange-header-duration').textContent, '42 ms');
+  assert.equal(summary.querySelector('.exchange-header-size').textContent, '2.0 KB');
+
+  assert.equal(ctx.buildExchangeRequestUrl({ exchanges: [{ index: 0, request: { decoded: { headers: [] } } }] }, 0, '/plain'), '/plain',
+    'without a Host header the summary keeps the path');
+  assert.equal(ctx.buildExchangeRequestUrl({ exchanges: [{ index: 0, request: { decoded: { headers: [{ name: 'host', value: 'svc:8080' }] } } }] }, 0, '/x'),
+    'http://svc:8080/x', 'plain connections use http');
 });
 
 test('frames tab loads frames and appends new ones after the last seq', async () => {
@@ -3801,7 +4337,7 @@ test('frames tab loads frames and appends new ones after the last seq', async ()
       : { frames: [wsFrame(1, 'CLIENT_TO_TARGET', 1, 'hi'), wsFrame(2, 'TARGET_TO_CLIENT', 1, 'hello')], hasMore: false };
   };
   ctx.document.getElementById('ws-frames-panel');
-  ctx.patchState({ activeSession: 's-ws', detailTab: 'frames' });
+  ctx.patchState({ activeSession: 's-ws', inspectorTab: 'frames' });
 
   ctx.showWebSocketFrames('s-ws');
   await new Promise(resolve => setTimeout(resolve, 0));
@@ -3883,4 +4419,518 @@ test('final fragment preview shows the reassembled message', () => {
   assert.match(preview.querySelector('.payload-body-title').textContent, /Text message reassembled from fragments/);
   assert.equal(preview.querySelector('.body-viewer').dataset.mode, 'json');
   assert.match(preview.querySelector('.body-viewer-code').textContent, /"greeting": "hi"/);
+});
+
+test('pausing live capture buffers SSE refreshes and counts new requests', async () => {
+  const ctx = loadWebHelpers();
+  ctx.renderApp = async () => {};
+  ctx.window.uiState.activeRoute = 'orders';
+  ctx.window.uiState.searchAllRoutes = false;
+
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'orders' }), false, 'a live list counts nothing');
+
+  await ctx.toggleLiveCapture();
+  assert.equal(ctx.window.uiState.liveCapturePaused, true);
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'orders' }), true);
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'billing' }), false, 'other routes are out of scope');
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-updated', routeId: 'orders' }), false, 'only new connections are counted');
+  assert.equal(ctx.window.uiState.bufferedNewRequestCount, 1);
+  ctx.window.uiState.searchAllRoutes = true;
+  assert.equal(ctx.noteLiveCaptureEvent({ type: 'session-created', routeId: 'billing' }), true, 'All routes counts every route');
+  assert.equal(ctx.window.uiState.bufferedNewRequestCount, 2);
+  ctx.window.uiState.searchAllRoutes = false;
+
+  // A paused refresh keeps the rows on screen and still refreshes route stats.
+  const urls = [];
+  ctx.fetchJson = async url => {
+    urls.push(url);
+    return url.startsWith('/api/sessions')
+      ? { sessions: [{ sessionId: 's1', routeId: 'orders' }], routeStats: {} }
+      : { requests: [{ sessionId: 's1', exchangeIndex: 0 }] };
+  };
+  ctx.groupedRoutes = () => [{ routeId: 'orders' }];
+  const frozenRows = [{ sessionId: 's0', exchangeIndex: 0 }];
+  ctx.window.uiState.requestRows = frozenRows;
+  ctx.window.uiState.activeSession = 's0';
+  await ctx.refreshSessionsView(true, false, { keepRequestRows: true });
+  assert.deepEqual(urls, ['/api/sessions']);
+  assert.equal(ctx.window.uiState.requestRows, frozenRows);
+});
+
+test('resuming live capture refreshes the list and clears the new requests pill', async () => {
+  const ctx = loadWebHelpers();
+  const refreshCalls = [];
+  ctx.refreshSessionsView = async (...args) => { refreshCalls.push(args); };
+  ctx.window.uiState.liveCapturePaused = true;
+  ctx.window.uiState.bufferedNewRequestCount = 2;
+
+  const pausedSlot = ctx.buildLiveCaptureSlot();
+  assert.equal(pausedSlot.children.length, 1);
+  assert.equal(pausedSlot.children[0].dataset.action, 'resume-live-capture');
+  assert.match(pausedSlot.textContent, /2 new connections/);
+  assert.match(pausedSlot.textContent, /Resume capture/);
+
+  ctx.window.uiState.bufferedNewRequestCount = 0;
+  assert.match(ctx.buildLiveCaptureSlot().textContent, /Capture paused/);
+  ctx.window.uiState.bufferedNewRequestCount = 1;
+  assert.match(ctx.buildLiveCaptureSlot().textContent, /1 new connection(?!s)/);
+
+  await ctx.resumeLiveCapture();
+  assert.equal(ctx.window.uiState.liveCapturePaused, false);
+  assert.equal(ctx.window.uiState.bufferedNewRequestCount, 0);
+  assert.equal(refreshCalls.length, 1);
+  assert.equal(refreshCalls[0][2], undefined, 'resume reloads the request rows');
+  assert.equal(ctx.document.getElementById('live-capture-slot').children.length, 0);
+  assert.equal(ctx.buildLiveCaptureSlot().children.length, 0);
+});
+
+test('follow newest selects the newest row after a session-created refresh', async () => {
+  const ctx = loadWebHelpers();
+  const selected = [];
+  ctx.selectSession = async (sessionId, exchangeIndex) => { selected.push(`${sessionId}:${exchangeIndex}`); };
+  Object.assign(ctx.window.uiState, {
+    followNewest: true,
+    activeSession: 'a',
+    activeExchangeIndex: 0,
+    requestCursorStack: [],
+    requestRows: [
+      { sessionId: 'a', exchangeIndex: 0, startedAt: '2026-12-18T10:00:00Z' },
+      { sessionId: 'b', exchangeIndex: 1, startedAt: '2026-12-18T10:00:05Z' }
+    ]
+  });
+
+  assert.equal(await ctx.applyFollowNewest(), true);
+  assert.deepEqual(selected, ['b:1']);
+  assert.equal(await ctx.applyFollowNewest(), false, 'a row is followed once');
+
+  ctx.window.uiState.requestRows.push({ sessionId: 'c', exchangeIndex: 0, startedAt: '2026-12-18T10:00:09Z' });
+  ctx.window.uiState.liveCapturePaused = true;
+  assert.equal(await ctx.applyFollowNewest(), false, 'a paused list never moves the selection');
+  ctx.window.uiState.liveCapturePaused = false;
+  ctx.window.uiState.requestCursorStack = ['cursor-1'];
+  assert.equal(await ctx.applyFollowNewest(), false, 'older pages are not followed');
+  ctx.window.uiState.requestCursorStack = [];
+  ctx.window.uiState.followNewest = false;
+  assert.equal(await ctx.applyFollowNewest(), false);
+  assert.deepEqual(selected, ['b:1']);
+});
+
+test('new rows get the highlight class and app.css disables it under reduced motion', () => {
+  const ctx = loadWebHelpers();
+  const first = [{ sessionId: 'a', exchangeIndex: 0 }];
+  const second = [{ sessionId: 'b', exchangeIndex: 0 }, { sessionId: 'a', exchangeIndex: 0 }];
+
+  assert.equal(ctx.takeNewRequestRowKeys(first, 'orders').size, 0, 'the first render has nothing new');
+  const fresh = ctx.takeNewRequestRowKeys(second, 'orders');
+  assert.deepEqual([...fresh], ['b:0']);
+  assert.equal(ctx.takeNewRequestRowKeys(second, 'orders').size, 0, 'a re-render of the same rows has nothing new');
+  assert.equal(ctx.takeNewRequestRowKeys(first.concat({ sessionId: 'z', exchangeIndex: 0 }), 'billing').size, 0,
+    'another route or filter is a new list, not new rows');
+
+  const table = ctx.buildRequestTableElement(second, null, 0, false, { newRowKeys: fresh });
+  const rows = table.querySelectorAll('tr.session-entry');
+  assert.equal(rows[0].classList.contains('is-new'), true);
+  assert.equal(rows[1].classList.contains('is-new'), false);
+
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /tr\.session-entry\.is-new > td \{\s*animation: row-arrive/);
+  const reducedMotion = css.slice(css.indexOf('@media (prefers-reduced-motion: reduce)'));
+  assert.match(reducedMotion.slice(0, reducedMotion.indexOf('/* Per-route interception */')),
+    /tr\.session-entry\.is-new > td,?[^{]*\{\s*animation: none;/);
+});
+
+test('p shortcut toggles live capture and is listed in the shortcuts modal', () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'p' }), true);
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'P' }), true);
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'p', metaKey: true }), false, 'Cmd+P stays the browser print shortcut');
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'p', ctrlKey: true }), false);
+  assert.equal(ctx.isLiveCaptureShortcut({ key: 'o' }), false);
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /<dt><kbd>P<\/kbd><\/dt><dd>Pause or resume live capture<\/dd>/);
+  assert.match(html, /<script defer src="\/assets\/js\/live-capture\.js"><\/script>/);
+  assert.match(html, /<div id="topbar-capture"><\/div>/);
+
+  const live = ctx.buildCaptureStatePill({ liveCapturePaused: false, followNewest: false });
+  const [toggle, follow] = live.children;
+  assert.equal(toggle.dataset.action, 'toggle-live-capture');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.match(toggle.textContent, /Capturing/);
+  assert.match(toggle.getAttribute('aria-label'), /^Capturing: pause capture \(P\)$/);
+  assert.equal(follow.getAttribute('aria-pressed'), 'false');
+  assert.equal(follow.textContent, 'Follow newest');
+
+  const paused = ctx.buildCaptureStatePill({ liveCapturePaused: true, followNewest: true });
+  assert.equal(paused.children[0].getAttribute('aria-pressed'), 'true');
+  assert.match(paused.children[0].textContent, /Paused/);
+  assert.equal(paused.children[1].getAttribute('aria-pressed'), 'true');
+
+  const commands = ctx.buildPaletteCommands({ liveCapturePaused: true });
+  assert.equal(commands.find(command => command.id === 'toggle-live-capture')?.label, 'Resume capture');
+  assert.equal(ctx.buildPaletteCommands({}).find(command => command.id === 'toggle-live-capture')?.label, 'Pause capture');
+});
+
+test('request scope defaults to all routes and the toolbar scope select filters by route', async () => {
+  const ctx = loadWebHelpers();
+  assert.equal(ctx.window.uiState.searchAllRoutes, true);
+  ctx.patchState({
+    proxyConfig: { routes: [{ id: 'orders' }, { id: 'billing' }] },
+    allSessions: [],
+    routeOrder: []
+  });
+
+  const options = ctx.buildRouteScopeOptions([{ routeId: 'orders' }, { routeId: 'billing' }]);
+  assert.deepEqual(Array.from(options, option => option.label), ['All routes', 'orders', 'billing']);
+  assert.equal(options.find(option => option.selected).value, '');
+
+  const loaded = [];
+  ctx.loadRequestsForRoute = async routeId => { loaded.push(routeId); ctx.window.uiState.requestRows = []; };
+  ctx.renderApp = async () => {};
+  ctx.renderRouteSelectionState = async () => {};
+
+  await ctx.setRequestScope('billing');
+  assert.equal(ctx.window.uiState.searchAllRoutes, false);
+  assert.equal(ctx.window.uiState.activeRoute, 'billing');
+  assert.equal(ctx.buildRouteScopeOptions([{ routeId: 'orders' }, { routeId: 'billing' }]).find(option => option.selected).value, 'billing');
+
+  await ctx.setRequestScope('');
+  assert.equal(ctx.window.uiState.searchAllRoutes, true);
+  assert.deepEqual(loaded, ['billing', null], 'All routes loads requests without a route filter');
+
+  // With All routes in scope, opening a row from another route keeps the list wide.
+  ctx.selectSession = async () => {};
+  ctx.selectRoute = async () => { throw new Error('must not narrow the scope'); };
+  await ctx.selectSessionRow('s-9', 0, 'orders');
+  assert.equal(ctx.window.uiState.searchAllRoutes, true);
+  assert.equal(ctx.window.uiState.activeRoute, 'orders', 'the row route becomes the context for route actions');
+});
+
+test('routes panel exposes Add route as the only primary action and the rest in More', () => {
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  const header = html.slice(html.indexOf('<div class="sidebar-header">'), html.indexOf('route-search-section'));
+  const primaries = header.match(/class="primary[^"]*"/g) || [];
+  assert.equal(primaries.length, 1);
+  assert.match(header, /id="add-route-btn" class="primary add-route-btn"/);
+  const more = header.slice(header.indexOf('sidebar-more-menu'));
+  for (const [id, label] of [
+    ['new-request-btn', 'New request'],
+    ['import-har-btn', 'Import HAR file'],
+    ['export-sessions-btn', 'Export sessions archive'],
+    ['import-sessions-btn', 'Import sessions archive']
+  ]) {
+    assert.match(more, new RegExp(`id="${id}" class="payload-menu-item"[^>]*data-icon-label="${label}"`));
+  }
+});
+
+test('route rows show the full target address and move row actions to an overflow menu', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({
+    proxyConfig: {
+      routes: [{
+        id: 'fakestore-api',
+        listener: { host: '127.0.0.1', port: 9000 },
+        target: { host: 'fakestoreapi.com', port: 443 }
+      }]
+    }
+  });
+  const row = ctx.buildRouteListItem({
+    routeId: 'fakestore-api',
+    sessions: [],
+    status: 'closed',
+    requestCount: 4,
+    listenerAddress: '127.0.0.1:9000'
+  }, 'fakestore-api');
+
+  assert.equal(row.querySelector('.route-target-line').textContent, '→ fakestoreapi.com:443');
+  assert.equal(row.querySelector('.route-flow').textContent, '127.0.0.1:9000');
+  assert.equal(row.querySelector('.route-actions'), null, 'no inline icon cluster');
+
+  const menu = row.querySelector('details.route-row-menu');
+  assert.ok(menu);
+  assert.equal(menu.querySelector('summary').getAttribute('aria-label'), 'Actions for route "fakestore-api"');
+  const items = menu.querySelectorAll('.payload-menu-item');
+  assert.deepEqual(Array.from(items, item => item.dataset.action), ['edit-route', 'duplicate-route', 'delete-route']);
+  assert.ok(items.every(item => item.dataset.routeId === 'fakestore-api'));
+  assert.match(items[2].textContent, /Delete route/);
+});
+
+test('routes panel collapsed state persists', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = {
+    getItem: key => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value))
+  };
+  const layout = ctx.document.getElementById('app-layout');
+  const toggle = ctx.document.getElementById('routes-panel-toggle');
+
+  ctx.initializeRoutesPanel();
+  assert.equal(ctx.window.uiState.routesPanelCollapsed, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+
+  assert.equal(ctx.toggleRoutesPanel(), true);
+  assert.ok(layout.classList.contains('routes-collapsed'));
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(toggle.getAttribute('aria-label'), 'Show routes');
+  assert.equal(store.get('tcpmon-routes-panel-collapsed'), 'true');
+
+  const reloaded = loadWebHelpers();
+  reloaded.localStorage = ctx.localStorage;
+  reloaded.initializeRoutesPanel();
+  assert.equal(reloaded.window.uiState.routesPanelCollapsed, true);
+  assert.ok(reloaded.document.getElementById('app-layout').classList.contains('routes-collapsed'));
+
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /@media \(min-width: 1181px\) \{\s*\.layout\.routes-collapsed \{\s*grid-template-columns: 52px minmax\(0, 1fr\);/);
+});
+
+test('latencyTone marks only page outliers as warn and keeps the rest neutral', () => {
+  const ctx = loadWebHelpers();
+  const rows = [120, 180, 240, 300, 650, 700, 720, 760, 800, 1500].map(durationMs => ({ durationMs }));
+  const stats = ctx.computeLatencyPageStats(rows);
+  assert.equal(stats.p90, 800);
+  assert.equal(ctx.latencyTone({ durationMs: 1500 }, stats), 'warn', 'above p90 and above 500 ms');
+  assert.equal(ctx.latencyTone({ durationMs: 760 }, stats), 'neutral', 'slow but not an outlier on this page');
+  assert.equal(ctx.latencyTone({ durationMs: 120 }, stats), 'neutral');
+  assert.equal(ctx.latencyTone({ durationMs: 2400 }, stats), 'danger', 'above LATENCY_DANGER_MS is always red');
+  assert.equal(ctx.latencyTone({ durationMs: null }, stats), null);
+
+  const fast = ctx.computeLatencyPageStats([10, 20, 30, 40, 50, 60, 70, 80, 90, 400].map(durationMs => ({ durationMs })));
+  assert.equal(ctx.latencyTone({ durationMs: 400 }, fast), 'neutral', 'outliers under 500 ms stay neutral');
+  assert.deepEqual({ ...ctx.computeLatencyPageStats([{ durationMs: null }]) }, { p90: null });
+
+  const table = ctx.buildRequestTableElement(rows.map((row, index) => ({
+    sessionId: `s-${index}`, exchangeIndex: 0, requestMethod: 'GET', requestPath: '/', durationMs: row.durationMs
+  })), null, 0);
+  const durationClasses = table.querySelectorAll('td[data-column="duration"] span').map(span => span.className);
+  assert.equal(durationClasses.filter(name => name === 'latency-warn').length, 1);
+  assert.equal(durationClasses.filter(name => name === 'latency-danger').length, 0);
+});
+
+test('formatClockTime renders absolute time with milliseconds and the cell keeps the relative tooltip', () => {
+  const ctx = loadWebHelpers();
+  const now = new Date(2026, 11, 18, 10, 0, 0, 0);
+  const sameDay = new Date(2026, 11, 18, 9, 5, 7, 42);
+  assert.equal(ctx.formatClockTime(sameDay.toISOString(), now), '09:05:07.042');
+  assert.match(ctx.formatClockTime(new Date(2026, 3, 25, 12, 48, 3, 5).toISOString(), now), / 12:48:03\.005$/, 'earlier days keep a date prefix');
+  assert.equal(ctx.formatClockTime('', now), '');
+
+  const startedAt = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  const cell = ctx.buildStartedCell(startedAt);
+  assert.match(cell.textContent, /^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  assert.equal(cell.title, '5m ago');
+
+  const table = ctx.buildRequestTableElement([
+    { sessionId: 's-1', exchangeIndex: 0, requestMethod: 'GET', requestPath: '/', startedAt }
+  ], null, 0);
+  assert.equal(table.querySelector('td[data-column="started"]').title, '5m ago');
+});
+
+test('numeric request columns use tabular numbers and right alignment', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /\.request-table \[data-column="duration"\],\s*\.request-table \[data-column="size"\] \{\s*text-align: right;\s*font-variant-numeric: tabular-nums;/);
+  assert.match(css, /\.request-table \.started-cell \{\s*font-variant-numeric: tabular-nums;/);
+});
+
+test('app.css type scale keeps at least a 1.25 ratio between heading steps', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const token = name => Number(new RegExp(`--text-${name}: (\\d+)px;`).exec(css)[1]);
+  assert.ok(token('lg') / token('base') >= 1.25, 'section heading vs body');
+  assert.ok(token('xl') / token('lg') >= 1.25, 'page heading vs section heading');
+  assert.match(css, /\.sidebar h2,\s*\.content h2 \{\s*margin: 0;\s*font-size: var\(--text-lg\);/);
+  assert.match(css, /\.overview-toolbar h2 \{\s*margin: 0;\s*font-size: var\(--text-xl\);/);
+
+  // Uppercase micro labels reach WCAG AA (4.5:1) on every surface in both themes.
+  const luminance = hex => {
+    const channels = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+  };
+  const contrast = (a, b) => {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const [light, dark] = [/:root \{([\s\S]*?)\n\}/, /:root\[data-theme="dark"\] \{([\s\S]*?)\n\}/].map(pattern => pattern.exec(css)[1]);
+  for (const block of [light, dark]) {
+    const value = name => new RegExp(`--${name}: (#[0-9a-f]{6});`, 'i').exec(block)[1];
+    for (const surface of ['canvas', 'surface', 'surface-2', 'surface-3']) {
+      assert.ok(contrast(value('text-label'), value(surface)) >= 4.5, `--text-label on --${surface}`);
+    }
+  }
+  const labelRules = css.match(/[^{}]+\{[^{}]*text-transform: uppercase;[^{}]*\}/g) || [];
+  assert.ok(labelRules.length > 0);
+  for (const rule of labelRules) {
+    assert.doesNotMatch(rule, /color: var\(--text-muted\)/, `uppercase label keeps the muted tone: ${rule.split('{')[0].trim()}`);
+  }
+});
+
+test('clear asks for confirmation and calls DELETE /api/sessions with the active scope', async () => {
+  const ctx = loadWebHelpers();
+  const dialogs = [];
+  const requests = [];
+  const statuses = [];
+  ctx.showConfirmDialog = options => dialogs.push(options);
+  ctx.closeConfirmModal = () => {};
+  ctx.setStatus = (type, text) => statuses.push({ type, text });
+  ctx.scheduleListRefresh = () => {};
+  ctx.scheduleRequestTableRefresh = () => {};
+  ctx.fetchJson = async (url, options) => {
+    requests.push({ url, method: options && options.method });
+    return { deletedCount: 3, keptCount: 1 };
+  };
+
+  const pill = ctx.buildCaptureStatePill(ctx.window.uiState);
+  const clearButton = pill.querySelector('#clear-captured-btn');
+  assert.equal(clearButton.dataset.action, 'clear-captured-requests');
+  assert.equal(clearButton.title, 'Clear captured requests');
+
+  ctx.patchState({ searchAllRoutes: false, activeRoute: 'orders', requestFacets: { totalRequests: 4 } });
+  ctx.confirmClearCapturedRequests();
+  assert.equal(requests.length, 0, 'nothing is deleted before confirming');
+  assert.equal(dialogs[0].title, 'Clear captured requests');
+  assert.match(dialogs[0].message, /^Delete 4 captured requests for route "orders"\? This cannot be undone\./);
+  assert.equal(dialogs[0].tone, 'danger');
+
+  await dialogs[0].onConfirm();
+  assert.deepEqual(requests[0], { url: '/api/sessions?routeId=orders', method: 'DELETE' });
+  assert.deepEqual(statuses[0], { type: 'success', text: 'Cleared 3 captured connections; kept 1 still open' });
+
+  ctx.patchState({ searchAllRoutes: true, requestFacets: { totalRequests: 1 } });
+  ctx.confirmClearCapturedRequests();
+  assert.match(dialogs[1].message, /^Delete 1 captured request for all routes\?/);
+  await dialogs[1].onConfirm();
+  assert.deepEqual(requests[1], { url: '/api/sessions', method: 'DELETE' });
+});
+
+test('sessions-cleared event refreshes the list and clears the selection', () => {
+  const ctx = loadWebHelpers();
+  let listRefreshes = 0;
+  let tableRefreshes = 0;
+  ctx.scheduleListRefresh = () => { listRefreshes += 1; };
+  ctx.scheduleRequestTableRefresh = () => { tableRefreshes += 1; };
+
+  ctx.patchState({ activeSession: 's-1', activeRoute: 'orders', lastLoadedSession: { sessionId: 's-1', routeId: 'orders' } });
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: 'billing' });
+  assert.equal(ctx.getState('activeSession'), 's-1', 'clearing another route keeps the selection');
+  assert.equal(listRefreshes, 1);
+  assert.equal(tableRefreshes, 1);
+
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: 'orders' });
+  assert.equal(ctx.getState('activeSession'), null);
+  assert.equal(ctx.getState('lastLoadedSession'), null);
+  assert.match(ctx.document.getElementById('payloads').textContent, /Captured requests were cleared/);
+  assert.equal(listRefreshes, 2);
+  assert.equal(tableRefreshes, 2);
+
+  ctx.patchState({ activeSession: 's-2', lastLoadedSession: { sessionId: 's-2', routeId: 'billing' } });
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: null });
+  assert.equal(ctx.getState('activeSession'), null, 'a clear of every route drops any selection');
+
+  let fullReloads = 0;
+  ctx.refreshSessionsView = async () => { fullReloads += 1; };
+  ctx.patchState({ liveCapturePaused: true });
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: null });
+  assert.equal(fullReloads, 1, 'a paused list still drops the cleared rows');
+  assert.equal(tableRefreshes, 3, 'the paused path does not schedule the live refresh');
+});
+
+test('refreshSessionsView keeps an emptied configured route in scope and drops stale rows when nothing is left', async () => {
+  const ctx = loadWebHelpers();
+  ctx.renderApp = async () => {};
+  const otherSession = { sessionId: 'other-1', routeId: 'billing', status: 'CLOSED' };
+  let sessions = [otherSession];
+  ctx.fetchJson = async url => {
+    if (url === '/api/sessions') return { sessions, routeStats: {} };
+    if (url.startsWith('/api/requests?')) return { requests: [], hasMore: false };
+    if (url.startsWith('/api/request-facets?')) return { totalRequests: 0 };
+    return {};
+  };
+  ctx.patchState({
+    proxyConfig: { routes: [{ id: 'orders' }, { id: 'billing' }] },
+    activeRoute: 'orders',
+    searchAllRoutes: false,
+    activeSession: null,
+    requestRows: [{ sessionId: 'gone', exchangeIndex: 0 }]
+  });
+
+  await ctx.refreshSessionsView(true, false);
+  assert.equal(ctx.getState('activeRoute'), 'orders', 'the cleared route stays in scope instead of jumping to billing');
+  assert.equal(ctx.getState('activeSession'), null);
+
+  sessions = [];
+  ctx.patchState({ requestRows: [{ sessionId: 'gone', exchangeIndex: 0 }], requestFacets: { totalRequests: 5 } });
+  await ctx.refreshSessionsView(true, false);
+  assert.equal(ctx.getState('requestRows').length, 0, 'no stale rows survive a clear of every route');
+  assert.equal(ctx.getState('requestFacets').totalRequests, 0);
+});
+
+test('status cell shows failure badge for failed sessions', () => {
+  const ctx = loadWebHelpers();
+  const cases = [
+    ['TLS_OUTBOUND', 'TLS failed', /handshake with the target/],
+    ['TLS_INBOUND', 'TLS failed', /handshake with the client/],
+    ['CONNECT', 'Connect failed', /could not connect/],
+    ['TARGET_ERROR', 'Target error', /target failed/],
+    ['CLIENT_ERROR', 'Client error', /client connection failed/]
+  ];
+  for (const [failureReason, label, description] of cases) {
+    const badge = ctx.buildStatusCell({ sessionId: 's-1', exchangeIndex: null, responseStatusCode: '', failureReason }).querySelector('.status-badge');
+    assert.equal(badge.textContent, label);
+    assert.ok(badge.classList.contains('status-failed'));
+    assert.match(badge.title, description);
+  }
+  const answered = ctx.buildStatusCell({ sessionId: 's-2', responseStatusCode: '200', failureReason: 'CLIENT_ERROR' });
+  assert.equal(answered.querySelector('.status-badge').textContent, '200', 'a response status wins over a late connection error');
+});
+
+test('Failed quick filter sets failed=true and shows the facet count', async () => {
+  const ctx = loadWebHelpers();
+  const requested = [];
+  ctx.fetchJson = async url => {
+    requested.push(url);
+    if (url.startsWith('/api/request-facets')) return { totalRequests: 9, failedCount: 3 };
+    return { requests: [{ sessionId: 'f-1', exchangeIndex: null, routeId: 'orders', failureReason: 'CONNECT' }], hasMore: false };
+  };
+  ctx.patchState({ activeRoute: 'orders', searchAllRoutes: false, requestFacets: { failedCount: 0 } });
+  assert.equal(ctx.buildRequestToolbar('', false).querySelector('#request-failed-filter'), null, 'hidden while the scope has no failures');
+
+  ctx.patchState({ requestFacets: { failedCount: 3 } });
+  const toggle = ctx.buildRequestToolbar('', false).querySelector('#request-failed-filter');
+  assert.equal(toggle.dataset.action, 'toggle-failed-filter');
+  assert.equal(toggle.getAttribute('aria-pressed'), 'false');
+  assert.equal(toggle.querySelector('.failed-filter-label').textContent, 'Failed');
+  assert.equal(toggle.querySelector('.failed-filter-count').textContent, '3');
+
+  await ctx.toggleFailedFilter();
+  assert.equal(ctx.getState('requestFailedOnly'), true);
+  const rowsUrl = requested.find(url => url.startsWith('/api/requests?'));
+  const facetsUrl = requested.find(url => url.startsWith('/api/request-facets?'));
+  assert.equal(new URLSearchParams(rowsUrl.split('?')[1]).get('failed'), 'true');
+  assert.equal(new URLSearchParams(facetsUrl.split('?')[1]).get('failed'), null, 'the count covers the whole scope');
+  const active = ctx.buildRequestToolbar('', true).querySelector('#request-failed-filter');
+  assert.equal(active.getAttribute('aria-pressed'), 'true');
+  assert.match(ctx.activeFilterSummary(), /failed connections only/);
+
+  ctx.resetRequestFilterState();
+  assert.equal(ctx.getState('requestFailedOnly'), false, 'Clear filters turns it off');
+});
+
+test('sidebar highlights a route only while the request list is scoped to it', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ activeRoute: 'route-a', searchAllRoutes: true });
+  assert.equal(ctx.sidebarSelectedRouteId(), null);
+  ctx.patchState({ searchAllRoutes: false });
+  assert.equal(ctx.sidebarSelectedRouteId(), 'route-a');
+  ctx.patchState({ activeRoute: null });
+  assert.equal(ctx.sidebarSelectedRouteId(), null);
+});
+
+test('status filter default option reads All statuses', () => {
+  const ctx = loadWebHelpers();
+  ctx.patchState({ requestStatusCodeFilterValue: '', requestFacets: { statusCodes: ['200', '404'] } });
+  const options = ctx.renderStatusCodeOptions();
+  assert.equal(options[0].label, 'All statuses');
+  assert.equal(options[0].value, '');
+  assert.deepEqual(Array.from(options.slice(1), option => option.label), ['200', '404']);
 });

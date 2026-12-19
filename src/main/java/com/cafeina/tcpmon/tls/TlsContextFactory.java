@@ -90,6 +90,12 @@ public final class TlsContextFactory {
         return builder.build();
     }
 
+    /** Mirrors {@link #buildClientContext}: a trust store wins, otherwise insecureTrustAll accepts any chain. */
+    public static boolean verifiesPeer(TargetConfig target) {
+        boolean hasTrustStore = target.tlsMaterial() != null && target.tlsMaterial().trustStoreFile() != null;
+        return hasTrustStore || !target.insecureTrustAll();
+    }
+
     public static SslHandler newClientHandler(RouteConfig route, SslContext context, ByteBufAllocator allocator) {
         return newClientHandler(route.target(), context, allocator);
     }

@@ -212,9 +212,18 @@ function renderRouteSwitcher(routes, selectedRouteId) {
   switcher.value = selectedRouteId || (routes[0] ? routes[0].routeId : '');
 }
 
+/**
+ * The sidebar marks a route as selected only while the list is scoped to it. Under All routes,
+ * `activeRoute` is just the context of the selected row, so highlighting it would contradict the scope.
+ */
+function sidebarSelectedRouteId(state = window.uiState) {
+  return state.searchAllRoutes ? null : (state.activeRoute || null);
+}
+
 function renderRouteList() {
   const routes = filteredRoutes();
   const selectedRouteId = getState('activeRoute');
+  const highlightedRouteId = sidebarSelectedRouteId();
   const container = document.getElementById('routes');
   renderRouteSwitcher(filteredRoutes(false), selectedRouteId);
   container.setAttribute('role', 'list');
@@ -236,18 +245,21 @@ function renderRouteList() {
     }
     return;
   }
-  const items = routes.map(route => buildRouteListItem(route, selectedRouteId));
+  const items = routes.map(route => buildRouteListItem(route, highlightedRouteId));
   container.replaceChildren(...items);
 }
 
+/** Picking a route narrows the request list to it; "All routes" in the toolbar widens it again. */
 async function selectRoute(routeId) {
   patchState({
+    searchAllRoutes: false,
     activeRoute: routeId,
     activeSession: null,
     activeExchangeIndex: 0,
     requestSearchValue: '',
     requestMethodFilterValue: '',
     requestStatusCodeFilterValue: '',
+    requestFailedOnly: false,
     requestCurrentCursor: null,
     requestNextCursor: null,
     requestHasMore: false,
@@ -271,16 +283,9 @@ function renderRouteHeader() {
   const header = document.getElementById('route-header');
   const exchangeHeader = document.getElementById('exchange-header');
   if (getState('searchAllRoutes')) {
+    // All routes is the default scope: the toolbar scope select and the table footer already say so.
     const requestRows = requestRowsForActiveRoute();
-    const facets = getState('requestFacets') || {};
-    const total = facets.totalRequests != null ? Number(facets.totalRequests) : requestRows.length;
-    const filterSummary = typeof activeFilterSummary === 'function' ? activeFilterSummary() : '';
-    header.replaceChildren(buildCrossRouteHeaderBar({
-      shown: requestRows.length,
-      total,
-      filterSummary,
-      canReturn: Boolean(getState('activeRoute'))
-    }));
+    header.replaceChildren();
     const selectedSessionId = getState('activeSession');
     const loadedSession = getState('lastLoadedSession');
     const activeSession = resolveActiveSessionSummary(
@@ -342,7 +347,7 @@ function renderRouteHeader() {
     getState('activeExchangeIndex'),
     getState('lastLoadedSession')
   );
-  header.replaceChildren(buildRouteHeaderCard(routeHeaderData));
+  header.replaceChildren(buildRouteScopeBar(routeHeaderData));
   const selection = routeHeaderData.activeSelection;
   const notesOpen = Boolean(getState('notesOpen')) && !selection.empty;
   const loadedSession = getState('lastLoadedSession');
@@ -421,6 +426,10 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
     endedAt: activeSession.endedAt || '',
     requestMethod: activeSession.requestMethod || '',
     requestPath: activeSession.requestPath || '',
+    requestUrl: (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId)
+      ? buildExchangeRequestUrl(lastLoadedSession, activeSession.exchangeIndex, activeSession.requestPath)
+      : '',
+    responseSizeBytes: activeSession.responseSizeBytes == null ? null : Number(activeSession.responseSizeBytes),
     durationMs: activeSession.durationMs == null ? null : Number(activeSession.durationMs),
     startedAt: activeSession.startedAt || '',
     captureTruncated: Boolean(activeSession.captureTruncated
@@ -429,6 +438,23 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
       || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.websocket)),
     notes
   };
+}
+
+/**
+ * Full URL as the client asked for it: scheme from the inbound TLS state, host from the
+ * request's Host header. Falls back to the bare path when there is no Host header.
+ */
+function buildExchangeRequestUrl(session, exchangeIndex, requestPath) {
+  const path = requestPath || '';
+  const exchanges = Array.isArray(session && session.exchanges) ? session.exchanges : [];
+  const exchange = exchanges.find(item => Number(item.index) === Number(exchangeIndex || 0)) || exchanges[0] || {};
+  const request = exchange.request || (session && session.latestRequest) || {};
+  const headers = Array.isArray(request.decoded && request.decoded.headers) ? request.decoded.headers : [];
+  const hostHeader = headers.find(header => String(header.name || '').toLowerCase() === 'host');
+  const host = hostHeader ? String(hostHeader.value || '').trim() : '';
+  if (!host || /^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return path;
+  const secure = Boolean(session.inboundTls && (session.inboundTls.protocol || session.inboundTls.cipherSuite));
+  return `${secure ? 'https' : 'http'}://${host}${path.startsWith('/') ? path : '/' + path}`;
 }
 
 function resolveActiveSessionSummary(sessions, requestRows, selectedSessionId, selectedExchangeIndex, lastLoadedSession) {
@@ -629,19 +655,26 @@ function buildRouteListItem(route, selectedRouteId) {
   const bottom = document.createElement('div');
   bottom.className = 'row-bottom';
 
-  const flowLine = document.createElement('span');
-  flowLine.className = 'route-line route-flow';
   const routeConfig = routeConfigById(route.routeId);
   const listenerAddress = route.listenerAddress || routeEndpointLabel(route.routeId, 'listener');
   const activeTargetAddr = routeConfig && routeConfig.target
     ? `${routeConfig.target.host}:${routeConfig.target.port}`
     : route.targetAddress;
+  // Listener and target sit on their own lines so the full target host is readable, not cut at "f…".
+  const flowLine = document.createElement('span');
+  flowLine.className = 'route-line route-flow';
+  flowLine.textContent = listenerAddress || '';
+  const targetLine = document.createElement('span');
+  targetLine.className = 'route-line route-target-line';
+  targetLine.textContent = activeTargetAddr ? `→ ${activeTargetAddr}` : '';
   const flowText = listenerAddress && activeTargetAddr
     ? `${listenerAddress} → ${activeTargetAddr}`
     : (activeTargetAddr || listenerAddress || '');
-  flowLine.textContent = flowText;
-  if (flowText) flowLine.title = flowText;
-  bottom.append(flowLine);
+  if (flowText) {
+    flowLine.title = flowText;
+    targetLine.title = flowText;
+  }
+  bottom.append(flowLine, targetLine);
 
   const extraTargetCount = routeConfig && Array.isArray(routeConfig.targets) && routeConfig.targets.length > 1
     ? routeConfig.targets.length - 1
@@ -696,7 +729,7 @@ function buildRouteListItem(route, selectedRouteId) {
   }
 
   if (isConfiguredRoute(route.routeId)) {
-    side.appendChild(buildRouteActions(route.routeId));
+    side.appendChild(buildRouteRowMenu(route.routeId));
   }
 
   row.append(buildRouteDragHandle(route.routeId), select, side);
@@ -722,15 +755,48 @@ function isConfiguredRoute(routeId, config = getState('proxyConfig')) {
   return Boolean(config && (config.routes || []).some(route => route.id === routeId));
 }
 
-function buildRouteActions(routeId) {
-  const actions = document.createElement('span');
-  actions.className = 'route-actions';
-  actions.append(
-    buildRouteActionButton('edit-route', routeId, 'Edit'),
-    buildRouteActionButton('duplicate-route', routeId, 'Duplicate'),
-    buildRouteActionButton('delete-route', routeId, 'Delete')
-  );
-  return actions;
+/** Edit, duplicate and delete live in one overflow menu, so a row carries one control instead of three icons. */
+function buildRouteRowMenu(routeId) {
+  const menu = document.createElement('details');
+  menu.className = 'payload-actions-menu route-row-menu';
+
+  const summary = document.createElement('summary');
+  summary.className = 'utility icon-only payload-actions-menu-trigger route-row-menu-trigger';
+  setButtonContent(summary, '', 'more', {
+    title: 'Route actions',
+    ariaLabel: `Actions for route "${routeId}"`
+  });
+
+  const items = document.createElement('div');
+  items.className = 'payload-actions-menu-items route-row-menu-items';
+  for (const [action, label, icon] of [
+    ['edit-route', 'Edit route', 'edit'],
+    ['duplicate-route', 'Duplicate route', 'copy'],
+    ['delete-route', 'Delete route', 'trash']
+  ]) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.className = `payload-menu-item${action === 'delete-route' ? ' route-action-delete' : ''}`;
+    item.dataset.action = action;
+    item.dataset.routeId = routeId;
+    setButtonContent(item, label, icon);
+    items.appendChild(item);
+  }
+  menu.append(summary, items);
+  // The route list scrolls, so the open menu is placed in the viewport instead of being clipped by it.
+  menu.addEventListener('toggle', () => {
+    if (!menu.open || typeof summary.getBoundingClientRect !== 'function' || typeof window === 'undefined') {
+      items.style.position = '';
+      items.style.top = '';
+      items.style.left = '';
+      return;
+    }
+    const rect = summary.getBoundingClientRect();
+    items.style.position = 'fixed';
+    items.style.top = `${Math.round(rect.bottom + 4)}px`;
+    items.style.left = `${Math.max(8, Math.round(rect.left))}px`;
+  });
+  return menu;
 }
 
 const ROUTE_ACTION_ICONS = {
@@ -813,46 +879,6 @@ function renderConfigPanel() {
   el.replaceChildren(buildConfigPanel(config));
 }
 
-function buildCrossRouteHeaderBar(summary = {}) {
-  const bar = document.createElement('section');
-  bar.className = 'route-card route-header-card cross-route-header-bar';
-
-  const copy = document.createElement('div');
-  copy.className = 'cross-route-header-copy';
-
-  const title = document.createElement('strong');
-  title.className = 'route-header-name';
-  title.textContent = 'Searching all routes';
-
-  const meta = document.createElement('span');
-  meta.className = 'cross-route-header-meta muted';
-  const shown = Number(summary.shown || 0);
-  const total = Number(summary.total || 0);
-  const filterPart = summary.filterSummary ? ` for ${summary.filterSummary}` : '';
-  if (total > 0) {
-    meta.textContent = shown < total
-      ? `Showing ${shown} of ${total} matching requests${filterPart}.`
-      : `Showing ${total} ${total === 1 ? 'request' : 'requests'} across all routes${filterPart}.`;
-  } else {
-    meta.textContent = `No matching requests across configured routes${filterPart}.`;
-  }
-  copy.append(title, meta);
-
-  const actions = document.createElement('div');
-  actions.className = 'cross-route-header-actions';
-  if (summary.canReturn !== false) {
-    const backBtn = document.createElement('button');
-    backBtn.type = 'button';
-    backBtn.className = 'utility';
-    backBtn.dataset.action = 'exit-search-all-routes';
-    backBtn.textContent = 'Back to route';
-    actions.appendChild(backBtn);
-  }
-
-  bar.append(copy, actions);
-  return bar;
-}
-
 function buildRouteHeaderEmptyCard(routeId, listenerAddr, targetAddr) {
   const card = document.createElement('section');
   card.className = 'route-card route-header-card route-header-card-empty';
@@ -867,9 +893,11 @@ function buildRouteHeaderEmptyCard(routeId, listenerAddr, targetAddr) {
   return card;
 }
 
-function buildRouteHeaderCard(data) {
+/** One compact bar for the route in scope: identity, intercept, active target, stats and route actions. */
+function buildRouteScopeBar(data) {
   const card = document.createElement('section');
-  card.className = 'route-card route-header-card';
+  card.className = 'route-card route-header-card route-scope-bar';
+  card.setAttribute('aria-label', `Route ${data.routeId}`);
   card.append(
     buildRouteHeaderTop({
       routeId: data.routeId,
@@ -1131,20 +1159,7 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
 
   const top = document.createElement('div');
   top.className = 'exchange-header-top';
-
-  const request = document.createElement('div');
-  request.className = 'exchange-header-request';
-  if (selection.requestMethod) {
-    const method = document.createElement('span');
-    method.className = `method-badge ${methodBadgeClass(selection.requestMethod)}`;
-    method.textContent = selection.requestMethod;
-    request.appendChild(method);
-  }
-  const path = document.createElement('span');
-  path.className = 'exchange-header-path mono';
-  path.textContent = selection.requestPath || '/';
-  path.title = selection.requestPath || '/';
-  request.appendChild(path);
+  const request = buildInspectorSummary(selection);
 
   const noteButton = document.createElement('button');
   noteButton.type = 'button';
@@ -1157,7 +1172,50 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   noteButton.title = selection.notes ? 'This request has a note' : 'Add a note to this request';
   setButtonContent(noteButton, 'Note', 'edit');
 
-  // Client and start time are already on the selected row, so the header keeps one line.
+  const controls = document.createElement('div');
+  controls.className = 'exchange-header-actions';
+  if (actionsEl) {
+    controls.appendChild(actionsEl);
+  }
+  controls.appendChild(noteButton);
+
+  top.append(request, controls);
+  panel.append(top);
+  return panel;
+}
+
+/**
+ * Sticky inspector summary: method, full URL, status, duration and response size on one line.
+ * Client and start time are already on the selected row, so they stay out of it.
+ */
+function buildInspectorSummary(selection) {
+  const request = document.createElement('div');
+  request.className = 'exchange-header-request inspector-summary';
+  if (selection.requestMethod) {
+    const method = document.createElement('span');
+    method.className = `method-badge ${methodBadgeClass(selection.requestMethod)}`;
+    method.textContent = selection.requestMethod;
+    request.appendChild(method);
+  }
+  const target = selection.requestUrl || selection.requestPath || '/';
+  const path = document.createElement('span');
+  path.className = 'exchange-header-path mono';
+  path.title = target;
+  // The origin truncates before the path, which is what tells requests apart.
+  const originMatch = /^([a-z][a-z0-9+.-]*:\/\/[^/?#]+)(.*)$/i.exec(target);
+  if (originMatch) {
+    const origin = document.createElement('span');
+    origin.className = 'exchange-header-origin';
+    origin.textContent = originMatch[1];
+    const pathname = document.createElement('span');
+    pathname.className = 'exchange-header-pathname';
+    pathname.textContent = originMatch[2] || '/';
+    path.append(origin, pathname);
+  } else {
+    path.textContent = target;
+  }
+  request.appendChild(path);
+
   const status = document.createElement('span');
   status.className = 'exchange-header-status';
   if (selection.statusCode) {
@@ -1170,24 +1228,23 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
     status.textContent = selection.noResponseText
       || (typeof describeNoResponse === 'function' ? describeNoResponse(selection) : 'Waiting for response');
   }
-  const duration = document.createElement('span');
-  duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
-  duration.textContent = formatDurationText(selection.durationMs);
   request.append(status);
-  if (selection.durationMs != null) request.append(duration);
+  if (selection.durationMs != null) {
+    const duration = document.createElement('span');
+    duration.className = `exchange-header-duration ${durationMetricClass(selection.durationMs)}`.trim();
+    duration.textContent = formatDurationText(selection.durationMs);
+    request.append(duration);
+  }
+  if (selection.responseSizeBytes != null) {
+    const size = document.createElement('span');
+    size.className = 'exchange-header-size muted';
+    size.textContent = formatBytesText(selection.responseSizeBytes);
+    size.title = 'Response size';
+    request.append(size);
+  }
   if (selection.captureTruncated) request.append(buildCaptureTruncatedBadge());
   if (selection.websocket) request.append(buildWebSocketBadge());
-
-  const controls = document.createElement('div');
-  controls.className = 'exchange-header-actions';
-  if (actionsEl) {
-    controls.appendChild(actionsEl);
-  }
-  controls.appendChild(noteButton);
-
-  top.append(request, controls);
-  panel.append(top);
-  return panel;
+  return request;
 }
 
 function buildCaptureTruncatedBadge() {
@@ -1331,4 +1388,57 @@ function buildConfigRow(key, value) {
 
   row.append(keyEl, valueEl);
   return row;
+}
+
+/** Options for the toolbar route scope select: every route, plus All routes first. */
+function buildRouteScopeOptions(routes = filteredRoutes(false), state = window.uiState) {
+  const current = state.searchAllRoutes ? '' : (state.activeRoute || '');
+  return [{ value: '', label: 'All routes', selected: current === '' }].concat(
+    routes.map(route => ({ value: route.routeId, label: route.routeId, selected: route.routeId === current }))
+  );
+}
+
+async function setRequestScope(routeId) {
+  if (!routeId) {
+    await toggleSearchAllRoutes(true);
+    return;
+  }
+  await selectRoute(routeId);
+}
+
+const ROUTES_PANEL_STORAGE_KEY = 'tcpmon-routes-panel-collapsed';
+
+function initializeRoutesPanel() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(ROUTES_PANEL_STORAGE_KEY);
+  } catch (error) {
+    stored = null;
+  }
+  applyRoutesPanelCollapsed(stored === 'true', false);
+}
+
+function applyRoutesPanelCollapsed(collapsed, persist = true) {
+  const next = Boolean(collapsed);
+  setState('routesPanelCollapsed', next);
+  document.getElementById('app-layout')?.classList[next ? 'add' : 'remove']('routes-collapsed');
+  const toggle = document.getElementById('routes-panel-toggle');
+  if (toggle) {
+    toggle.setAttribute('aria-expanded', next ? 'false' : 'true');
+    const label = next ? 'Show routes' : 'Hide routes';
+    toggle.setAttribute('aria-label', label);
+    toggle.title = label;
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(ROUTES_PANEL_STORAGE_KEY, String(next));
+    } catch (error) {
+      // Storage unavailable: the panel state still applies for this page.
+    }
+  }
+  return next;
+}
+
+function toggleRoutesPanel() {
+  return applyRoutesPanelCollapsed(!getState('routesPanelCollapsed'));
 }

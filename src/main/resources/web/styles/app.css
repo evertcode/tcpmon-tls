@@ -53,6 +53,8 @@
   --surface-3: #eef2f7;
   --text: #18212f;
   --text-muted: #5f6b7a;
+  /* Uppercase micro labels are 11px, so they get a darker tone than muted body text. */
+  --text-label: #4a5563;
   --border: rgba(24, 33, 47, 0.12);
   --border-strong: rgba(24, 33, 47, 0.2);
   --accent: #0f6cbd;
@@ -85,10 +87,10 @@
   --text-xs: 11px;
   --text-sm: 12px;
   --text-base: 14px;
-  --text-lg: 16px;
+  --text-lg: 18px;
   --text-2xs: var(--text-xs);
   --text-md: var(--text-base);
-  --text-xl: var(--text-lg);
+  --text-xl: 23px;
   --leading-tight: 1.2;
   --leading-normal: 1.5;
 
@@ -176,7 +178,7 @@ body {
   gap: 2px;
 }
 .topbar-title strong {
-  font-size: var(--text-xl);
+  font-size: var(--text-lg);
   font-weight: 600;
   letter-spacing: -0.02em;
 }
@@ -552,9 +554,17 @@ button.action-edit {
 .status-other { background: color-mix(in srgb, var(--text) 6%, transparent); color: var(--text-muted); }
 .status-pending { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .status-no-response { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
+.status-failed { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 35%, transparent); font-weight: 600; white-space: nowrap; cursor: help; }
 .status-mocked { background: color-mix(in srgb, var(--accent) 10%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); margin-left: 4px; }
 .status-websocket { background: color-mix(in srgb, var(--ok) 10%, transparent); color: var(--ok); border-color: color-mix(in srgb, var(--ok) 25%, transparent); margin-left: 4px; cursor: help; }
 .status-truncated { background: color-mix(in srgb, var(--warn) 10%, transparent); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); margin-left: 4px; cursor: help; }
+/* Outcome words are prose, not wire data: sans keeps "Connect failed" narrow (codes stay mono). */
+.status-failed,
+.status-no-response,
+.status-pending {
+  font-family: var(--sans);
+  font-variant-ligatures: normal;
+}
 .latency-neutral { color: var(--text); }
 .latency-warn { color: var(--warn); font-weight: 600; }
 .latency-danger { color: var(--danger); font-weight: 600; }
@@ -573,7 +583,7 @@ button.action-edit {
   text-transform: uppercase;
 }
 .method-get    { background: color-mix(in srgb, var(--ok) 8%, transparent);     color: var(--ok);     border-color: color-mix(in srgb, var(--ok) 20%, transparent); }
-.method-post   { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
+.method-post   { background: color-mix(in srgb, var(--accent) 8%, transparent); color: var(--accent-strong); border-color: color-mix(in srgb, var(--accent) 20%, transparent); }
 .method-put    { background: color-mix(in srgb, var(--warn) 10%, transparent);  color: var(--warn);   border-color: color-mix(in srgb, var(--warn) 20%, transparent); }
 .method-delete { background: color-mix(in srgb, var(--danger) 8%, transparent); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 20%, transparent); }
 .method-patch  { background: color-mix(in srgb, var(--route) 8%, transparent);  color: var(--route);  border-color: color-mix(in srgb, var(--route) 20%, transparent); }
@@ -603,6 +613,74 @@ button.action-edit {
 .tls-row .tls-val {
   font-family: var(--mono);
   word-break: break-all;
+}
+.tls-col { min-width: 0; }
+.tls-col-empty { margin: 0; }
+.tls-handshake-error {
+  margin: 0 0 var(--space-2);
+  padding: 6px var(--space-2);
+  border-left: 2px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 7%, transparent);
+  color: var(--danger);
+  font-family: var(--mono);
+  word-break: break-word;
+}
+.tls-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tls-col > .tls-badge { margin: 2px 0 var(--space-2); }
+.tls-badge-ok     { color: var(--ok);     background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.tls-badge-warn   { color: var(--warn);   background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.tls-badge-danger { color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.tls-chain { margin-top: var(--space-2); }
+.tls-chain-label {
+  display: block;
+  color: var(--text-label);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.tls-chain-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+.tls-cert {
+  display: grid;
+  gap: 2px;
+  padding: 6px var(--space-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  min-width: 0;
+}
+.tls-cert-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.tls-cert-subject {
+  font-family: var(--mono);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tls-cert-meta { color: var(--text-muted); overflow-wrap: anywhere; }
+.tls-cert-fingerprint {
+  font-family: var(--mono);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+@container inspector (max-width: 620px) {
+  .tls-section { grid-template-columns: 1fr; }
 }
 .config-panel {
   background: var(--surface-2);
@@ -639,7 +717,7 @@ button.action-edit {
   font-size: var(--text-sm);
 }
 .wf-label {
-  color: var(--text-muted);
+  color: var(--text-label);
   text-align: right;
   font-size: var(--text-xs);
   text-transform: uppercase;
@@ -671,6 +749,49 @@ button.action-edit {
 .wf-bar-wait    { background: var(--warn); }
 .wf-bar-dl      { background: var(--route); }
 .wf-bar-total   { background: var(--border-strong); }
+.connection-breakdown {
+  margin: var(--space-2) 0 var(--space-3);
+}
+.connection-breakdown-bar {
+  display: flex;
+  gap: 2px;
+  height: 10px;
+  border-radius: var(--radius-xs);
+  overflow: hidden;
+}
+.connection-breakdown-segment {
+  flex-basis: 0;
+  min-width: 4px;
+}
+.connection-breakdown-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px var(--space-3);
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  font-size: var(--text-sm);
+}
+.connection-breakdown-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.connection-breakdown-swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.connection-breakdown-label { color: var(--text-muted); }
+.connection-breakdown-value {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.cb-dns      { background: var(--text-muted); }
+.cb-connect  { background: var(--ok); }
+.cb-tls      { background: var(--accent); }
+.cb-wait     { background: var(--warn); }
+.cb-transfer { background: color-mix(in srgb, var(--ok) 40%, var(--surface)); }
 .wf-dur {
   font-family: var(--mono);
   font-size: var(--text-xs);
@@ -790,24 +911,125 @@ button.action-edit {
 .sidebar-header-actions {
   display: flex;
   flex: 1 0 100%;
+  align-items: center;
   gap: 6px;
 }
-.tls-panel {
-  margin-bottom: var(--space-3);
-}
-.tls-panel-summary {
-  cursor: pointer;
-  list-style: none;
+
+/* Routes panel: one primary action, everything else in More, and a collapse toggle. */
+.sidebar-title-row {
   display: flex;
-  justify-content: space-between;
+  flex: 1 0 100%;
   align-items: center;
-  padding: 2px 0;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
-.tls-panel-title {
-  font-size: var(--text-md);
+.sidebar-header-actions .add-route-btn {
+  flex: 1 1 auto;
+  max-width: 220px;
 }
-.tls-panel-subtitle {
+.sidebar-more-menu .sidebar-more-items {
+  top: calc(100% + 6px);
+  bottom: auto;
+  right: 0;
+  min-width: 220px;
+}
+/* Collapsing only applies side by side; below 1180px the panel already stacks above the list. */
+@media (min-width: 1181px) {
+  .layout.routes-collapsed {
+    grid-template-columns: 52px minmax(0, 1fr);
+  }
+  .layout.routes-collapsed .sidebar > :not(:first-child),
+  .layout.routes-collapsed .sidebar-header > :not(.sidebar-title-row),
+  .layout.routes-collapsed #routes-panel-title {
+    display: none;
+  }
+  .layout.routes-collapsed .sidebar-title-row {
+    justify-content: center;
+  }
+  .app:has(#app-layout.routes-collapsed:not([hidden])) #status-banner {
+    left: 64px;
+  }
+}
+.route-row .row-bottom {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.route-target-line {
+  display: block;
+  max-width: 100%;
+  color: var(--text-muted);
+  font-family: var(--sans);
   font-size: var(--text-xs);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.route-row-menu-trigger::after {
+  display: none;
+}
+.route-row-menu .route-row-menu-items {
+  top: calc(100% + 4px);
+  bottom: auto;
+  right: 0;
+  min-width: 180px;
+}
+.request-scope-row {
+  display: flex;
+  margin-bottom: var(--space-2);
+}
+
+/* Route scope bar: the route in scope on one line, above the list. */
+.route-scope-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  padding-bottom: var(--space-2);
+}
+.route-scope-bar .route-header-top {
+  display: contents;
+}
+.route-scope-bar .route-header-identity {
+  flex-direction: row;
+  align-items: baseline;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.route-scope-bar .route-header-name {
+  font-size: var(--text-base);
+}
+.route-scope-bar .route-stats {
+  order: 1;
+  margin-top: 0;
+}
+.route-scope-bar .route-header-actions {
+  order: 2;
+  margin-left: auto;
+}
+/* Wide screens keep the bar to one row: the target flow truncates first. */
+@media (min-width: 1280px) {
+  .route-scope-bar {
+    flex-wrap: nowrap;
+  }
+  .route-scope-bar .route-header-identity {
+    flex: 1 1 0;
+    min-width: 160px;
+    overflow: hidden;
+  }
+  .route-scope-bar .route-header-flow {
+    flex-wrap: nowrap;
+  }
+  .route-scope-bar .route-header-flow .route-endpoint {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .route-scope-bar .route-stats,
+  .route-scope-bar .route-header-actions {
+    flex: none;
+    flex-wrap: nowrap;
+  }
 }
 .tls-section-padded {
   padding-bottom: 12px;
@@ -815,7 +1037,6 @@ button.action-edit {
 .route-card,
 .table-card,
 .payload-card,
-.events-card,
 .editor-card {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -824,7 +1045,6 @@ button.action-edit {
 }
 .route-card,
 .table-card,
-.events-card,
 .editor-card {
   padding: var(--space-3);
 }
@@ -846,28 +1066,6 @@ button.action-edit {
   border: 0;
   border-radius: 0;
   border-bottom: 1px solid var(--border);
-}
-.cross-route-header-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-}
-.cross-route-header-copy {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.cross-route-header-meta {
-  font-size: var(--text-sm);
-}
-.cross-route-header-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
 }
 .route-header-top {
   display: flex;
@@ -1044,7 +1242,7 @@ button.route-pending-badge:hover:not(:disabled) {
 .label {
   display: block;
   margin-bottom: 4px;
-  color: var(--text-muted);
+  color: var(--text-label);
   font-size: var(--text-xs);
   text-transform: uppercase;
   letter-spacing: 0.04em;
@@ -1056,17 +1254,55 @@ button.route-pending-badge:hover:not(:disabled) {
   gap: var(--space-2);
   margin-bottom: 10px;
 }
-.request-all-routes-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: var(--text-sm);
-  color: var(--text-muted);
-  margin-bottom: 8px;
-}
+/* The main filter keeps room for its placeholder; the selects wrap before it shrinks. */
 .request-toolbar input[type="search"] {
   flex: 1 1 240px;
+  min-width: min(100%, 210px);
+}
+/* Chips sit on their own line under the toolbar controls. */
+.filter-chips {
+  order: 99;
+  flex: 1 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 2px 1px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: var(--text-sm);
+}
+/* More specific than the ".request-toolbar button" sizing rules, which are meant for full buttons. */
+.request-toolbar .filter-chip-remove {
+  flex: none;
   min-width: 0;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-base);
+  line-height: 1;
+  cursor: pointer;
+}
+.request-toolbar .filter-chip-remove:hover,
+.request-toolbar .filter-chip-remove:focus-visible {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  color: var(--text);
 }
 .toolbar-field {
   display: inline-flex;
@@ -1118,7 +1354,7 @@ td {
 }
 th {
   font-family: var(--sans);
-  color: var(--text-muted);
+  color: var(--text-label);
   font-size: var(--text-xs);
   font-weight: 600;
   text-transform: uppercase;
@@ -1135,6 +1371,88 @@ tr.session-entry.active {
 }
 tr.session-entry.compare-selected {
   box-shadow: inset 3px 0 0 var(--accent);
+}
+
+/* Live capture: state toggle in the topbar, paused notice above the list, new-row flash */
+.topbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+.capture-cluster {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+.capture-toggle {
+  gap: 6px;
+}
+.capture-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+.capture-toggle.is-paused {
+  background: color-mix(in srgb, var(--warn) 12%, transparent);
+  color: var(--warn);
+  border-color: color-mix(in srgb, var(--warn) 45%, transparent);
+  font-weight: 600;
+}
+.capture-toggle.is-paused:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--warn) 18%, transparent);
+}
+.follow-toggle.is-on {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  font-weight: 600;
+}
+.clear-captured-btn {
+  gap: 6px;
+}
+.clear-captured-btn:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
+.live-capture-slot {
+  margin-bottom: 8px;
+}
+.live-capture-slot:empty {
+  display: none;
+}
+.new-requests-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 2px var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--warn) 35%, transparent);
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--warn) 8%, var(--surface));
+  color: var(--warn);
+  font: var(--text-sm)/1.2 var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+.new-requests-pill.has-new {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+}
+.new-requests-count {
+  font-weight: 600;
+}
+.new-requests-action {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+tr.session-entry.is-new > td {
+  animation: row-arrive 1.6s cubic-bezier(0.16, 1, 0.3, 1);
+}
+@keyframes row-arrive {
+  from { background-color: color-mix(in srgb, var(--accent) 16%, transparent); }
+  to { background-color: transparent; }
 }
 .payload-grid {
   display: grid;
@@ -1383,6 +1701,25 @@ tr.session-entry.compare-selected {
 .payload-menu-item:hover:not(:disabled) {
   transform: none;
   background: var(--surface-2);
+}
+.row-context-menu {
+  z-index: 90;
+  min-width: 220px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.row-context-menu-item:focus-visible {
+  background: var(--surface-2);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.row-context-menu-item:disabled {
+  color: var(--text-muted);
+  opacity: .6;
+  cursor: default;
 }
 .body-viewer {
   border: 1px solid var(--border);
@@ -1638,6 +1975,17 @@ pre {
     justify-content: flex-end;
     flex-wrap: wrap;
   }
+  /* Capture controls and tools each take a full row, so nothing runs off the right edge. */
+  .topbar-actions {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+  #topbar-capture,
+  #topbar-config {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
   .request-grid {
     grid-template-columns: 1fr;
   }
@@ -1681,6 +2029,7 @@ pre {
   --surface-3: #22272e;
   --text: #e6edf3;
   --text-muted: #8b949e;
+  --text-label: #a8b1bb;
   --border: rgba(230, 237, 243, 0.1);
   --border-strong: rgba(230, 237, 243, 0.18);
   --accent: #388bfd;
@@ -2958,37 +3307,6 @@ mark.body-search-match {
   max-height: clamp(240px, 35vh, 460px);
 }
 
-.events-summary {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: var(--space-3);
-  cursor: pointer;
-  list-style: none;
-}
-
-.events-summary::-webkit-details-marker {
-  display: none;
-}
-
-.events-summary::after {
-  content: '';
-  display: inline-block;
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid var(--text-muted);
-  border-bottom: 1.5px solid var(--text-muted);
-  transform: rotate(45deg);
-}
-
-.events-card[open] .events-summary::after {
-  transform: rotate(-135deg);
-}
-
-.events-body {
-  margin-top: 12px;
-}
-
 .intercept-title {
   color: var(--warn);
 }
@@ -3017,9 +3335,6 @@ mark.body-search-match {
   font-size: var(--text-sm);
 }
 
-.events-body > .actions {
-  margin: 0 0 10px;
-}
 
 .diff-wrap {
   margin-bottom: 12px;
@@ -3272,7 +3587,6 @@ mark.body-search-match {
   .route-title,
   .table-footer,
   .payload-header,
-  .events-summary,
   .intercept-item-top {
     flex-direction: column;
     align-items: stretch;
@@ -3449,7 +3763,7 @@ mark.body-search-match {
   font-size: var(--text-xs);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text-label);
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
@@ -3610,7 +3924,7 @@ mark.body-search-match {
 .palette-item-hint {
   flex: 0 0 auto;
   font-size: var(--text-xs);
-  color: var(--text-muted);
+  color: var(--text-label);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -3736,7 +4050,6 @@ kbd {
   .route-card,
   .table-card,
   .payload-card,
-  .events-card,
   .editor-card,
   .banner,
   .skip-link,
@@ -3752,7 +4065,9 @@ kbd {
   }
   .banner,
   .connection-dot.live,
-  .pill.pending-alarm {
+  .pill.pending-alarm,
+  tr.session-entry.is-new > td,
+  .route-workspace.inspector-open .workspace-detail {
     animation: none;
   }
   .skeleton-line {
@@ -3860,12 +4175,14 @@ kbd {
     flex: none;
   }
 
+  /* List-first workspace: the request list on the left, the inspector on the right. */
   .route-workspace {
     flex: 1;
     min-height: 0;
     display: grid;
     gap: 0;
-    grid-template-rows:
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns:
       minmax(0, var(--split-list, 0.5fr))
       12px
       minmax(0, var(--split-detail, 0.5fr));
@@ -3880,18 +4197,18 @@ kbd {
   .workspace-splitter {
     display: block;
     position: relative;
-    cursor: row-resize;
+    cursor: col-resize;
     touch-action: none;
   }
 
   .workspace-splitter::before {
     content: "";
     position: absolute;
-    left: 0;
-    right: 0;
-    top: 50%;
-    height: 2px;
-    transform: translateY(-50%);
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    transform: translateX(-50%);
     border-radius: var(--radius-pill);
     background: var(--border);
     transition: background-color 120ms ease;
@@ -3921,14 +4238,32 @@ kbd {
     display: none;
   }
 
-  .route-switcher-section {
-    display: block;
+  /* The toolbar route scope select replaces the old route switcher on narrow screens. */
+  .route-switcher-section,
+  .routes-panel-toggle {
+    display: none;
   }
 
   .sidebar {
     max-height: none;
     grid-template-rows: auto auto;
+    align-content: start;
   }
+
+  /* Stacked layout: the routes header keeps its own height and the request list gets the rest,
+     instead of the spare height being split between both rows. */
+  .layout {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .content {
+    align-content: start;
+  }
+}
+
+/* The route header is filled only in some views; empty, it must not reserve a row. */
+#route-header:empty {
+  display: none;
 }
 
 /* Selected exchange header */
@@ -4002,6 +4337,24 @@ kbd {
   white-space: nowrap;
   font-size: var(--text-md);
   font-weight: 600;
+}
+.exchange-header-path:has(.exchange-header-origin) {
+  display: flex;
+  min-width: 0;
+}
+.exchange-header-origin {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.exchange-header-pathname {
+  flex: 0 0 auto;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .exchange-header-duration {
@@ -4082,11 +4435,155 @@ kbd {
   margin-bottom: 0;
 }
 
-@media (min-width: 1181px) {
-  /* Until the splitter is dragged, the list takes the height of its rows, at most half. */
-  .route-workspace.split-auto {
-    grid-template-rows: fit-content(50%) 12px minmax(0, 1fr);
+/* The list pane is a size container, so the toolbar and columns adapt to its width, not the window's. */
+.workspace-list {
+  container-type: inline-size;
+  container-name: request-list;
+}
+.workspace-list .request-table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+}
+.table-options-menu .table-options-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+/* Fixed layout: short columns get set widths, the path takes what is left, and every cell truncates. */
+.workspace-list .request-table th,
+.workspace-list .request-table td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.workspace-list .request-table th[data-column="route"] { width: 116px; }
+.workspace-list .request-table th[data-column="method"] { width: 72px; }
+.workspace-list .request-table th[data-column="response"] { width: 108px; }
+.workspace-list .request-table th[data-column="duration"] { width: 80px; }
+.workspace-list .request-table th[data-column="size"] { width: 72px; }
+.workspace-list .request-table th[data-column="client"] { width: 140px; }
+.workspace-list .request-table th[data-column="started"] { width: 140px; }
+.workspace-list .request-table [data-column="path"] {
+  max-width: none;
+}
+/* The inspector is a size container too, so Request and Response stack when it is narrow. */
+.workspace-detail {
+  container-type: inline-size;
+  container-name: inspector;
+}
+@container inspector (max-width: 900px) {
+  .payloads-layout-bar {
+    display: none;
   }
+  .payload-grid,
+  .payload-grid.payload-grid-stacked {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.inspector-drawer-bar {
+  display: none;
+}
+.table-options-menu .table-options-panel {
+  top: calc(100% + 6px);
+  bottom: auto;
+  display: grid;
+  gap: var(--space-2);
+  min-width: 220px;
+  padding: var(--space-2);
+}
+.table-options-panel .toolbar-field {
+  justify-content: space-between;
+}
+@container request-list (max-width: 760px) {
+  .request-toolbar .toolbar-field-label,
+  .request-toolbar .table-options-trigger .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .table-options-panel .toolbar-field-label {
+    position: static;
+    width: auto;
+    height: auto;
+    margin: 0;
+    overflow: visible;
+    clip: auto;
+  }
+  .request-toolbar {
+    flex-wrap: nowrap;
+  }
+  /* Custom From/To fields, the Failed toggle and Clear filters do not fit on one line, so those cases wrap. */
+  .request-toolbar:has(#request-time-from),
+  .request-toolbar:has(#request-failed-filter),
+  .request-toolbar:has([data-action="clear-request-filters"]) {
+    flex-wrap: wrap;
+  }
+  .request-toolbar input[type="search"] {
+    flex: 1 1 96px;
+    min-width: 96px;
+  }
+  /* A wrapping toolbar has room to keep the search placeholder readable. */
+  .request-toolbar:has(#request-time-from) input[type="search"],
+  .request-toolbar:has(#request-failed-filter) input[type="search"],
+  .request-toolbar:has([data-action="clear-request-filters"]) input[type="search"] {
+    min-width: min(100%, 210px);
+  }
+  .request-toolbar > .toolbar-field {
+    flex: 0 1 auto;
+  }
+  .request-toolbar > .toolbar-field select {
+    flex: 0 1 auto;
+    min-width: 84px;
+    max-width: 136px;
+  }
+  .request-table [data-column="client"] {
+    display: none;
+  }
+}
+@container request-list (max-width: 680px) {
+  .request-table [data-column="size"] {
+    display: none;
+  }
+}
+
+/* At 1180px and below the inspector opens as a drawer over the list. */
+@media (max-width: 1180px) {
+  .workspace-detail {
+    display: none;
+  }
+  .route-workspace.inspector-open .workspace-detail {
+    display: flex;
+    position: fixed;
+    top: var(--drawer-top, 0);
+    right: 0;
+    bottom: 0;
+    z-index: 70;
+    width: min(760px, 100vw);
+    padding: 0 var(--space-3) var(--space-3);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    background: var(--canvas);
+    border-left: 1px solid var(--border);
+    box-shadow: -8px 0 28px rgba(24, 33, 47, 0.18);
+    animation: inspector-drawer-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  .route-workspace.inspector-open .inspector-drawer-bar {
+    display: flex;
+    position: sticky;
+    top: 0;
+    z-index: 4;
+    padding: var(--space-3) 0 var(--space-2);
+    background: var(--canvas);
+  }
+}
+@keyframes inspector-drawer-in {
+  from { transform: translateX(24px); opacity: 0.6; }
+  to { transform: none; opacity: 1; }
 }
 
 .sidebar-header-actions .add-route-btn .button-label {
@@ -4112,9 +4609,6 @@ kbd {
   font-style: italic;
 }
 
-.detail-tabs {
-  margin-bottom: var(--space-3);
-}
 
 .ws-frames {
   display: grid;
@@ -4202,4 +4696,131 @@ kbd {
   .ws-frames {
     grid-template-columns: 1fr;
   }
+}
+
+/* Tabbed inspector: a sticky summary, then Headers | Body | Timing | TLS (| Frames). */
+.workspace-detail > div:empty {
+  display: none;
+}
+#exchange-header {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+/* A solid, unblurred band in the canvas colour hides rows scrolling behind the sticky summary's top gap. */
+#exchange-header:not(:empty) {
+  box-shadow: 0 calc(-1 * var(--space-3)) 0 var(--canvas);
+}
+.exchange-header-size {
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.exchange-switcher {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.exchange-switcher > .actions {
+  margin: 0;
+}
+.exchange-switcher-label {
+  font-size: var(--text-sm);
+}
+.exchange-switcher > .diff-wrap {
+  flex: 1 0 100%;
+  margin-bottom: 0;
+}
+.inspector-tabs {
+  display: flex;
+  gap: var(--space-4);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+}
+.inspector-tab {
+  min-height: 34px;
+  padding: 6px 2px;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: var(--text-muted);
+  font-family: var(--sans);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: none;
+  transform: none;
+}
+.inspector-tab:hover:not(:disabled) {
+  color: var(--text);
+  transform: none;
+}
+.inspector-tab[aria-selected="true"] {
+  color: var(--text);
+  border-bottom-color: var(--accent);
+}
+.inspector-tab:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.timing-panel-meta {
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-sm);
+}
+@container inspector (max-width: 620px) {
+  .exchange-header .action-alt .button-label,
+  .exchange-header .payload-actions-menu-trigger .button-label,
+  .exchange-header .exchange-note-toggle .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .exchange-header-actions,
+  .exchange-header .payload-actions {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Numbers line up: durations and sizes are right-aligned with tabular digits. */
+.request-table [data-column="duration"],
+.request-table [data-column="size"] {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.request-table .started-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* "Failed" quick filter: a toggle with the facet count, tinted only while it filters. */
+.failed-filter-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: none;
+}
+.failed-filter-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--danger) 14%, transparent);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.failed-filter-toggle.is-on {
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  font-weight: 600;
 }

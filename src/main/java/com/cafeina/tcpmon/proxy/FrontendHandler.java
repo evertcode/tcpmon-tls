@@ -4,9 +4,11 @@ import com.cafeina.tcpmon.Direction;
 import com.cafeina.tcpmon.MockRule;
 import com.cafeina.tcpmon.ProxyConfig;
 import com.cafeina.tcpmon.RouteConfig;
+import com.cafeina.tcpmon.session.ConnectionTiming;
 import com.cafeina.tcpmon.session.PendingPayload;
 import com.cafeina.tcpmon.session.SessionStore;
 import com.cafeina.tcpmon.tls.TlsContextFactory;
+import com.cafeina.tcpmon.tls.TlsHandshakeDetails;
 import io.netty.bootstrap.Bootstrap;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -17,15 +19,15 @@ import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOption;
 import io.netty.channel.socket.nio.NioSocketChannel;
 import io.netty.handler.ssl.SslContext;
+import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.SslHandshakeCompletionEvent;
 import io.netty.handler.timeout.IdleStateEvent;
+import io.netty.util.NetUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import javax.net.ssl.SSLPeerUnverifiedException;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.security.cert.Certificate;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
@@ -38,6 +40,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
     private final RouteRegistry registry;
     private final SessionStore sessionStore;
     private final SslContext outboundSslContext;
+    private long channelActiveNanos;
     private volatile Channel outboundChannel;
     private volatile String sessionId;
     private volatile String closeStatus = "CLIENT_CLOSED";
@@ -71,6 +74,7 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
 
     @Override
     public void channelActive(ChannelHandlerContext context) {
+        channelActiveNanos = System.nanoTime();
         Channel inboundChannel = context.channel();
         inboundChannel.config().setAutoRead(false);
         InetSocketAddress client = (InetSocketAddress) inboundChannel.remoteAddress();
@@ -93,8 +97,12 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
                         config.limits().connectTimeout().toMillis()))
                 .handler(new OutboundInitializer(inboundChannel, sessionId, config, route, sessionStore, outboundSslContext, metrics, webSocket));
 
-        bootstrap.connect(route.target().host(), route.target().port()).addListener((ChannelFutureListener) future -> {
+        TargetAddress target = resolveTarget(route.target().host(), route.target().port());
+        long connectStartNanos = System.nanoTime();
+        bootstrap.connect(target.address()).addListener((ChannelFutureListener) future -> {
             if (future.isSuccess()) {
+                sessionStore.recordConnectionTimingAsync(sessionId,
+                        ConnectionTiming.connected(target.dnsMs(), elapsedMillisSince(connectStartNanos)));
                 outboundChannel = future.channel();
                 log.debug("Target connected routeId={} sessionId={} target={}",
                         route.id(), sessionId, future.channel().remoteAddress());
@@ -337,11 +345,14 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
             return;
         }
         if (event instanceof SslHandshakeCompletionEvent handshakeEvent && sessionId != null) {
+            SslHandler sslHandler = (SslHandler) context.pipeline().get("ssl");
+            Long handshakeMs = elapsedMillisSince(channelActiveNanos);
             if (handshakeEvent.isSuccess()) {
-                sessionStore.recordTlsAsync(sessionId, true, sslDetails(context.channel(), handshakeEvent));
+                sessionStore.recordTlsAsync(sessionId, true, TlsHandshakeDetails.succeeded(
+                        sslHandler, TlsHandshakeDetails.requestedServerName(sslHandler), handshakeMs, null));
                 log.debug("Inbound TLS handshake succeeded routeId={} sessionId={}", route.id(), sessionId);
             } else {
-                sessionStore.recordLifecycleAsync(sessionId, "TLS_INBOUND_FAILED", Map.of("error", handshakeEvent.cause().toString()));
+                sessionStore.recordTlsAsync(sessionId, true, TlsHandshakeDetails.failed(null, handshakeMs, handshakeEvent.cause()));
                 log.warn("Inbound TLS handshake failed routeId={} sessionId={} error={}",
                         route.id(), sessionId, handshakeEvent.cause().toString());
             }
@@ -371,19 +382,27 @@ final class FrontendHandler extends ChannelInboundHandlerAdapter {
         context.close();
     }
 
-    private static Map<String, Object> sslDetails(Channel channel, SslHandshakeCompletionEvent event) {
-        Map<String, Object> details = new LinkedHashMap<>();
-        var session = ((io.netty.handler.ssl.SslHandler) channel.pipeline().get("ssl")).engine().getSession();
-        details.put("protocol", session.getProtocol());
-        details.put("cipherSuite", session.getCipherSuite());
-        try {
-            Certificate[] peerCertificates = session.getPeerCertificates();
-            details.put("peerCertificates", peerCertificates.length);
-        } catch (SSLPeerUnverifiedException ignored) {
-            details.put("peerCertificates", 0);
+    /** The target's socket address plus how long resolving its host took; {@code dnsMs} is null for IP literals. */
+    record TargetAddress(InetSocketAddress address, Long dnsMs) {
+    }
+
+    /**
+     * Resolves the target host up front so the lookup is timed apart from the TCP connect. Netty's default resolver
+     * would do the same blocking lookup on this event loop during {@code connect}, so nothing new blocks here.
+     * An unknown host stays unresolved and fails in {@code connect} as before ({@code TARGET_CONNECT_FAILED}).
+     */
+    static TargetAddress resolveTarget(String host, int port) {
+        if (NetUtil.isValidIpV4Address(host) || NetUtil.isValidIpV6Address(host)) {
+            return new TargetAddress(new InetSocketAddress(host, port), null);
         }
-        details.put("handshake", event.toString());
-        return details;
+        long startNanos = System.nanoTime();
+        InetSocketAddress address = new InetSocketAddress(host, port);
+        return new TargetAddress(address, elapsedMillisSince(startNanos));
+    }
+
+    /** Handshake time is measured from the TCP connection becoming active, where the TLS handshake starts. */
+    static Long elapsedMillisSince(long startNanos) {
+        return startNanos == 0 ? null : TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
     }
 
     static void closeOnFlush(Channel channel) {

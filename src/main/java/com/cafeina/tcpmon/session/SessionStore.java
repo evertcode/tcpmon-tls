@@ -10,6 +10,7 @@ import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TlsMaterial;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.security.PasswordEncryptor;
+import com.cafeina.tcpmon.tls.TlsHandshakeDetails;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -52,7 +53,74 @@ public final class SessionStore implements AutoCloseable {
     };
     private static final TypeReference<List<MockRule>> MOCK_RULES_TYPE = new TypeReference<>() {
     };
-    private static final int SCHEMA_VERSION = 18;
+    private static final int SCHEMA_VERSION = 20;
+
+    /**
+     * Request rows: one per exchange, plus one per failed connection that never produced an exchange
+     * (its {@code exchange_index} is null and it sorts first through {@code sort_index = -1}).
+     */
+    private static final String REQUEST_ROWS_SOURCE_SQL = """
+            select
+                e.session_id,
+                e.route_id,
+                e.exchange_index,
+                e.exchange_index as sort_index,
+                e.started_at,
+                e.ended_at,
+                e.request_method,
+                e.request_path,
+                e.response_status_code,
+                e.request_size_bytes,
+                e.response_size_bytes,
+                e.duration_ms,
+                e.held_ms,
+                e.status as exchange_status,
+                e.mocked,
+                s.status as session_status,
+                s.client_address,
+                s.listener_address,
+                s.target_address,
+                s.capture_truncated,
+                s.failure_reason,
+                exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket
+            from session_exchanges e
+            join sessions s on s.session_id = e.session_id
+            union all
+            select
+                s.session_id,
+                s.route_id,
+                null,
+                -1,
+                s.started_at,
+                s.ended_at,
+                null,
+                null,
+                null,
+                null,
+                null,
+                case when s.ended_at is not null
+                     then cast(round((julianday(s.ended_at) - julianday(s.started_at)) * 86400000) as integer) end,
+                null,
+                s.status,
+                0,
+                s.status,
+                s.client_address,
+                s.listener_address,
+                s.target_address,
+                s.capture_truncated,
+                s.failure_reason,
+                0
+            from sessions s
+            where s.failure_reason is not null
+              and not exists (select 1 from session_exchanges x where x.session_id = s.session_id)
+            """;
+
+    /** A status class filter such as "5xx" (any 500-599 code). */
+    private static final java.util.regex.Pattern STATUS_CLASS = java.util.regex.Pattern.compile("[1-5]xx", java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** A row failed when its connection failed and the row never got a response (%s is the row alias). */
+    private static final String FAILED_ROW_SQL =
+            "(%1$s.failure_reason is not null and (%1$s.response_status_code is null or %1$s.response_status_code = ''))";
     /** Lifecycle event recorded when the target accepts a WebSocket upgrade; marks the session as WebSocket. */
     public static final String WEBSOCKET_UPGRADED_EVENT = "WEBSOCKET_UPGRADED";
 
@@ -189,10 +257,23 @@ public final class SessionStore implements AutoCloseable {
         Instant timestamp = Instant.now();
         SessionEvent event = new SessionEvent(nextEventId(), type, timestamp, null, 0, null, null, null, null, details);
         insertEvent(sessionId, event, null);
+        FailureReason.fromEventType(type).ifPresent(reason -> markFailure(sessionId, reason));
         if ("PENDING_RELEASED".equals(type) || "PENDING_DROPPED".equals(type)) {
             rebuildExchangeSummaries(sessionId);
         } else {
             publishChange(new SessionChangeEvent("session-updated", sessionId, routeIdForSession(sessionId), timestamp, type));
+        }
+    }
+
+    /** Keeps the first failure: a TLS failure is usually followed by a close or error event. */
+    private void markFailure(String sessionId, FailureReason reason) {
+        try (PreparedStatement statement = connection.prepareStatement(
+                "update sessions set failure_reason = ? where session_id = ? and failure_reason is null")) {
+            statement.setString(1, reason.name());
+            statement.setString(2, sessionId);
+            statement.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to record failure for session " + sessionId, exception);
         }
     }
 
@@ -207,6 +288,47 @@ public final class SessionStore implements AutoCloseable {
     }
 
     public void recordTlsAsync(String sessionId, boolean inbound, Map<String, Object> details) {
+        submitWrite(() -> recordTls(sessionId, inbound, details));
+    }
+
+    /** Merges a measured connection phase into the session; phases already stored are kept unless remeasured. */
+    public synchronized void recordConnectionTiming(String sessionId, ConnectionTiming timing) {
+        requireSessionExists(sessionId);
+        try (PreparedStatement select = connection.prepareStatement(
+                "select connection_timing_json from sessions where session_id = ?");
+             PreparedStatement update = connection.prepareStatement(
+                     "update sessions set connection_timing_json = ? where session_id = ?")) {
+            select.setString(1, sessionId);
+            ConnectionTiming stored = new ConnectionTiming(null, null, null);
+            try (ResultSet resultSet = select.executeQuery()) {
+                if (resultSet.next()) stored = ConnectionTiming.fromMap(readMap(resultSet.getString(1)));
+            }
+            update.setString(1, writeJson(stored.merge(timing).toMap()));
+            update.setString(2, sessionId);
+            update.executeUpdate();
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to record connection timing for session " + sessionId, exception);
+        }
+    }
+
+    public void recordConnectionTimingAsync(String sessionId, ConnectionTiming timing) {
+        submitWrite(() -> recordConnectionTiming(sessionId, timing));
+    }
+
+    /**
+     * Stores one side's handshake in the session's TLS column and records the matching lifecycle event:
+     * {@code TLS_INBOUND}/{@code TLS_OUTBOUND} on success, {@code TLS_INBOUND_FAILED}/{@code TLS_OUTBOUND_FAILED}
+     * (which also marks the session's failure reason) when the handshake failed.
+     */
+    public synchronized void recordTls(String sessionId, boolean inbound, TlsHandshakeDetails details) {
+        requireSessionExists(sessionId);
+        mergeTlsDetails(sessionId, inbound, details.toMap());
+        FailureReason failure = inbound ? FailureReason.TLS_INBOUND : FailureReason.TLS_OUTBOUND;
+        String eventType = details.failed() ? failure.eventType() : (inbound ? "TLS_INBOUND" : "TLS_OUTBOUND");
+        recordLifecycle(sessionId, eventType, details.eventDetails());
+    }
+
+    public void recordTlsAsync(String sessionId, boolean inbound, TlsHandshakeDetails details) {
         submitWrite(() -> recordTls(sessionId, inbound, details));
     }
 
@@ -608,36 +730,33 @@ public final class SessionStore implements AutoCloseable {
      */
     public synchronized Map<String, Object> listRequestRowsPaginated(
             String routeId, int limit, String cursor, String method, String statusCode, String q, Instant from, Instant to) {
+        return listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, q, from, to, false);
+    }
+
+    /**
+     * Same as {@link #listRequestRowsPaginated(String, int, String, String, String, String, Instant, Instant)},
+     * also listing failed connections that never produced an exchange (with a {@code null} exchange index).
+     *
+     * @param failedOnly keep only failed rows: the session has a failure reason and the row got no response.
+     */
+    public synchronized Map<String, Object> listRequestRowsPaginated(
+            String routeId, int limit, String cursor, String method, String statusCode, String q,
+            Instant from, Instant to, boolean failedOnly) {
+        return listRequestRowsPaginated(routeId, limit, cursor, method, statusCode, null, q, from, to, failedOnly);
+    }
+
+    /**
+     * {@code statusCode} is an exact code ("404") or a class ("5xx"); {@code host} matches part of the target
+     * address; {@code q} matches path, session id or target address.
+     */
+    public synchronized Map<String, Object> listRequestRowsPaginated(
+            String routeId, int limit, String cursor, String method, String statusCode, String host, String q,
+            Instant from, Instant to, boolean failedOnly) {
         backfillMissingExchangeSummaries();
-        StringBuilder sql = new StringBuilder("""
-                select
-                    e.session_id,
-                    e.route_id,
-                    e.exchange_index,
-                    e.started_at,
-                    e.ended_at,
-                    e.request_method,
-                    e.request_path,
-                    e.response_status_code,
-                    e.request_size_bytes,
-                    e.response_size_bytes,
-                    e.duration_ms,
-                    e.held_ms,
-                    e.status as exchange_status,
-                    e.mocked,
-                    s.status as session_status,
-                    s.client_address,
-                    s.listener_address,
-                    s.target_address,
-                    s.capture_truncated,
-                    exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket
-                from session_exchanges e
-                join sessions s on s.session_id = e.session_id
-                where 1=1
-                """);
+        StringBuilder sql = new StringBuilder("select * from (\n" + REQUEST_ROWS_SOURCE_SQL + ") r\nwhere 1=1\n");
         List<Object> params = new ArrayList<>();
         if (routeId != null && !routeId.isBlank()) {
-            sql.append("and e.route_id = ?\n");
+            sql.append("and r.route_id = ?\n");
             params.add(routeId);
         }
         if (cursor != null && !cursor.isBlank()) {
@@ -652,30 +771,45 @@ public final class SessionStore implements AutoCloseable {
                     cursorIdx = 0;
                 }
                 sql.append("""
-                        and (e.started_at < ?
-                             or (e.started_at = ? and e.session_id < ?)
-                             or (e.started_at = ? and e.session_id = ? and e.exchange_index > ?))
+                        and (r.started_at < ?
+                             or (r.started_at = ? and r.session_id < ?)
+                             or (r.started_at = ? and r.session_id = ? and r.sort_index > ?))
                         """);
                 params.add(cursorAt); params.add(cursorAt); params.add(cursorSid);
                 params.add(cursorAt); params.add(cursorSid); params.add(cursorIdx);
             }
         }
-        appendStartedAtRange(sql, params, "e.started_at", from, to);
+        appendStartedAtRange(sql, params, "r.started_at", from, to);
         if (method != null && !method.isBlank()) {
-            sql.append("and e.request_method = ?\n");
+            sql.append("and r.request_method = ?\n");
             params.add(method);
         }
         if (statusCode != null && !statusCode.isBlank()) {
-            sql.append("and e.response_status_code = ?\n");
-            params.add(statusCode);
+            String code = statusCode.trim();
+            if (STATUS_CLASS.matcher(code).matches()) {
+                sql.append("and r.response_status_code like ?\n");
+                params.add(code.charAt(0) + "__");
+            } else {
+                sql.append("and r.response_status_code = ?\n");
+                params.add(code);
+            }
+        }
+        if (host != null && !host.isBlank()) {
+            sql.append("and r.target_address like ? escape '\\'\n");
+            params.add(likePattern(host.trim()));
         }
         if (q != null && !q.isBlank()) {
-            sql.append("and (e.request_path like ? escape '\\' or e.session_id like ? escape '\\')\n");
-            String like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
+            // The target address carries the host, so "Filter by host" and host searches match it.
+            sql.append("and (r.request_path like ? escape '\\' or r.session_id like ? escape '\\' or r.target_address like ? escape '\\')\n");
+            String like = likePattern(q);
+            params.add(like);
             params.add(like);
             params.add(like);
         }
-        sql.append("order by e.started_at desc, e.session_id desc, e.exchange_index asc\nlimit ?\n");
+        if (failedOnly) {
+            sql.append("and ").append(FAILED_ROW_SQL.formatted("r")).append("\n");
+        }
+        sql.append("order by r.started_at desc, r.session_id desc, r.sort_index asc\nlimit ?\n");
         params.add(limit + 1);
         try (PreparedStatement statement = connection.prepareStatement(sql.toString())) {
             for (int i = 0; i < params.size(); i++) {
@@ -695,7 +829,7 @@ public final class SessionStore implements AutoCloseable {
                     Map<String, Object> last = rows.getLast();
                     Instant startedAt = last.get("startedAt") instanceof Instant inst ? inst : null;
                     String sid = String.valueOf(last.get("sessionId"));
-                    int idx = ((Number) last.get("exchangeIndex")).intValue();
+                    int idx = last.get("exchangeIndex") instanceof Number number ? number.intValue() : -1;
                     nextCursor = (startedAt != null ? startedAt.toString() : "") + "|" + sid + "|" + idx;
                 }
                 Map<String, Object> result = new LinkedHashMap<>();
@@ -827,6 +961,29 @@ public final class SessionStore implements AutoCloseable {
         } catch (SQLException e) {
             throw new IllegalStateException("Unable to get facets for route " + routeId, e);
         }
+        StringBuilder rowFilter = new StringBuilder(" where 1=1\n");
+        List<Object> rowParams = new ArrayList<>();
+        if (routeId != null && !routeId.isBlank()) {
+            rowFilter.append("and r.route_id = ?\n");
+            rowParams.add(routeId);
+        }
+        appendStartedAtRange(rowFilter, rowParams, "r.started_at", from, to);
+        // Counted over the same rows the list shows, failed connections without an exchange included.
+        try (PreparedStatement stmt = connection.prepareStatement(
+                "select count(*) as total_rows, sum(case when " + FAILED_ROW_SQL.formatted("r") + " then 1 else 0 end) as failed_rows"
+                        + " from (" + REQUEST_ROWS_SOURCE_SQL + ") r" + rowFilter)) {
+            for (int i = 0; i < rowParams.size(); i++) {
+                setParam(stmt, i + 1, rowParams.get(i));
+            }
+            try (ResultSet rs = stmt.executeQuery()) {
+                if (rs.next()) {
+                    result.put("totalRequests", rs.getLong("total_rows"));
+                    result.put("failedCount", rs.getLong("failed_rows"));
+                }
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("Unable to count failed requests for route " + routeId, e);
+        }
         return result;
     }
 
@@ -876,6 +1033,7 @@ public final class SessionStore implements AutoCloseable {
                     target_address,
                     inbound_tls_json,
                     outbound_tls_json,
+                    connection_timing_json,
                     notes,
                     capture_truncated,
                     exists (select 1 from session_events w where w.session_id = s.session_id and w.type = 'WEBSOCKET_UPGRADED') as websocket
@@ -898,6 +1056,7 @@ public final class SessionStore implements AutoCloseable {
                 payload.put("targetAddress", resultSet.getString("target_address"));
                 payload.put("inboundTls", readMap(resultSet.getString("inbound_tls_json")));
                 payload.put("outboundTls", readMap(resultSet.getString("outbound_tls_json")));
+                payload.put("connectionTiming", readMap(resultSet.getString("connection_timing_json")));
                 payload.put("notes", resultSet.getString("notes"));
                 payload.put("captureTruncated", resultSet.getInt("capture_truncated") == 1);
                 payload.put("websocket", resultSet.getInt("websocket") == 1);
@@ -1149,6 +1308,14 @@ public final class SessionStore implements AutoCloseable {
             migrateToVersion18();
             currentVersion = 18;
         }
+        if (currentVersion < 19) {
+            migrateToVersion19();
+            currentVersion = 19;
+        }
+        if (currentVersion < 20) {
+            migrateToVersion20();
+            currentVersion = 20;
+        }
         if (currentVersion != SCHEMA_VERSION) {
             throw new IllegalStateException("Unsupported schema version: " + currentVersion);
         }
@@ -1369,6 +1536,54 @@ public final class SessionStore implements AutoCloseable {
             rebuildExchangeSummaries(sessionId);
         }
         writeSchemaVersion(14);
+    }
+
+    /** {@code sessions.failure_reason}, backfilled from the first failure event of each session. */
+    private void migrateToVersion19() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("alter table sessions add column failure_reason text");
+        } catch (SQLException exception) {
+            if (!String.valueOf(exception.getMessage()).contains("duplicate column")) {
+                throw exception;
+            }
+        }
+        try (Statement statement = connection.createStatement()) {
+            statement.executeUpdate("""
+                    update sessions set failure_reason = (
+                        select %s
+                        from session_events ev
+                        where ev.session_id = sessions.session_id and ev.type in (%s)
+                        order by ev.timestamp asc
+                        limit 1)
+                    where failure_reason is null
+                    """.formatted(failureReasonCaseSql("ev.type"), failureEventTypesSql()));
+        }
+        writeSchemaVersion(19);
+    }
+
+    private void migrateToVersion20() throws SQLException {
+        try (Statement statement = connection.createStatement()) {
+            statement.execute("alter table sessions add column connection_timing_json text not null default '{}'");
+        } catch (SQLException exception) {
+            if (!String.valueOf(exception.getMessage()).contains("duplicate column")) {
+                throw exception;
+            }
+        }
+        writeSchemaVersion(20);
+    }
+
+    private static String failureReasonCaseSql(String typeColumn) {
+        StringBuilder sql = new StringBuilder("case ").append(typeColumn);
+        for (FailureReason reason : FailureReason.values()) {
+            sql.append(" when '").append(reason.eventType()).append("' then '").append(reason.name()).append("'");
+        }
+        return sql.append(" end").toString();
+    }
+
+    private static String failureEventTypesSql() {
+        return java.util.Arrays.stream(FailureReason.values())
+                .map(reason -> "'" + reason.eventType() + "'")
+                .collect(java.util.stream.Collectors.joining(", "));
     }
 
     private void migrateToVersion16() throws SQLException {
@@ -2069,7 +2284,8 @@ public final class SessionStore implements AutoCloseable {
         row.put("captureTruncated", rs.getInt("capture_truncated") == 1);
         row.put("websocket", rs.getInt("websocket") == 1);
         row.put("targetAddress", rs.getString("target_address"));
-        row.put("exchangeIndex", rs.getInt("exchange_index"));
+        int exchangeIndex = rs.getInt("exchange_index");
+        row.put("exchangeIndex", rs.wasNull() ? null : exchangeIndex);
         row.put("requestMethod", emptyIfNull(rs.getString("request_method")));
         row.put("requestPath", emptyIfNull(rs.getString("request_path")));
         row.put("responseStatusCode", emptyIfNull(rs.getString("response_status_code")));
@@ -2085,6 +2301,7 @@ public final class SessionStore implements AutoCloseable {
         }
         row.put("live", "OPEN".equalsIgnoreCase(sessionStatus) && "OPEN".equalsIgnoreCase(exchangeStatus));
         row.put("mocked", rs.getBoolean("mocked"));
+        row.put("failureReason", rs.getString("failure_reason"));
         return row;
     }
 
@@ -2301,6 +2518,11 @@ public final class SessionStore implements AutoCloseable {
 
     private String nextEventId() {
         return "e-" + ids.incrementAndGet() + "-" + UUID.randomUUID().toString().substring(0, 8);
+    }
+
+    /** "%text%" for a LIKE ... escape '\\' match, with the wildcards in {@code text} escaped. */
+    private static String likePattern(String text) {
+        return "%" + text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%";
     }
 
     private Map<String, Object> readMap(String json) {
@@ -2645,7 +2867,7 @@ public final class SessionStore implements AutoCloseable {
         }
 
         if (!toDelete.isEmpty()) {
-            deleteSessions(toDelete);
+            deleteSessionsByIds(toDelete);
         }
         lastPrune = new PruneResult(Instant.now(), toDelete.size());
         if (!toDelete.isEmpty()) {
@@ -2834,7 +3056,49 @@ public final class SessionStore implements AutoCloseable {
         return java.util.Optional.ofNullable(lastPrune);
     }
 
-    private void deleteSessions(java.util.Collection<String> sessionIds) {
+    /**
+     * Deletes the captured sessions of one route, or of every route when {@code routeId} is empty.
+     * Events, exchanges and WebSocket frames go with them through {@code on delete cascade}.
+     * Open connections and sessions holding an intercepted payload are kept, because the proxy is
+     * still writing to them; they are reported in {@link SessionsCleared#keptCount()}.
+     * Publishes a {@value SessionsCleared#EVENT_TYPE} change event when anything was deleted.
+     */
+    public synchronized SessionsCleared deleteSessions(java.util.Optional<String> routeId) {
+        java.util.Optional<String> scope = routeId.filter(id -> !id.isBlank());
+        java.util.Set<String> pendingSessionIds = pendingPayloads.values().stream()
+                .map(PendingPayload::sessionId)
+                .collect(java.util.stream.Collectors.toSet());
+        List<String> toDelete = new ArrayList<>();
+        int kept = 0;
+        String sql = scope.isPresent()
+                ? "select session_id, status from sessions where route_id = ?"
+                : "select session_id, status from sessions";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            if (scope.isPresent()) {
+                statement.setString(1, scope.get());
+            }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    String sessionId = resultSet.getString("session_id");
+                    if ("OPEN".equalsIgnoreCase(resultSet.getString("status")) || pendingSessionIds.contains(sessionId)) {
+                        kept++;
+                    } else {
+                        toDelete.add(sessionId);
+                    }
+                }
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to list sessions to clear", exception);
+        }
+        if (!toDelete.isEmpty()) {
+            deleteSessionsByIds(toDelete);
+            publishChange(new SessionChangeEvent(
+                    SessionsCleared.EVENT_TYPE, null, scope.orElse(null), Instant.now(), String.valueOf(toDelete.size())));
+        }
+        return new SessionsCleared(scope, toDelete.size(), kept);
+    }
+
+    private void deleteSessionsByIds(java.util.Collection<String> sessionIds) {
         try {
             connection.setAutoCommit(false);
             try (PreparedStatement statement = connection.prepareStatement("delete from sessions where session_id = ?")) {

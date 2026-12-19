@@ -117,6 +117,7 @@ function renderApp(options = {}) {
     getState('requestSearchValue') ||
     getState('requestMethodFilterValue') ||
     getState('requestStatusCodeFilterValue') ||
+    getState('requestFailedOnly') ||
     isTimeRangeActive()
   );
   const workspaceShowsEmptyState = !requestRowsForActiveRoute().length && !hasFilters;
@@ -559,6 +560,18 @@ function bindUiEvents() {
       case 'open-command-palette':
         openCommandPalette();
         break;
+      case 'toggle-live-capture':
+        await toggleLiveCapture();
+        break;
+      case 'resume-live-capture':
+        await resumeLiveCapture();
+        break;
+      case 'clear-captured-requests':
+        confirmClearCapturedRequests();
+        break;
+      case 'toggle-follow-newest':
+        await setFollowNewest(!getState('followNewest'));
+        break;
       case 'open-shortcuts-dialog':
         openShortcutsDialog();
         break;
@@ -645,9 +658,13 @@ function bindUiEvents() {
           break;
         }
         await selectRequestRowAndKeepFocus(actionEl);
+        openInspectorDrawer();
         break;
-      case 'select-detail-tab':
-        selectDetailTab(actionEl.dataset.detailTab);
+      case 'close-inspector':
+        closeInspectorDrawer();
+        break;
+      case 'select-inspector-tab':
+        selectInspectorTab(actionEl.dataset.inspectorTab);
         break;
       case 'select-ws-frame':
         selectWebSocketFrame(actionEl.dataset.seq);
@@ -738,14 +755,20 @@ function bindUiEvents() {
       case 'download-exchange':
         await downloadExchange(actionEl.dataset.format || 'json');
         break;
+      case 'toggle-failed-filter':
+        await toggleFailedFilter();
+        break;
+      case 'remove-filter-chip':
+        await removeFilterChip(actionEl.dataset.filterKey);
+        break;
       case 'clear-request-filters':
         await clearRequestFilters();
         break;
       case 'export-filtered-har':
         await exportFilteredHar();
         break;
-      case 'exit-search-all-routes':
-        await toggleSearchAllRoutes(false);
+      case 'toggle-routes-panel':
+        toggleRoutesPanel();
         break;
       case 'open-add-route':
         openAddRouteModal();
@@ -836,10 +859,25 @@ function bindUiEvents() {
       }
     }
 
+    if (isRowContextMenuOpen() && event.key === 'Escape') {
+      event.preventDefault();
+      closeRowContextMenu({ restoreFocus: true });
+      return;
+    }
+
+    if (!modal && !getState('paletteOpen') && event.key !== 'Escape' && handleRequestListKey(event)) {
+      return;
+    }
+
     if (!modal && !isTextEntryTarget(event.target)) {
       if (event.key === '?') {
         event.preventDefault();
         openShortcutsDialog();
+        return;
+      }
+      if (isLiveCaptureShortcut(event) && getState('activeView') !== 'overview') {
+        event.preventDefault();
+        toggleLiveCapture();
         return;
       }
       if (event.key === '/') {
@@ -875,7 +913,7 @@ function bindUiEvents() {
         } else if (modal.id === 'auth-token-modal') {
           cancelAuthTokenModal();
         }
-      } else {
+      } else if (!closeInspectorDrawer() && !handleRequestListKey(event)) {
         closeOpenPayloadMenus();
       }
     }
@@ -897,11 +935,27 @@ function bindUiEvents() {
           moveRouteOrderByKeyboard(row.dataset.routeId, event.key === 'ArrowDown');
         }
       } else {
-        moveListFocus(event, '.route-row-select')
-          || moveListFocus(event, 'tr.session-entry', { select: true, onSelect: selectRequestRowAndKeepFocus });
+        moveListFocus(event, '.route-row-select');
       }
     }
   });
+
+  document.addEventListener('contextmenu', event => {
+    const row = event.target && event.target.closest ? event.target.closest('tr.session-entry') : null;
+    if (!row) return;
+    event.preventDefault();
+    openRowContextMenu(row, { x: event.clientX, y: event.clientY });
+  });
+  document.addEventListener('mousedown', event => {
+    if (isRowContextMenuOpen() && !event.target.closest('.row-context-menu')) closeRowContextMenu();
+  });
+  window.addEventListener('resize', () => closeRowContextMenu());
+  // The menu is placed in the viewport, so any scroll would leave it pointing at the wrong row.
+  document.addEventListener('scroll', event => {
+    if (isRowContextMenuOpen() && !(event.target && event.target.closest && event.target.closest('.row-context-menu'))) {
+      closeRowContextMenu();
+    }
+  }, true);
 
   document.addEventListener('input', event => {
     if (event.target.id === 'request-search') {
@@ -917,8 +971,8 @@ function bindUiEvents() {
       switchRouteActiveTarget(event.target.dataset.routeId, event.target.value);
       return;
     }
-    if (event.target.id === 'request-search-all-routes') {
-      toggleSearchAllRoutes(event.target.checked);
+    if (event.target.id === 'request-route-scope') {
+      setRequestScope(event.target.value);
       return;
     }
     if (event.target.id === 'request-density') {
@@ -947,10 +1001,12 @@ function bindUiEvents() {
     const detailsEl = event.target;
     if (!(detailsEl instanceof HTMLDetailsElement)) return;
     const action = detailsEl.dataset.action;
+    if (detailsEl.classList.contains('table-options-menu')) {
+      setState('tableOptionsOpen', detailsEl.open);
+      return;
+    }
     if (action === 'toggle-payload-headers') {
       setPayloadHeadersExpanded(detailsEl.dataset.title || '', detailsEl.open);
-    } else if (action === 'toggle-events-expanded') {
-      setEventsExpanded(detailsEl.open);
     }
   }, true);
 }
@@ -1033,6 +1089,7 @@ async function connectEventStream() {
   nextEventSource.addEventListener('pending-released', handleSessionChange);
   nextEventSource.addEventListener('pending-dropped', handleSessionChange);
   nextEventSource.addEventListener('sessions-pruned', handleSessionChange);
+  nextEventSource.addEventListener('sessions-cleared', handleSessionChange);
   nextEventSource.addEventListener('sessions-imported', handleSessionChange);
   nextEventSource.addEventListener('ws-frame', event => {
     try {
@@ -1050,10 +1107,16 @@ async function handleSessionChange(event) {
   } catch (error) {
     return;
   }
+  if (payload.type === 'sessions-cleared') {
+    if (getState('activeView') === 'overview') scheduleOverviewRefresh();
+    applySessionsCleared(payload);
+    return;
+  }
   if (getState('activeView') === 'overview') {
     scheduleOverviewRefresh();
     return;
   }
+  noteLiveCaptureEvent(payload);
   if (payload.type === 'sessions-pruned' || payload.type === 'sessions-imported') {
     // Retention removed old sessions or an import added new ones: refresh lists.
     // The active session is never pruned while open.
@@ -1064,7 +1127,8 @@ async function handleSessionChange(event) {
   const activeSession = getState('activeSession');
   const activeRoute = getState('activeRoute');
   const affectsActiveSession = Boolean(activeSession && payload.sessionId === activeSession);
-  const affectsActiveRoute = Boolean(activeRoute && payload.routeId === activeRoute);
+  // With All routes in scope, every route's traffic belongs to the visible list.
+  const affectsActiveRoute = Boolean(getState('searchAllRoutes') || (activeRoute && payload.routeId === activeRoute));
   if (payload.type === 'session-created' || payload.type === 'session-closed') {
     scheduleListRefresh();
     if (affectsActiveSession) {
@@ -1167,7 +1231,8 @@ function scheduleListRefresh() {
       listRefreshInFlight: true
     });
     try {
-      await refreshSessionsView(true, false);
+      await refreshSessionsView(true, false, { keepRequestRows: isLiveCapturePaused() });
+      await applyFollowNewest();
     } catch (error) {
       setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
       renderBanner();
@@ -1203,9 +1268,12 @@ function scheduleRequestTableRefresh() {
     });
     try {
       const activeRoute = getState('activeRoute');
-      if (activeRoute) {
-        await loadRequestsForRoute(activeRoute);
+      const searchAllRoutes = getState('searchAllRoutes');
+      // A paused list keeps its rows; resuming reloads them.
+      if ((activeRoute || searchAllRoutes) && !isLiveCapturePaused()) {
+        await loadRequestsForRoute(searchAllRoutes ? null : activeRoute);
         renderRequestTable();
+        await applyFollowNewest();
       }
     } catch (error) {
       setState('streamMessage', { type: 'error', text: 'Live update received, but refresh failed.', retryAction: true });
@@ -1232,7 +1300,7 @@ function updateTopbarSubtitle() {
   if (getState('searchAllRoutes')) {
     const facets = getState('requestFacets') || {};
     const total = Number(facets.totalRequests || getState('requestRows').length || 0);
-    el.textContent = 'Searching all routes — ' + total + ' request' + (total !== 1 ? 's' : '');
+    el.textContent = 'All routes — ' + total + ' request' + (total !== 1 ? 's' : '');
     return;
   }
   const activeRoute = getState('activeRoute');
@@ -1285,8 +1353,12 @@ initializeTheme();
 initializeRouteOrder();
 initializeOverviewWindow();
 initializeTableDensity();
+initializeFollowNewest();
+initializeRoutesPanel();
+renderCaptureControls();
 initializeRequestTimeRange();
 initializePayloadLayout();
+initializeInspectorTab();
 initializeBodyWrap();
 initializeStaticButtonIcons();
 applyPlatformShortcutLabels();

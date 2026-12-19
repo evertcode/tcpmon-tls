@@ -312,6 +312,49 @@ function latencyClass(durationMs) {
   return LATENCY_TONE_CLASS[latencyToneForMs(durationMs)] || 'muted';
 }
 
+function finiteDurationMs(value) {
+  if (value == null || value === '') return null;
+  const number = Number(value);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** p90 of the durations on the visible page, so "slow" means slow compared with its neighbours. */
+function computeLatencyPageStats(rows) {
+  const values = (Array.isArray(rows) ? rows : [])
+    .map(row => finiteDurationMs(row && row.durationMs))
+    .filter(value => value != null)
+    .sort((a, b) => a - b);
+  if (!values.length) return { p90: null };
+  return { p90: values[Math.max(0, Math.ceil(values.length * 0.9) - 1)] };
+}
+
+/**
+ * List latency tone: red once a request is slow in absolute terms, amber only for the outliers
+ * of the visible page (above its p90 and above LATENCY_WARN_MS), neutral otherwise.
+ */
+function latencyTone(row, pageStats) {
+  const value = finiteDurationMs(row && row.durationMs);
+  if (value == null) return null;
+  if (value >= LATENCY_DANGER_MS) return 'danger';
+  const p90 = pageStats && pageStats.p90 != null ? Number(pageStats.p90) : null;
+  if (p90 != null && value > p90 && value > LATENCY_WARN_MS) return 'warn';
+  return 'neutral';
+}
+
+/** Absolute capture time with milliseconds; earlier days get a short date prefix. */
+function formatClockTime(value, now = new Date()) {
+  if (!value) return '';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  const pad = (number, width = 2) => String(number).padStart(width, '0');
+  const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`;
+  const sameDay = date.getFullYear() === now.getFullYear()
+    && date.getMonth() === now.getMonth()
+    && date.getDate() === now.getDate();
+  if (sameDay) return clock;
+  return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })} ${clock}`;
+}
+
 function humanizeDirection(direction) {
   const labels = { CLIENT_TO_TARGET: 'Client \u2192 Target', TARGET_TO_CLIENT: 'Target \u2192 Client' };
   return labels[direction] || String(direction || '');
@@ -724,6 +767,7 @@ const ICON_PATHS = {
   'chevron-up': '<path d="m18 15-6-6-6 6"/>',
   command: '<path d="M15 6a3 3 0 1 1 3 3h-3Zm0 0v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12"/>',
   activity: '<path d="M3 12h4l3 8 4-16 3 8h4"/>',
+  sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>',
   'eye-off': '<path d="M9.9 4.2A10.4 10.4 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.2 3.2"/><path d="M6.6 6.6C4 8.3 2 12 2 12s3.5 7 10 7a9.7 9.7 0 0 0 5.4-1.6"/><path d="M14.1 14.1a3 3 0 0 1-4.2-4.2"/><path d="m2 2 20 20"/>'
 };
@@ -869,6 +913,7 @@ function activeFilterSummary() {
   if (query) parts.push(`query "${query}"`);
   if (method) parts.push(`method ${method}`);
   if (status) parts.push(`status ${status}`);
+  if (getState('requestFailedOnly')) parts.push('failed connections only');
   const timeRange = typeof describeTimeRange === 'function' ? describeTimeRange() : '';
   if (timeRange) parts.push(`time range ${timeRange}`);
   return parts.join(', ');

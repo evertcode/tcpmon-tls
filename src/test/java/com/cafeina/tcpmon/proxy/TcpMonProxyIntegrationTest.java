@@ -11,6 +11,7 @@ import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.UiConfig;
 import com.cafeina.tcpmon.session.PendingPayload;
 import com.cafeina.tcpmon.session.SessionStore;
+import com.cafeina.tcpmon.tls.CertificateSummary;
 import com.cafeina.tcpmon.util.JsonSupport;
 import io.netty.bootstrap.ServerBootstrap;
 import io.netty.bootstrap.Bootstrap;
@@ -291,6 +292,34 @@ class TcpMonProxyIntegrationTest {
                     assertTrue(sessionId != null && eventTypes(store, sessionId).contains("TARGET_CONNECT_FAILED"),
                             "connect failure should be recorded");
                     assertTrue(elapsedMs < 2_000, "connect should fail within the configured timeout, took " + elapsedMs + " ms");
+                }
+            }
+        }
+    }
+
+    @Test
+    void failedTargetConnectionAppearsAsFailedRequestRow() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir.resolve("failed-target"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            // Nothing listens on this port, so the upstream connect is refused right away.
+            int closedPort = freePort();
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("failed-target", null),
+                    new RouteRegistry(List.of(plainRoute("failed-target", proxyPort, "127.0.0.1", closedPort)), store), store)) {
+                proxy.start();
+                try (Socket ignored = new Socket("127.0.0.1", proxyPort)) {
+                    List<Map<String, Object>> failedRows = List.of();
+                    long deadline = System.currentTimeMillis() + 5_000;
+                    while (System.currentTimeMillis() < deadline && failedRows.isEmpty()) {
+                        @SuppressWarnings("unchecked")
+                        List<Map<String, Object>> rows = (List<Map<String, Object>>) store.listRequestRowsPaginated(
+                                "failed-target", 50, null, null, null, null, null, null, true).get("requests");
+                        failedRows = rows;
+                        Thread.sleep(25);
+                    }
+                    assertEquals(1, failedRows.size(), "the refused connection is listed as a failed request row");
+                    assertEquals("CONNECT", failedRows.getFirst().get("failureReason"));
+                    assertEquals(null, failedRows.getFirst().get("exchangeIndex"));
+                    assertEquals(1L, store.requestFacets("failed-target").get("failedCount"));
                 }
             }
         }
@@ -613,6 +642,131 @@ class TcpMonProxyIntegrationTest {
             backendCertificate.delete();
             listenerCertificate.delete();
         }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void recordsOutboundAlpnSniAndCertificateChain() throws Exception {
+        SelfSignedCertificate targetCertificate = new SelfSignedCertificate("tls-target.local");
+        try (TlsEchoServer tlsBackend = new TlsEchoServer(targetCertificate);
+             SessionStore store = new SessionStore(tempDir.resolve("tls-details"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            TargetConfig target = new TargetConfig(
+                    "target", "TLS", "127.0.0.1", tlsBackend.port(), TransportMode.TLS,
+                    "tls-target.local", true, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig(
+                    "tls-details",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    List.of(target),
+                    "target",
+                    0, 0, null, null, List.of(), false);
+            store.insertRoute(route);
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("tls-details", null),
+                    new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.setSoTimeout(5_000);
+                    send(client, "hello");
+                    assertEquals("hello", readText(client, 5));
+                }
+
+                Map<String, Object> outbound = Map.of();
+                long deadline = System.currentTimeMillis() + 5_000;
+                while (System.currentTimeMillis() < deadline && !outbound.containsKey("certificates")) {
+                    if (!store.listSessions().isEmpty()) {
+                        String sessionId = store.listSessions().getFirst().get("sessionId").toString();
+                        outbound = (Map<String, Object>) store.sessionDetails(sessionId).get("outboundTls");
+                    }
+                    Thread.sleep(25);
+                }
+
+                assertTrue(outbound.get("protocol").toString().startsWith("TLSv1."));
+                assertEquals("tls-target.local", outbound.get("sniHost"));
+                // The proxy offers no ALPN protocols to the target, so none is negotiated.
+                assertTrue(!outbound.containsKey("alpn"), "no ALPN without an offer: " + outbound);
+                assertEquals(false, outbound.get("peerVerified"), "insecureTrustAll accepts the chain unverified");
+                assertTrue(((Number) outbound.get("handshakeMs")).longValue() >= 0);
+                List<Map<String, Object>> chain = (List<Map<String, Object>>) outbound.get("certificates");
+                assertEquals(1, chain.size());
+                assertEquals("CN=tls-target.local", chain.getFirst().get("subject"));
+                assertEquals(CertificateSummary.sha256Fingerprint(targetCertificate.cert()),
+                        chain.getFirst().get("sha256Fingerprint"));
+            }
+        } finally {
+            targetCertificate.delete();
+        }
+    }
+
+    @Test
+    void recordsConnectionTimingForTlsTarget() throws Exception {
+        SelfSignedCertificate targetCertificate = new SelfSignedCertificate("localhost");
+        try (TlsEchoServer tlsBackend = new TlsEchoServer(targetCertificate);
+             SessionStore store = new SessionStore(tempDir.resolve("timing-tls"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            // A host name, not an IP literal, so the DNS lookup is timed.
+            TargetConfig target = new TargetConfig(
+                    "target", "TLS", "localhost", tlsBackend.port(), TransportMode.TLS,
+                    null, true, false, false, emptyTls(), List.of(), List.of());
+            RouteConfig route = new RouteConfig(
+                    "timing-tls",
+                    new ListenerConfig("127.0.0.1", proxyPort, TransportMode.PLAIN, ClientAuthMode.NONE, emptyTls(), List.of(), List.of(), null),
+                    List.of(target),
+                    "target",
+                    0, 0, null, null, List.of(), false);
+            store.insertRoute(route);
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("timing-tls", null),
+                    new RouteRegistry(List.of(route), store), store)) {
+                proxy.start();
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.setSoTimeout(5_000);
+                    send(client, "hello");
+                    assertEquals("hello", readText(client, 5));
+                }
+
+                Map<String, Object> timing = awaitConnectionTiming(store, "tlsHandshakeMs");
+                assertTrue(((Number) timing.get("dnsMs")).longValue() >= 0, "DNS timed for a host name: " + timing);
+                assertTrue(((Number) timing.get("connectMs")).longValue() >= 0);
+                assertTrue(((Number) timing.get("tlsHandshakeMs")).longValue() >= 0);
+            }
+        } finally {
+            targetCertificate.delete();
+        }
+    }
+
+    @Test
+    void skipsDnsTimingForIpTargets() throws Exception {
+        try (StreamEchoServer echoServer = new StreamEchoServer();
+             SessionStore store = new SessionStore(tempDir.resolve("timing-ip"), JsonSupport.objectMapper())) {
+            int proxyPort = freePort();
+            try (TcpMonProxy proxy = new TcpMonProxy(limitsConfig("timing-ip", null),
+                    new RouteRegistry(List.of(plainRoute("timing-ip", proxyPort, "127.0.0.1", echoServer.port())), store), store)) {
+                proxy.start();
+                try (Socket client = new Socket("127.0.0.1", proxyPort)) {
+                    client.setSoTimeout(5_000);
+                    send(client, "ping");
+                    assertEquals("ping", readText(client, 4));
+                }
+
+                Map<String, Object> timing = awaitConnectionTiming(store, "connectMs");
+                assertTrue(!timing.containsKey("dnsMs"), "no DNS lookup for an IP literal: " + timing);
+                assertTrue(!timing.containsKey("tlsHandshakeMs"), "no TLS for a plain target: " + timing);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> awaitConnectionTiming(SessionStore store, String key) throws InterruptedException {
+        Map<String, Object> timing = Map.of();
+        long deadline = System.currentTimeMillis() + 5_000;
+        while (System.currentTimeMillis() < deadline && !timing.containsKey(key)) {
+            if (!store.listSessions().isEmpty()) {
+                String sessionId = store.listSessions().getFirst().get("sessionId").toString();
+                timing = (Map<String, Object>) store.sessionDetails(sessionId).get("connectionTiming");
+            }
+            Thread.sleep(25);
+        }
+        assertTrue(timing.containsKey(key), "connection timing has " + key + ": " + timing);
+        return timing;
     }
 
     @Test
