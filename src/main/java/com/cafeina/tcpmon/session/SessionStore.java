@@ -10,6 +10,7 @@ import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TlsMaterial;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.security.PasswordEncryptor;
+import com.cafeina.tcpmon.tls.TlsHandshakeDetails;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -284,6 +285,23 @@ public final class SessionStore implements AutoCloseable {
     }
 
     public void recordTlsAsync(String sessionId, boolean inbound, Map<String, Object> details) {
+        submitWrite(() -> recordTls(sessionId, inbound, details));
+    }
+
+    /**
+     * Stores one side's handshake in the session's TLS column and records the matching lifecycle event:
+     * {@code TLS_INBOUND}/{@code TLS_OUTBOUND} on success, {@code TLS_INBOUND_FAILED}/{@code TLS_OUTBOUND_FAILED}
+     * (which also marks the session's failure reason) when the handshake failed.
+     */
+    public synchronized void recordTls(String sessionId, boolean inbound, TlsHandshakeDetails details) {
+        requireSessionExists(sessionId);
+        mergeTlsDetails(sessionId, inbound, details.toMap());
+        FailureReason failure = inbound ? FailureReason.TLS_INBOUND : FailureReason.TLS_OUTBOUND;
+        String eventType = details.failed() ? failure.eventType() : (inbound ? "TLS_INBOUND" : "TLS_OUTBOUND");
+        recordLifecycle(sessionId, eventType, details.eventDetails());
+    }
+
+    public void recordTlsAsync(String sessionId, boolean inbound, TlsHandshakeDetails details) {
         submitWrite(() -> recordTls(sessionId, inbound, details));
     }
 

@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-19T01:30:00Z"
+last_implementation_at: "2026-12-19T01:40:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -200,18 +200,26 @@ Failed connections must be visible and filterable in the list.
 
 Answer "why does the TLS integration fail?" from the TLS tab.
 
-- [ ] Add records `TlsHandshakeDetails` (`protocol`, `cipherSuite`, `alpn`, `sniHost`, `handshakeMs`, `certificates`, `error`) and `CertificateSummary` (`subject`, `issuer`, `notBefore`, `notAfter`, `subjectAltNames`, `sha256Fingerprint`).
-- [ ] Build them in `FrontendHandler.sslDetails` and `BackendHandler.sslDetails` (ALPN from the `SslHandler`, SNI from the requested server names or the outbound `sniHost`, handshake time from channel active to handshake completion, peer chain summaries); store them in the existing `inbound_tls_json` / `outbound_tls_json` columns (no schema change).
-- [ ] Keep reading the old JSON shape for sessions captured before this phase.
-- [ ] UI TLS tab: inbound/outbound columns with protocol, cipher, ALPN, SNI, handshake time, certificate chain and expiry state.
-- [ ] UI copy: "Expires in {n} days", "Expired {date}", "Not verified", "Handshake failed: {error}".
-- [ ] Tests:
-  - [ ] `TlsHandshakeDetailsTest`: `summarizesCertificateChain`, `computesSha256Fingerprint`, `serializesToJsonAndBack`.
-  - [ ] `SessionStoreTest`: `readsLegacyTlsJsonWithoutNewFields`.
-  - [ ] `TcpMonProxyIntegrationTest`: `recordsOutboundAlpnSniAndCertificateChain`.
-  - [ ] JS: "TLS tab renders certificate chain with expiry warning", "TLS tab renders legacy sessions without ALPN and certificates".
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add records `TlsHandshakeDetails` (`protocol`, `cipherSuite`, `alpn`, `sniHost`, `handshakeMs`, `certificates`, `error`) and `CertificateSummary` (`subject`, `issuer`, `notBefore`, `notAfter`, `subjectAltNames`, `sha256Fingerprint`).
+- [x] Build them in `FrontendHandler.sslDetails` and `BackendHandler.sslDetails` (ALPN from the `SslHandler`, SNI from the requested server names or the outbound `sniHost`, handshake time from channel active to handshake completion, peer chain summaries); store them in the existing `inbound_tls_json` / `outbound_tls_json` columns (no schema change).
+- [x] Keep reading the old JSON shape for sessions captured before this phase.
+- [x] UI TLS tab: inbound/outbound columns with protocol, cipher, ALPN, SNI, handshake time, certificate chain and expiry state.
+- [x] UI copy: "Expires in {n} days", "Expired {date}", "Not verified", "Handshake failed: {error}".
+- [x] Tests:
+  - [x] `TlsHandshakeDetailsTest`: `summarizesCertificateChain`, `computesSha256Fingerprint`, `serializesToJsonAndBack`.
+  - [x] `SessionStoreTest`: `readsLegacyTlsJsonWithoutNewFields`.
+  - [x] `TcpMonProxyIntegrationTest`: `recordsOutboundAlpnSniAndCertificateChain`.
+  - [x] JS: "TLS tab renders certificate chain with expiry warning", "TLS tab renders legacy sessions without ALPN and certificates".
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+
+> Deviations:
+> - The records live in `com.cafeina.tcpmon.tls` with `toMap()` / `fromMap()` (Instants as ISO strings, absent fields omitted) instead of relying on Jackson record serialization; `SessionStore.recordTls(String, boolean, TlsHandshakeDetails)` is a new overload next to the legacy map one.
+> - Added `peerVerified` (outbound only, from the new `TlsContextFactory.verifiesPeer`): false when the target uses `insecureTrustAll` without a trust store, which drives the "Not verified" badge.
+> - Failed handshakes are stored as details too (`error`, `sniHost`, `handshakeMs`) and recorded through the same method, which emits `TLS_INBOUND_FAILED` / `TLS_OUTBOUND_FAILED` and keeps the Phase 7 failure marking. The error text is the handshake exception message instead of `Throwable.toString()`.
+> - ALPN: the proxy offers no ALPN protocols to the target (offering h2 could break HTTP/1.1 capture), so outbound ALPN is normally absent and the UI shows "Not negotiated"; the integration test asserts that absence alongside SNI and the chain.
+> - Inbound certificates are the client's chain (mTLS); without one the TLS tab says "The client sent no certificate."
+> - Extra tests: `SessionStoreTest.marksFailureWhenTlsHandshakeDetailsCarryAnError` and `TlsHandshakeDetailsTest.keepsTheHandshakeExceptionMessageAsTheError`.
 
 ### Phase 9: Connection timing breakdown
 
@@ -271,6 +279,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 8 (TLS handshake details).
+Implement Phase 9 (Connection timing breakdown).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture, and plants a red flag 🚩 on every connection that never made it, then holds each certificate up to a magnifying glass 🔍 to read who signed it and when it expires.

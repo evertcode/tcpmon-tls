@@ -3918,6 +3918,75 @@ test('inspector renders Headers, Body, Timing and TLS tabs in order and Frames o
   assert.match(payloads.querySelector('.timing-panel-meta').textContent, /1 exchange/);
 });
 
+test('TLS tab renders certificate chain with expiry warning', () => {
+  const ctx = loadWebHelpers();
+  const now = Date.parse('2026-12-18T12:00:00Z');
+  const panel = ctx.buildTlsPanel({
+    inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256', sniHost: 'api.local', handshakeMs: 4, certificates: [] },
+    outboundTls: {
+      protocol: 'TLSv1.2',
+      cipherSuite: 'TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256',
+      sniHost: 'api.example.com',
+      handshakeMs: 38,
+      peerVerified: false,
+      certificates: [
+        {
+          subject: 'CN=api.example.com,O=Example',
+          issuer: 'CN=Example CA,O=Example',
+          notAfter: '2027-01-07T12:00:00Z',
+          subjectAltNames: ['api.example.com', 'www.example.com'],
+          sha256Fingerprint: 'AB:CD'
+        },
+        { subject: 'CN=Example CA,O=Example', issuer: 'CN=Example Root', notAfter: '2026-11-30T00:00:00Z', subjectAltNames: [] }
+      ]
+    }
+  }, now);
+
+  const [inbound, outbound] = Array.from(panel.querySelectorAll('.tls-col'));
+  assert.match(inbound.textContent, /ALPN.*Not negotiated/);
+  assert.match(inbound.textContent, /SNI.*api\.local/);
+  assert.match(inbound.textContent, /The client sent no certificate/);
+
+  assert.match(outbound.textContent, /Handshake.*38 ms/);
+  assert.equal(outbound.querySelector('.tls-badge-warn').textContent, 'Not verified');
+  const certificates = Array.from(outbound.querySelectorAll('.tls-cert'));
+  assert.equal(certificates.length, 2);
+  assert.equal(certificates[0].querySelector('.tls-cert-subject').textContent, 'api.example.com');
+  assert.match(certificates[0].textContent, /Issued by Example CA/);
+  assert.match(certificates[0].textContent, /api\.example\.com, www\.example\.com/);
+  assert.match(certificates[0].textContent, /SHA-256 AB:CD/);
+  const expiringSoon = certificates[0].querySelector('.tls-badge');
+  assert.equal(expiringSoon.textContent, 'Expires in 20 days');
+  assert.ok(expiringSoon.className.includes('tls-badge-warn'), 'expiry within 30 days is a warning');
+  const expired = certificates[1].querySelector('.tls-badge');
+  assert.equal(expired.textContent, 'Expired 2026-11-30');
+  assert.ok(expired.className.includes('tls-badge-danger'));
+
+  assert.equal(ctx.certificateExpiry('2027-06-01T00:00:00Z', now).tone, 'ok');
+  assert.equal(ctx.certificateExpiry('2026-12-19T13:00:00Z', now).text, 'Expires in 1 day');
+
+  const failed = ctx.buildTlsPanel({ outboundTls: { sniHost: 'api.example.com', error: 'PKIX path building failed', certificates: [] } }, now);
+  const failedOutbound = Array.from(failed.querySelectorAll('.tls-col'))[1];
+  assert.equal(failedOutbound.querySelector('.tls-handshake-error').textContent, 'Handshake failed: PKIX path building failed');
+  assert.equal(failedOutbound.querySelector('.tls-chain'), null, 'a failed handshake has no chain to show');
+  assert.match(Array.from(failed.querySelectorAll('.tls-col'))[0].textContent, /Plain TCP from the client/);
+});
+
+test('TLS tab renders legacy sessions without ALPN and certificates', () => {
+  const ctx = loadWebHelpers();
+  const panel = ctx.buildTlsPanel({
+    inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256', peerCertificates: 0, handshake: 'SslHandshakeCompletionEvent(SUCCESS)' },
+    outboundTls: {}
+  });
+
+  const inbound = panel.querySelector('.tls-col');
+  assert.match(inbound.textContent, /TLS_AES_128_GCM_SHA256/);
+  assert.match(inbound.textContent, /Peer certs/);
+  assert.doesNotMatch(inbound.textContent, /ALPN|SNI|Not negotiated/, 'fields that were never recorded are not shown as missing');
+  assert.equal(inbound.querySelector('.tls-chain'), null);
+  assert.equal(ctx.buildTlsPanel({ inboundTls: {}, outboundTls: {} }), null);
+});
+
 test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
   const ctx = loadWebHelpers();
   const store = new Map();

@@ -7,6 +7,7 @@ import com.cafeina.tcpmon.RouteConfig;
 import com.cafeina.tcpmon.TargetConfig;
 import com.cafeina.tcpmon.TransportMode;
 import com.cafeina.tcpmon.WebSocketFrame;
+import com.cafeina.tcpmon.tls.TlsHandshakeDetails;
 import com.cafeina.tcpmon.util.JsonSupport;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -241,6 +242,49 @@ class SessionStoreTest {
                     "orders", 50, null, null, null, null, null, null, false)).getFirst();
             assertEquals(sessionId, row.get("sessionId"));
             assertEquals(FailureReason.TLS_OUTBOUND.name(), row.get("failureReason"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void marksFailureWhenTlsHandshakeDetailsCarryAnError() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            store.recordTls(sessionId, false, TlsHandshakeDetails.failed(
+                    "api.example.com", 12L, new javax.net.ssl.SSLHandshakeException("PKIX path building failed")));
+            store.closeSession(sessionId, "CLOSED");
+
+            Map<String, Object> outbound = (Map<String, Object>) store.sessionDetails(sessionId).get("outboundTls");
+            assertEquals("PKIX path building failed", outbound.get("error"));
+            assertEquals("api.example.com", outbound.get("sniHost"));
+            Map<String, Object> row = failedRows(store.listRequestRowsPaginated(
+                    "orders", 50, null, null, null, null, null, null, false)).getFirst();
+            assertEquals(FailureReason.TLS_OUTBOUND.name(), row.get("failureReason"));
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void readsLegacyTlsJsonWithoutNewFields() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = store.openSession("orders", "client", "listener", "target");
+            // The shape stored before handshake details existed.
+            store.recordTls(sessionId, true, Map.of(
+                    "protocol", "TLSv1.3",
+                    "cipherSuite", "TLS_AES_128_GCM_SHA256",
+                    "peerCertificates", 0,
+                    "handshake", "SslHandshakeCompletionEvent(SUCCESS)"));
+
+            Map<String, Object> stored = (Map<String, Object>) store.sessionDetails(sessionId).get("inboundTls");
+            TlsHandshakeDetails details = TlsHandshakeDetails.fromMap(stored);
+            assertEquals("TLSv1.3", details.protocol());
+            assertEquals("TLS_AES_128_GCM_SHA256", details.cipherSuite());
+            assertNull(details.alpn());
+            assertNull(details.sniHost());
+            assertNull(details.handshakeMs());
+            assertNull(details.peerVerified());
+            assertTrue(details.certificates().isEmpty());
+            assertFalse(details.failed());
         }
     }
 

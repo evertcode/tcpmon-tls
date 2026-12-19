@@ -521,18 +521,163 @@ function buildWebSocketFramePreview(frame) {
 }
 
 /** TLS tab content: negotiated protocol and cipher on each side of the proxy. */
-function buildTlsPanel(data) {
+function hasTlsDetails(tls) {
+  return Boolean(tls && (tls.protocol || tls.cipherSuite || tls.error));
+}
+
+function buildTlsPanel(data, now = Date.now()) {
   const inbound = data.inboundTls || {};
   const outbound = data.outboundTls || {};
-  if (!inbound.protocol && !inbound.cipherSuite && !outbound.protocol && !outbound.cipherSuite) return null;
+  if (!hasTlsDetails(inbound) && !hasTlsDetails(outbound)) return null;
 
   const section = document.createElement('div');
   section.className = 'route-card tls-panel tls-section tls-section-padded';
   section.append(
-    buildTlsColumn('Inbound (client → proxy)', inbound),
-    buildTlsColumn('Outbound (proxy → target)', outbound)
+    buildTlsColumn('Inbound (client \u2192 proxy)', inbound, 'inbound', now),
+    buildTlsColumn('Outbound (proxy \u2192 target)', outbound, 'outbound', now)
   );
   return section;
+}
+
+const CERTIFICATE_EXPIRY_WARNING_DAYS = 30;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Expiry state of one certificate: expired (danger), within 30 days (warn) or valid (ok). */
+function certificateExpiry(notAfter, now = Date.now()) {
+  const expiresAt = notAfter ? new Date(notAfter).getTime() : NaN;
+  if (Number.isNaN(expiresAt)) return null;
+  if (expiresAt <= now) {
+    return { tone: 'danger', text: `Expired ${new Date(expiresAt).toISOString().slice(0, 10)}` };
+  }
+  const days = Math.floor((expiresAt - now) / DAY_MS);
+  const text = days === 0 ? 'Expires today' : `Expires in ${days} ${days === 1 ? 'day' : 'days'}`;
+  return { tone: days <= CERTIFICATE_EXPIRY_WARNING_DAYS ? 'warn' : 'ok', text };
+}
+
+/** "CN=api.example.com,O=Example" reads best as its common name; other names are kept whole. */
+function certificateCommonName(distinguishedName) {
+  const match = /(?:^|,)\s*CN=([^,]+)/.exec(String(distinguishedName || ''));
+  return match ? match[1] : String(distinguishedName || '');
+}
+
+/**
+ * Sessions captured before handshake details existed have no certificates array: they only show protocol,
+ * cipher and the old peer certificate count, never a "None" for fields that were not recorded.
+ */
+function buildTlsColumn(label, tls, side, now = Date.now()) {
+  const column = document.createElement('div');
+  column.className = 'tls-col';
+
+  const title = document.createElement('span');
+  title.className = 'label';
+  title.textContent = label;
+  column.appendChild(title);
+
+  if (!hasTlsDetails(tls)) {
+    const empty = document.createElement('p');
+    empty.className = 'tls-col-empty muted';
+    empty.textContent = side === 'inbound' ? 'Plain TCP from the client.' : 'Plain TCP to the target.';
+    column.appendChild(empty);
+    return column;
+  }
+
+  if (tls.error) {
+    const failure = document.createElement('p');
+    failure.className = 'tls-handshake-error';
+    failure.setAttribute('role', 'status');
+    failure.textContent = `Handshake failed: ${tls.error}`;
+    column.appendChild(failure);
+  }
+
+  const legacy = !Array.isArray(tls.certificates);
+  const rows = [];
+  if (tls.protocol) rows.push(buildTlsRow('Protocol', tls.protocol));
+  if (tls.cipherSuite) rows.push(buildTlsRow('Cipher', tls.cipherSuite));
+  if (!legacy && !tls.error) rows.push(buildTlsRow('ALPN', tls.alpn || 'Not negotiated'));
+  if (tls.sniHost) rows.push(buildTlsRow('SNI', tls.sniHost));
+  else if (!legacy) rows.push(buildTlsRow('SNI', side === 'inbound' ? 'Not sent by the client' : 'None'));
+  if (Number.isFinite(tls.handshakeMs)) rows.push(buildTlsRow('Handshake', formatDurationText(tls.handshakeMs)));
+  if (legacy && tls.peerCertificates != null) rows.push(buildTlsRow('Peer certs', tls.peerCertificates));
+  column.append(...rows);
+
+  if (tls.peerVerified === false) {
+    column.appendChild(buildTlsBadge('Not verified', 'warn',
+      'The target chain was accepted without checking it (insecure trust all).'));
+  }
+
+  if (!legacy && !tls.error) column.appendChild(buildCertificateChain(tls.certificates, side, now));
+  return column;
+}
+
+function buildTlsBadge(text, tone, title) {
+  const badge = document.createElement('span');
+  badge.className = `tls-badge tls-badge-${tone}`;
+  badge.textContent = text;
+  if (title) badge.title = title;
+  return badge;
+}
+
+function buildCertificateChain(certificates, side, now = Date.now()) {
+  const chain = document.createElement('div');
+  chain.className = 'tls-chain';
+  const heading = document.createElement('span');
+  heading.className = 'tls-chain-label';
+  heading.textContent = side === 'inbound' ? 'Client certificate chain' : 'Target certificate chain';
+  chain.appendChild(heading);
+
+  if (!certificates.length) {
+    const empty = document.createElement('p');
+    empty.className = 'tls-col-empty muted';
+    empty.textContent = side === 'inbound' ? 'The client sent no certificate.' : 'The target sent no certificate.';
+    chain.appendChild(empty);
+    return chain;
+  }
+
+  const list = document.createElement('ol');
+  list.className = 'tls-chain-list';
+  for (const certificate of certificates) {
+    list.appendChild(buildCertificateItem(certificate, now));
+  }
+  chain.appendChild(list);
+  return chain;
+}
+
+function buildCertificateItem(certificate, now = Date.now()) {
+  const item = document.createElement('li');
+  item.className = 'tls-cert';
+
+  const header = document.createElement('div');
+  header.className = 'tls-cert-header';
+  const subject = document.createElement('span');
+  subject.className = 'tls-cert-subject';
+  subject.textContent = certificateCommonName(certificate.subject);
+  subject.title = certificate.subject || '';
+  header.appendChild(subject);
+  const expiry = certificateExpiry(certificate.notAfter, now);
+  if (expiry) header.appendChild(buildTlsBadge(expiry.text, expiry.tone, certificate.notAfter));
+  item.appendChild(header);
+
+  const issuer = document.createElement('span');
+  issuer.className = 'tls-cert-meta';
+  issuer.textContent = `Issued by ${certificateCommonName(certificate.issuer)}`;
+  issuer.title = certificate.issuer || '';
+  item.appendChild(issuer);
+
+  const names = Array.isArray(certificate.subjectAltNames) ? certificate.subjectAltNames : [];
+  if (names.length) {
+    const sans = document.createElement('span');
+    sans.className = 'tls-cert-meta tls-cert-sans';
+    sans.textContent = names.join(', ');
+    item.appendChild(sans);
+  }
+
+  if (certificate.sha256Fingerprint) {
+    const fingerprint = document.createElement('span');
+    fingerprint.className = 'tls-cert-fingerprint';
+    fingerprint.textContent = `SHA-256 ${certificate.sha256Fingerprint}`;
+    item.appendChild(fingerprint);
+  }
+  return item;
 }
 
 let interceptHoldTimerId = null;
@@ -594,37 +739,6 @@ function calcTtfb(events) {
   if (isNaN(t1) || isNaN(t2) || t2 < t1) return null;
   const heldMs = heldMsFromEvents(events);
   return Math.max(0, (t2 - t1) - heldMs);
-}
-
-function buildTlsColumn(label, tls) {
-  const column = document.createElement('div');
-  column.className = 'tls-col';
-
-  const title = document.createElement('span');
-  title.className = 'label';
-  title.textContent = label;
-  column.appendChild(title);
-
-  const rows = [];
-  if (tls.protocol) rows.push(buildTlsRow('Protocol', tls.protocol));
-  if (tls.cipherSuite) rows.push(buildTlsRow('Cipher', tls.cipherSuite));
-  if (tls.sni) rows.push(buildTlsRow('SNI', tls.sni));
-  if (tls.peerCertCount != null) rows.push(buildTlsRow('Peer certs', tls.peerCertCount));
-  if (tls.tlsVersion) rows.push(buildTlsRow('Version', tls.tlsVersion));
-
-  if (!rows.length) {
-    const emptyRow = document.createElement('div');
-    emptyRow.className = 'tls-row';
-    const emptyLabel = document.createElement('span');
-    emptyLabel.className = 'tls-key muted';
-    emptyLabel.textContent = 'No details';
-    emptyRow.appendChild(emptyLabel);
-    column.appendChild(emptyRow);
-    return column;
-  }
-
-  column.append(...rows);
-  return column;
 }
 
 function buildTlsRow(key, value) {
@@ -1915,7 +2029,7 @@ function timelineConfig(event) {
     case 'TARGET_CONNECTED':
       return { icon: '\u2192', dotClass: 'dot-ok', label: 'Target connected', detail: details.target || '' };
     case 'TLS_INBOUND':
-      return { icon: '\u25b2', dotClass: 'dot-ok', label: 'TLS inbound', detail: details.sni ? 'SNI: ' + details.sni : 'Handshake OK' };
+      return { icon: '\u25b2', dotClass: 'dot-ok', label: 'TLS inbound', detail: (details.sniHost || details.sni) ? 'SNI: ' + (details.sniHost || details.sni) : 'Handshake OK' };
     case 'TLS_OUTBOUND':
       return { icon: '\u25b2', dotClass: 'dot-ok', label: 'TLS outbound', detail: 'Handshake OK' };
     case 'TLS_INBOUND_FAILED':
