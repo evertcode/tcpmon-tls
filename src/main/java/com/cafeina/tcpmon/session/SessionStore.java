@@ -2645,7 +2645,7 @@ public final class SessionStore implements AutoCloseable {
         }
 
         if (!toDelete.isEmpty()) {
-            deleteSessions(toDelete);
+            deleteSessionsByIds(toDelete);
         }
         lastPrune = new PruneResult(Instant.now(), toDelete.size());
         if (!toDelete.isEmpty()) {
@@ -2834,7 +2834,49 @@ public final class SessionStore implements AutoCloseable {
         return java.util.Optional.ofNullable(lastPrune);
     }
 
-    private void deleteSessions(java.util.Collection<String> sessionIds) {
+    /**
+     * Deletes the captured sessions of one route, or of every route when {@code routeId} is empty.
+     * Events, exchanges and WebSocket frames go with them through {@code on delete cascade}.
+     * Open connections and sessions holding an intercepted payload are kept, because the proxy is
+     * still writing to them; they are reported in {@link SessionsCleared#keptCount()}.
+     * Publishes a {@value SessionsCleared#EVENT_TYPE} change event when anything was deleted.
+     */
+    public synchronized SessionsCleared deleteSessions(java.util.Optional<String> routeId) {
+        java.util.Optional<String> scope = routeId.filter(id -> !id.isBlank());
+        java.util.Set<String> pendingSessionIds = pendingPayloads.values().stream()
+                .map(PendingPayload::sessionId)
+                .collect(java.util.stream.Collectors.toSet());
+        List<String> toDelete = new ArrayList<>();
+        int kept = 0;
+        String sql = scope.isPresent()
+                ? "select session_id, status from sessions where route_id = ?"
+                : "select session_id, status from sessions";
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            if (scope.isPresent()) {
+                statement.setString(1, scope.get());
+            }
+            try (ResultSet resultSet = statement.executeQuery()) {
+                while (resultSet.next()) {
+                    String sessionId = resultSet.getString("session_id");
+                    if ("OPEN".equalsIgnoreCase(resultSet.getString("status")) || pendingSessionIds.contains(sessionId)) {
+                        kept++;
+                    } else {
+                        toDelete.add(sessionId);
+                    }
+                }
+            }
+        } catch (SQLException exception) {
+            throw new IllegalStateException("Unable to list sessions to clear", exception);
+        }
+        if (!toDelete.isEmpty()) {
+            deleteSessionsByIds(toDelete);
+            publishChange(new SessionChangeEvent(
+                    SessionsCleared.EVENT_TYPE, null, scope.orElse(null), Instant.now(), String.valueOf(toDelete.size())));
+        }
+        return new SessionsCleared(scope, toDelete.size(), kept);
+    }
+
+    private void deleteSessionsByIds(java.util.Collection<String> sessionIds) {
         try {
             connection.setAutoCommit(false);
             try (PreparedStatement statement = connection.prepareStatement("delete from sessions where session_id = ?")) {

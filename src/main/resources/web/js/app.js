@@ -565,6 +565,9 @@ function bindUiEvents() {
       case 'resume-live-capture':
         await resumeLiveCapture();
         break;
+      case 'clear-captured-requests':
+        confirmClearCapturedRequests();
+        break;
       case 'toggle-follow-newest':
         await setFollowNewest(!getState('followNewest'));
         break;
@@ -1053,6 +1056,7 @@ async function connectEventStream() {
   nextEventSource.addEventListener('pending-released', handleSessionChange);
   nextEventSource.addEventListener('pending-dropped', handleSessionChange);
   nextEventSource.addEventListener('sessions-pruned', handleSessionChange);
+  nextEventSource.addEventListener('sessions-cleared', handleSessionChange);
   nextEventSource.addEventListener('sessions-imported', handleSessionChange);
   nextEventSource.addEventListener('ws-frame', event => {
     try {
@@ -1068,6 +1072,11 @@ async function handleSessionChange(event) {
   try {
     payload = JSON.parse(event.data || '{}');
   } catch (error) {
+    return;
+  }
+  if (payload.type === 'sessions-cleared') {
+    if (getState('activeView') === 'overview') scheduleOverviewRefresh();
+    applySessionsCleared(payload);
     return;
   }
   if (getState('activeView') === 'overview') {

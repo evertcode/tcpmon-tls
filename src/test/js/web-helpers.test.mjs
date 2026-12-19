@@ -4423,3 +4423,103 @@ test('app.css type scale keeps at least a 1.25 ratio between heading steps', () 
     assert.doesNotMatch(rule, /color: var\(--text-muted\)/, `uppercase label keeps the muted tone: ${rule.split('{')[0].trim()}`);
   }
 });
+
+test('clear asks for confirmation and calls DELETE /api/sessions with the active scope', async () => {
+  const ctx = loadWebHelpers();
+  const dialogs = [];
+  const requests = [];
+  const statuses = [];
+  ctx.showConfirmDialog = options => dialogs.push(options);
+  ctx.closeConfirmModal = () => {};
+  ctx.setStatus = (type, text) => statuses.push({ type, text });
+  ctx.scheduleListRefresh = () => {};
+  ctx.scheduleRequestTableRefresh = () => {};
+  ctx.fetchJson = async (url, options) => {
+    requests.push({ url, method: options && options.method });
+    return { deletedCount: 3, keptCount: 1 };
+  };
+
+  const pill = ctx.buildCaptureStatePill(ctx.window.uiState);
+  const clearButton = pill.querySelector('#clear-captured-btn');
+  assert.equal(clearButton.dataset.action, 'clear-captured-requests');
+  assert.equal(clearButton.title, 'Clear captured requests');
+
+  ctx.patchState({ searchAllRoutes: false, activeRoute: 'orders', requestFacets: { totalRequests: 4 } });
+  ctx.confirmClearCapturedRequests();
+  assert.equal(requests.length, 0, 'nothing is deleted before confirming');
+  assert.equal(dialogs[0].title, 'Clear captured requests');
+  assert.match(dialogs[0].message, /^Delete 4 captured requests for route "orders"\? This cannot be undone\./);
+  assert.equal(dialogs[0].tone, 'danger');
+
+  await dialogs[0].onConfirm();
+  assert.deepEqual(requests[0], { url: '/api/sessions?routeId=orders', method: 'DELETE' });
+  assert.deepEqual(statuses[0], { type: 'success', text: 'Cleared 3 captured connections; kept 1 still open' });
+
+  ctx.patchState({ searchAllRoutes: true, requestFacets: { totalRequests: 1 } });
+  ctx.confirmClearCapturedRequests();
+  assert.match(dialogs[1].message, /^Delete 1 captured request for all routes\?/);
+  await dialogs[1].onConfirm();
+  assert.deepEqual(requests[1], { url: '/api/sessions', method: 'DELETE' });
+});
+
+test('sessions-cleared event refreshes the list and clears the selection', () => {
+  const ctx = loadWebHelpers();
+  let listRefreshes = 0;
+  let tableRefreshes = 0;
+  ctx.scheduleListRefresh = () => { listRefreshes += 1; };
+  ctx.scheduleRequestTableRefresh = () => { tableRefreshes += 1; };
+
+  ctx.patchState({ activeSession: 's-1', activeRoute: 'orders', lastLoadedSession: { sessionId: 's-1', routeId: 'orders' } });
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: 'billing' });
+  assert.equal(ctx.getState('activeSession'), 's-1', 'clearing another route keeps the selection');
+  assert.equal(listRefreshes, 1);
+  assert.equal(tableRefreshes, 1);
+
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: 'orders' });
+  assert.equal(ctx.getState('activeSession'), null);
+  assert.equal(ctx.getState('lastLoadedSession'), null);
+  assert.match(ctx.document.getElementById('payloads').textContent, /Captured requests were cleared/);
+  assert.equal(listRefreshes, 2);
+  assert.equal(tableRefreshes, 2);
+
+  ctx.patchState({ activeSession: 's-2', lastLoadedSession: { sessionId: 's-2', routeId: 'billing' } });
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: null });
+  assert.equal(ctx.getState('activeSession'), null, 'a clear of every route drops any selection');
+
+  let fullReloads = 0;
+  ctx.refreshSessionsView = async () => { fullReloads += 1; };
+  ctx.patchState({ liveCapturePaused: true });
+  ctx.applySessionsCleared({ type: 'sessions-cleared', routeId: null });
+  assert.equal(fullReloads, 1, 'a paused list still drops the cleared rows');
+  assert.equal(tableRefreshes, 3, 'the paused path does not schedule the live refresh');
+});
+
+test('refreshSessionsView keeps an emptied configured route in scope and drops stale rows when nothing is left', async () => {
+  const ctx = loadWebHelpers();
+  ctx.renderApp = async () => {};
+  const otherSession = { sessionId: 'other-1', routeId: 'billing', status: 'CLOSED' };
+  let sessions = [otherSession];
+  ctx.fetchJson = async url => {
+    if (url === '/api/sessions') return { sessions, routeStats: {} };
+    if (url.startsWith('/api/requests?')) return { requests: [], hasMore: false };
+    if (url.startsWith('/api/request-facets?')) return { totalRequests: 0 };
+    return {};
+  };
+  ctx.patchState({
+    proxyConfig: { routes: [{ id: 'orders' }, { id: 'billing' }] },
+    activeRoute: 'orders',
+    searchAllRoutes: false,
+    activeSession: null,
+    requestRows: [{ sessionId: 'gone', exchangeIndex: 0 }]
+  });
+
+  await ctx.refreshSessionsView(true, false);
+  assert.equal(ctx.getState('activeRoute'), 'orders', 'the cleared route stays in scope instead of jumping to billing');
+  assert.equal(ctx.getState('activeSession'), null);
+
+  sessions = [];
+  ctx.patchState({ requestRows: [{ sessionId: 'gone', exchangeIndex: 0 }], requestFacets: { totalRequests: 5 } });
+  await ctx.refreshSessionsView(true, false);
+  assert.equal(ctx.getState('requestRows').length, 0, 'no stale rows survive a clear of every route');
+  assert.equal(ctx.getState('requestFacets').totalRequests, 0);
+});

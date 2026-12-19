@@ -113,6 +113,86 @@ class SessionStoreTest {
     }
 
     @Test
+    void deletesSessionsForRoute() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String first = closedSession(store, "orders");
+            String second = closedSession(store, "orders");
+            String other = closedSession(store, "billing");
+
+            SessionsCleared cleared = store.deleteSessions(java.util.Optional.of("orders"));
+
+            assertEquals(2, cleared.deletedCount());
+            assertEquals(0, cleared.keptCount());
+            assertEquals(java.util.Optional.of("orders"), cleared.routeId());
+            assertNull(store.sessionDetails(first));
+            assertNull(store.sessionDetails(second));
+            assertNotNull(store.sessionDetails(other));
+        }
+    }
+
+    @Test
+    void deletesAllSessionsWithoutRoute() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String first = closedSession(store, "orders");
+            String second = closedSession(store, "billing");
+            String open = store.openSession("orders", "client", "listener", "target");
+            String held = closedSession(store, "billing");
+            store.addPending(held, Direction.CLIENT_TO_TARGET, "GET / HTTP/1.1\r\n\r\n".getBytes(), bytes -> { });
+
+            SessionsCleared cleared = store.deleteSessions(java.util.Optional.empty());
+
+            assertEquals(2, cleared.deletedCount());
+            assertEquals(2, cleared.keptCount(), "open connections and held requests stay");
+            assertTrue(cleared.routeId().isEmpty());
+            assertNull(store.sessionDetails(first));
+            assertNull(store.sessionDetails(second));
+            assertNotNull(store.sessionDetails(open));
+            assertNotNull(store.sessionDetails(held));
+        }
+    }
+
+    @Test
+    void deletesPayloadsWithTheSession() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            String sessionId = closedSession(store, "orders");
+            store.recordWebSocketFrame(sessionId, new WebSocketFrame(Direction.CLIENT_TO_TARGET,
+                    WebSocketFrame.OPCODE_TEXT, true, 1, new byte[]{'x'}, java.time.Instant.now()));
+
+            store.deleteSessions(java.util.Optional.of("orders"));
+
+            // Payload bytes live in these tables, there are no payload files on disk.
+            try (var connection = DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("sessions.db"));
+                 Statement statement = connection.createStatement()) {
+                for (String table : List.of("session_events", "session_exchanges", "websocket_frames")) {
+                    try (ResultSet rows = statement.executeQuery(
+                            "select count(*) from " + table + " where session_id = '" + sessionId + "'")) {
+                        assertEquals(0, rows.getInt(1), table);
+                    }
+                }
+            }
+            assertTrue(store.payloadChunks(sessionId).isEmpty());
+        }
+    }
+
+    @Test
+    void publishesSessionsClearedEvent() throws Exception {
+        try (SessionStore store = new SessionStore(tempDir, JsonSupport.objectMapper())) {
+            closedSession(store, "orders");
+            CopyOnWriteArrayList<SessionChangeEvent> changes = new CopyOnWriteArrayList<>();
+            store.addChangeListener(changes::add);
+
+            store.deleteSessions(java.util.Optional.of("orders"));
+            store.deleteSessions(java.util.Optional.of("orders"));
+
+            List<SessionChangeEvent> cleared = changes.stream()
+                    .filter(change -> SessionsCleared.EVENT_TYPE.equals(change.type())).toList();
+            assertEquals(1, cleared.size(), "an empty clear publishes nothing");
+            assertEquals("orders", cleared.get(0).routeId());
+            assertEquals("1", cleared.get(0).reason());
+        }
+    }
+
+    @Test
     void migratesSchemaToVersion18() throws Exception {
         try (SessionStore ignored = new SessionStore(tempDir, JsonSupport.objectMapper())) {
             // opening the store runs the migrations
@@ -338,7 +418,11 @@ class SessionStoreTest {
     }
 
     private static String closedSession(SessionStore store) {
-        String sessionId = store.openSession("default", "client", "listener", "target");
+        return closedSession(store, "default");
+    }
+
+    private static String closedSession(SessionStore store, String routeId) {
+        String sessionId = store.openSession(routeId, "client", "listener", "target");
         store.recordPayload(sessionId, Direction.CLIENT_TO_TARGET,
                 "GET / HTTP/1.1\r\nHost: a\r\n\r\n".getBytes(StandardCharsets.ISO_8859_1), null, Map.of());
         store.recordPayload(sessionId, Direction.TARGET_TO_CLIENT,

@@ -17,7 +17,17 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
 
   const routes = groupedRoutes();
   if (!sessions.length || !routes.length) {
-    // Sessions may all belong to routes that are no longer configured: nothing to select.
+    // Sessions may all belong to routes that are no longer configured, or were all cleared:
+    // nothing to select, and the rows from before must not linger.
+    patchState({
+      activeSession: null,
+      activeExchangeIndex: 0,
+      requestRows: [],
+      requestHasMore: false,
+      requestNextCursor: null,
+      requestCursorStack: [],
+      requestFacets: { ...(getState('requestFacets') || {}), totalRequests: 0 }
+    });
     renderApp({
       detail: true,
       detailEmptyMessage: 'No sessions yet.'
@@ -25,7 +35,10 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
     return;
   }
 
-  const needsRouteChange = !preserveSelection || !selectedRouteId || !routes.some(r => r.routeId === selectedRouteId);
+  // A configured route with no captured sessions (for example right after a clear) stays in scope.
+  const configuredRouteIds = ((getState('proxyConfig') || {}).routes || []).map(route => route.id);
+  const selectedRouteExists = routes.some(r => r.routeId === selectedRouteId) || configuredRouteIds.includes(selectedRouteId);
+  const needsRouteChange = !preserveSelection || !selectedRouteId || !selectedRouteExists;
   const targetRouteId = needsRouteChange ? routes[0].routeId : selectedRouteId;
 
   if (needsRouteChange) {

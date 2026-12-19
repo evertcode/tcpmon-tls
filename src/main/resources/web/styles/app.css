@@ -1244,6 +1244,13 @@ tr.session-entry.compare-selected {
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   font-weight: 600;
 }
+.clear-captured-btn {
+  gap: 6px;
+}
+.clear-captured-btn:hover:not(:disabled) {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+}
 .live-capture-slot {
   margin-bottom: 8px;
 }

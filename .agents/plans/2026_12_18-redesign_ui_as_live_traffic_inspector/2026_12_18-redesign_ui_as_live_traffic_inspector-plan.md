@@ -17,7 +17,7 @@ implemented_by:
     version: "5.5"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-18T21:05:00Z"
+last_implementation_at: "2026-12-18T23:40:00Z"
 has_completed_all_phases: "false"
 ---
 
@@ -166,18 +166,19 @@ Spend color only where it carries meaning and make the list readable as a timeli
 
 Let the user start from a clean list, per route or globally.
 
-- [ ] Add `SessionStore.deleteSessions(Optional<String> routeId): int` deleting sessions, events, exchanges and payload files; publish a `sessions-cleared` change event with `routeId` and `deletedCount` (new record `SessionsClearedEvent`).
-- [ ] Add `DELETE /api/sessions?routeId=` to `ControlPlaneServer.handleSessions` returning `{ "deletedCount": n }`, behind the existing control-plane auth.
-- [ ] Forward `sessions-cleared` through SSE and handle it in `app.js` (refresh list and overview, clear the selection).
-- [ ] Add a "Clear" action next to the capture pill using `showConfirmDialog`.
-- [ ] UI copy: "Clear captured requests", "Delete {n} captured requests for {scope}? This cannot be undone.", "Cleared {n} requests".
-- [ ] Tests:
-  - [ ] `SessionStoreTest`: `deletesSessionsForRoute`, `deletesAllSessionsWithoutRoute`, `deletesPayloadFiles`, `publishesSessionsClearedEvent`.
-  - [ ] `ControlPlaneServerTest`: `deleteSessionsReturnsDeletedCount`, `deleteSessionsRequiresAuthWhenTokenConfigured`.
-  - [ ] JS: "clear asks for confirmation and calls DELETE /api/sessions with the active scope"
-  - [ ] JS: "sessions-cleared event refreshes the list and clears the selection"
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add `SessionStore.deleteSessions(Optional<String> routeId)` deleting sessions, events, exchanges and WebSocket frames (through `on delete cascade`); publish a `sessions-cleared` change event with `routeId` and the deleted count. Deviations: it returns a new record `SessionsCleared(routeId, deletedCount, keptCount)` instead of a bare `int`, and the event reuses `SessionChangeEvent` (type `SessionsCleared.EVENT_TYPE`, count in `reason`, like `sessions-pruned`) instead of a separate `SessionsClearedEvent`. Payloads live in SQLite, so there are no payload files to delete. Open connections and sessions holding an intercepted payload are kept (as retention does), because the proxy is still writing to them.
+- [x] Add `DELETE /api/sessions?routeId=` to `ControlPlaneServer.handleSessions` returning `{ "deletedCount": n, "keptCount": m, "routeId": … }`, behind the existing control-plane auth and cross-origin check.
+- [x] Forward `sessions-cleared` through SSE and handle it in `app.js` (`applySessionsCleared`: refresh list and overview, clear the selection when its route was in the cleared scope; a paused list reloads its rows anyway). Fixed along the way: `refreshSessionsView` no longer jumps to another route when the route in scope is configured but has no sessions left, and drops stale rows when no session is left at all.
+- [x] Add a "Clear" action next to the capture pill (`#clear-captured-btn`, `confirmClearCapturedRequests`) using `showConfirmDialog`; the scope follows the list scope (the route in scope, or all routes).
+- [x] UI copy: "Clear captured requests", "Delete {n} captured requests for {scope}? This cannot be undone." (plus a note that open connections are kept). Deviation: the result toast reads "Cleared {n} captured connections" (and "; kept {m} still open"), because the backend counts connections, which can hold several requests.
+- [x] Tests:
+  - [x] `SessionStoreTest`: `deletesSessionsForRoute`, `deletesAllSessionsWithoutRoute`, `deletesPayloadsWithTheSession` (renamed from `deletesPayloadFiles`), `publishesSessionsClearedEvent`.
+  - [x] `ControlPlaneServerTest`: `deleteSessionsReturnsDeletedCount`, `deleteSessionsRequiresAuthWhenTokenConfigured`.
+  - [x] JS: "clear asks for confirmation and calls DELETE /api/sessions with the active scope"
+  - [x] JS: "sessions-cleared event refreshes the list and clears the selection"
+  - [x] JS: "refreshSessionsView keeps an emptied configured route in scope and drops stale rows when nothing is left"
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:web && mvn -q verify`). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 7: Failure markers and the Failed filter
 
@@ -270,6 +271,6 @@ Close the loop and record the resulting design system.
 
 ## ⏭️ Next step
 
-Implement Phase 6 (clear captured requests).
+Implement Phase 7 (failure markers and the Failed filter).
 
-Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags.
+Live traffic, inspected at turtle-defying speed by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot), who now hits pause ⏸️ only to catch the packets in flight, then spreads them across a wide-screen table 🖥️ folds every route into a single filter 🧭, files each exchange into tidy tabs 🗂️, and only reaches for the amber highlighter 🖍️ when a request truly lags, then sweeps the slate clean 🧹 for the next capture.

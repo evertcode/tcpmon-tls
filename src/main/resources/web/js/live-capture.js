@@ -176,8 +176,88 @@ function buildCaptureStatePill(state = window.uiState) {
   follow.title = 'Select each new request as it arrives';
   follow.textContent = 'Follow newest';
 
-  group.append(toggle, follow);
+  const clear = document.createElement('button');
+  clear.type = 'button';
+  clear.id = 'clear-captured-btn';
+  clear.className = 'utility clear-captured-btn';
+  clear.dataset.action = 'clear-captured-requests';
+  clear.title = 'Clear captured requests';
+  setButtonContent(clear, 'Clear', 'trash');
+
+  group.append(toggle, follow, clear);
   return group;
+}
+
+/** The clear follows the list scope: the route in scope, or every route under All routes. */
+function clearCapturedRequestsScope(state = window.uiState) {
+  const routeId = state.searchAllRoutes ? null : (state.activeRoute || null);
+  return { routeId, label: routeId ? `route "${routeId}"` : 'all routes' };
+}
+
+function confirmClearCapturedRequests() {
+  const scope = clearCapturedRequestsScope();
+  const facets = getState('requestFacets') || {};
+  const count = Number(facets.totalRequests || (getState('requestRows') || []).length || 0);
+  showConfirmDialog({
+    title: 'Clear captured requests',
+    message: `Delete ${count} captured request${count !== 1 ? 's' : ''} for ${scope.label}? This cannot be undone. `
+      + 'Connections that are still open or hold an intercepted request are kept.',
+    confirmLabel: 'Clear requests',
+    cancelLabel: 'Cancel',
+    tone: 'danger',
+    iconName: 'trash',
+    onConfirm: () => clearCapturedRequests(scope.routeId)
+  });
+}
+
+async function clearCapturedRequests(routeId) {
+  const confirmBtn = document.getElementById('confirm-modal-confirm-btn');
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    setButtonContent(confirmBtn, 'Clearing...', 'trash');
+  }
+  try {
+    const url = '/api/sessions' + (routeId ? `?routeId=${encodeURIComponent(routeId)}` : '');
+    const result = await fetchJson(url, { method: 'DELETE' });
+    closeConfirmModal();
+    applySessionsCleared({ routeId: routeId || null });
+    const deleted = Number(result.deletedCount || 0);
+    const kept = Number(result.keptCount || 0);
+    const keptText = kept ? `; kept ${kept} still open` : '';
+    setStatus('success', `Cleared ${deleted} captured connection${deleted !== 1 ? 's' : ''}${keptText}`);
+  } catch (error) {
+    showConfirmModalError(`Could not clear captured requests: ${error.message}`);
+    if (confirmBtn) {
+      confirmBtn.disabled = false;
+      setButtonContent(confirmBtn, 'Clear requests', 'trash');
+    }
+  }
+}
+
+/**
+ * After a clear (from this tab or another one, through the `sessions-cleared` event) the selected
+ * request is gone when its route was in the cleared scope, so the inspector goes back to empty.
+ */
+function applySessionsCleared(payload = {}) {
+  const clearedRouteId = payload.routeId || null;
+  const loaded = getState('lastLoadedSession');
+  const selectedRouteId = (loaded && loaded.routeId) || getState('activeRoute');
+  if (getState('activeSession') && (!clearedRouteId || clearedRouteId === selectedRouteId)) {
+    patchState({ activeSession: null, activeExchangeIndex: 0, lastLoadedSession: null, compareSelection: [] });
+    closeInspectorDrawer();
+    document.getElementById('exchange-header')?.replaceChildren();
+    document.getElementById('exchange-notes')?.replaceChildren();
+    renderDetailEmpty('Captured requests were cleared.', 'New traffic appears here as it arrives.');
+  }
+  patchState({ bufferedNewRequestCount: 0 });
+  if (isLiveCapturePaused()) {
+    // A paused list keeps its rows on refresh; after a clear those rows no longer exist.
+    Promise.resolve(refreshSessionsView(true, false)).catch(() => {});
+    renderLiveCaptureIndicators();
+    return;
+  }
+  scheduleListRefresh();
+  scheduleRequestTableRefresh();
 }
 
 /** The notice above a paused list: how much arrived, and the way back to live. */
@@ -215,7 +295,7 @@ function renderCaptureControls() {
   if (!container) return;
   const focusedId = document.activeElement && document.activeElement.id;
   container.replaceChildren(buildCaptureStatePill(window.uiState));
-  if (focusedId === 'capture-toggle-btn' || focusedId === 'follow-newest-btn') {
+  if (['capture-toggle-btn', 'follow-newest-btn', 'clear-captured-btn'].includes(focusedId)) {
     document.getElementById(focusedId)?.focus();
   }
 }

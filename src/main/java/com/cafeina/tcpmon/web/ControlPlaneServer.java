@@ -216,6 +216,17 @@ public final class ControlPlaneServer implements AutoCloseable {
     private void handleSessions(HttpExchange exchange) throws IOException {
         if (!requireAuth(exchange)) return;
         String path = exchange.getRequestURI().getPath();
+        if ("DELETE".equalsIgnoreCase(exchange.getRequestMethod()) && "/api/sessions".equals(path)) {
+            Map<String, String> params = parseQueryParams(exchange.getRequestURI().getQuery());
+            com.cafeina.tcpmon.session.SessionsCleared cleared =
+                    sessionStore.deleteSessions(java.util.Optional.ofNullable(params.get("routeId")));
+            Map<String, Object> payload = new LinkedHashMap<>();
+            payload.put("deletedCount", cleared.deletedCount());
+            payload.put("keptCount", cleared.keptCount());
+            payload.put("routeId", cleared.routeId().orElse(null));
+            sendJson(exchange, 200, payload);
+            return;
+        }
         if ("GET".equalsIgnoreCase(exchange.getRequestMethod()) && "/api/sessions".equals(path)) {
             long t0 = System.currentTimeMillis();
             List<Map<String, Object>> sessions = sessionStore.listSessions();
