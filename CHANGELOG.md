@@ -1,5 +1,31 @@
 # Changelog
 
+## [0.8.0] - 2026-12-23
+
+### Upgrade notes
+
+- **Automatic database migration** — `sessions.db` moves from schema v18 to v20 on first start (failure reason and connection timing per session). Failure reasons are filled in for sessions captured before the upgrade. To go back to 0.7.0, stop the process and run `sqlite3 <sessionsDir>/sessions.db 'PRAGMA user_version = 18;'` first: 0.7.0 refuses a v20 database, and it ignores the two new columns, so no data is lost
+- **New default layout** — the request list is the main pane and shows every route by default. Pick a route in the sidebar or in the `Route` select to narrow the list
+
+### Features
+
+- **List-first live traffic inspector** — the request list takes most of the screen with the inspector beside it (below it at 1180 px or narrower), in a resizable split. The routes panel can collapse to a narrow rail. See [DESIGN.md](DESIGN.md) for the design tokens and component rules
+- **Live capture controls** — `Capturing`/`Paused` (`P`) freezes the list while new requests are still recorded and counted, `Follow newest` selects each request as it arrives, and new rows flash briefly
+- **Clear captured requests** — `Clear` deletes the captured requests of the route in scope, or of every route, after a confirmation. Open connections and held intercepts are kept. Also available as `DELETE /api/sessions?routeId=`, which returns `deletedCount` and `keptCount`
+- **Failed connections** — refused, reset or timed-out connections and TLS handshake failures are marked `Connect failed`, `TLS failed`, `Target error` or `Client error`, with the reason on hover. A `Failed` toggle with a count filters them, also as `failed=true` on `/api/requests`
+- **Tabbed inspector** — `Headers`, `Body`, `Timing` and `TLS` tabs (plus `Frames` for WebSocket) under a sticky summary of the selected request; the last tab is remembered
+- **TLS details** — inbound and outbound protocol, cipher suite, SNI, ALPN, handshake time and peer verification, plus the certificate chain with subject, issuer, SANs and days until expiry
+- **Connection timing** — a breakdown bar of DNS, connect, TLS, wait and transfer for each session; the waterfall's connect row uses the same measurement
+- **Filter syntax** — the search field accepts `method:POST`, `status:404` or `status:5xx`, `host:api` and `failed:true`, shown as removable chips. `/api/requests` accepts `host` and status classes in `statusCode`
+- **Keyboard and row actions** — `j`/`k` move the selection, `Enter` opens the inspector and `Esc` returns to the list. A right click, `Shift+F10` or the context menu key opens `Copy as cURL`, `Send via proxy`, `Compare with selected` and `Filter by host`/`status`/`method`
+- **Calmer request list** — only latency outliers are highlighted, capture times are absolute, and outcome badges use one colour scale (green, amber, red) for traffic results only
+
+### Bug fixes
+
+- **Failed connections no longer read "dropped by you"** — a connection the proxy could not open showed the message meant for a dropped intercept
+- **The top bar fits on phones** — the capture controls and tools wrap instead of running off the right edge
+- **The request search keeps its placeholder readable** — the search field no longer shrinks below its hint when the toolbar wraps
+
 ## [0.7.0] - 2026-12-18
 
 ### Upgrade notes
