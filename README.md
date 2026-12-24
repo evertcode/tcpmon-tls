@@ -4,7 +4,7 @@
 
 `tcpmon-tls` is a Java tool for debugging local and remote integrations over TCP, TLS, and HTTP/HTTPS.
 
-Current release: `0.8.0`
+Current release: `0.9.0`
 
 ![tcpmon-tls control plane](docs/images/tcpmon-tls.png) It lets you inspect `request/response` traffic, intercept payloads, edit HTTP requests, resend them to the target, recapture them through the local listener, and run multiple routes in a single process.
 
@@ -102,7 +102,7 @@ docker compose run --rm --user root --entrypoint chown tcpmon -R 10001:10001 /ap
 `GET /api/health` needs no token and returns no traffic data:
 
 ```json
-{"status":"UP","version":"0.8.0","uptimeSeconds":42}
+{"status":"UP","version":"0.9.0","uptimeSeconds":42}
 ```
 
 To pass additional CLI flags:
@@ -120,7 +120,7 @@ mvn -q package -DskipTests
 Resulting jar:
 
 ```text
-target/tcpmon-tls-0.8.0.jar
+target/tcpmon-tls-0.9.0.jar
 ```
 
 ## Quick start
@@ -128,7 +128,7 @@ target/tcpmon-tls-0.8.0.jar
 Start the proxy:
 
 ```bash
-java -jar target/tcpmon-tls-0.8.0.jar
+java -jar target/tcpmon-tls-0.9.0.jar
 ```
 
 Open the UI and create routes from there:
@@ -246,15 +246,15 @@ The config file manages **application-level settings only**. Routes are stored i
 Generate an example:
 
 ```bash
-java -jar target/tcpmon-tls-0.8.0.jar --init-config tcpmon.json
+java -jar target/tcpmon-tls-0.9.0.jar --init-config tcpmon.json
 # or
-java -jar target/tcpmon-tls-0.8.0.jar --init-config tcpmon.yaml
+java -jar target/tcpmon-tls-0.9.0.jar --init-config tcpmon.yaml
 ```
 
 Start with a config file:
 
 ```bash
-java -jar target/tcpmon-tls-0.8.0.jar --config tcpmon.json
+java -jar target/tcpmon-tls-0.9.0.jar --config tcpmon.json
 ```
 
 ### Config file fields
@@ -331,7 +331,7 @@ proxy:
 ### CLI flags
 
 ```bash
-java -jar target/tcpmon-tls-0.8.0.jar \
+java -jar target/tcpmon-tls-0.9.0.jar \
   --ui-host 127.0.0.1 \
   --ui-port 8080 \
   --ui-enabled=true \
@@ -620,7 +620,7 @@ Redaction applies to HTTP header blocks only; raw TCP payloads and HTTP bodies a
 Provide a PKCS12 or JKS keystore to serve the UI over HTTPS:
 
 ```bash
-java -jar target/tcpmon-tls-0.8.0.jar \
+java -jar target/tcpmon-tls-0.9.0.jar \
   --ui-tls-keystore ./ui.p12 \
   --ui-tls-keystore-password changeit
 ```
@@ -674,7 +674,7 @@ sessions/
 By default every session is kept and `sessions.db` grows without limit. Set a retention policy to bound it:
 
 ```bash
-java -jar target/tcpmon-tls-0.8.0.jar --retention-max-age 7d --retention-max-sessions 10000
+java -jar target/tcpmon-tls-0.9.0.jar --retention-max-age 7d --retention-max-sessions 10000
 ```
 
 - A background job runs every minute and removes closed sessions, with their events and exchanges.
