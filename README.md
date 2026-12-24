@@ -405,14 +405,16 @@ Recapturing a request resends it through the route's own local listener so it ge
 
 ## Local UI
 
-The route view is list-first: the captured request list is the main pane and the selected request opens in an inspector next to it, each with its own scroll. Drag the divider (or focus it and use the arrow keys, `Home` and `End`) to resize the split; the size is remembered in the browser. The selected request's method, path, status, duration and client stay pinned at the top of the inspector. On narrow windows (1180px or less) the routes panel stacks above the list and the inspector opens as a drawer below it. The design tokens and component rules behind the UI are documented in [DESIGN.md](DESIGN.md).
+The route view shows the captured request list and, next to it, an inspector that opens on the request and response bodies of the selected request. Each side has its own scroll, and the body viewers fill the height of the inspector. Drag the divider (or focus it and use the arrow keys, `Home` and `End`) to resize the split; the size is remembered in the browser. The selected request's method, path, status, duration and client stay pinned at the top of the inspector. On narrow windows (1180px or less) the routes panel stacks above the list and the inspector opens as a drawer below it. The design tokens and component rules behind the UI are documented in [DESIGN.md](DESIGN.md).
 
 The UI shows:
 
 - route list with Add, Edit, and Delete actions
 - request list with method, path, response status, duration, and response size per request; failed connections (refused, reset, timed out, TLS handshake failures) are marked `Failed` with the reason on hover
 - performance summary per route (average duration, error count)
-- an inspector with `Headers`, `Body`, `Timing` and `TLS` tabs (plus `Frames` for WebSocket sessions); the selected tab is remembered
+- an inspector with `Body`, `Headers`, `Timing` and `TLS` tabs (plus `Frames` for WebSocket sessions); the selected tab is remembered
+- a `Request` / `Response` switch on the `Body` tab when the inspector is too narrow for both bodies; it starts on the response, or on the request while there is none, and remembers your choice
+- a focus mode (`Focus bodies`, or `F`) on windows wider than 1180px: the routes are hidden, the list becomes a rail and both bodies sit side by side; `j` / `k` still move between requests
 - `TLS` tab: inbound and outbound handshake details (protocol, cipher suite, SNI, ALPN, handshake time, whether the peer was verified) and the certificate chain with subject, issuer, SANs and days until expiry
 - `Timing` tab: a connection breakdown bar (DNS, connect, TLS, wait, transfer) and the session waterfall
 - exchange diff for keep-alive sessions with multiple HTTP exchanges
@@ -442,7 +444,7 @@ Each token is shown as a chip under the toolbar; its `×` removes it. The `Faile
 
 ### Keyboard and row actions
 
-- `j` / `k` (or the arrow keys) move the selection in the request list; `Enter` moves focus to the inspector and `Esc` returns it to the selected row.
+- `j` / `k` (or the arrow keys) move the selection in the request list; `Enter` moves focus to the inspector and `Esc` returns it to the selected row. `F` toggles the focus mode and `Esc` leaves it.
 - `/` focuses the search field, `Cmd+K` (`Ctrl+K`) opens the command palette and `?` lists every shortcut.
 - Right-click a row, or press `Shift+F10` / the context menu key, for `Copy as cURL`, `Send via proxy`, `Compare with selected` and `Filter by host`, `status` or `method`.
 

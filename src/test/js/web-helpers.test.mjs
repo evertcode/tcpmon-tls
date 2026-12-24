@@ -1541,9 +1541,9 @@ test('clampSplitRatio keeps ratio between 0.3 and 0.7', () => {
   assert.equal(ctx.clampSplitRatio(0.95), 0.7);
   assert.equal(ctx.clampSplitRatio('0.6'), 0.6);
   assert.equal(ctx.clampSplitRatio(0.35000000000000003), 0.35);
-  assert.equal(ctx.clampSplitRatio(null), 0.6);
-  assert.equal(ctx.clampSplitRatio(''), 0.6);
-  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.6);
+  assert.equal(ctx.clampSplitRatio(null), 0.5);
+  assert.equal(ctx.clampSplitRatio(''), 0.5);
+  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.5);
 });
 
 test('formatReplayOutcome includes destination, status and duration', () => {
@@ -1646,7 +1646,7 @@ test('inspector uses a horizontal split with the list on the left and remembers 
   const splitVars = {};
   workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
 
-  assert.equal(ctx.getStoredSplitRatio(), 0.6, 'the list starts wider than the inspector until the splitter is dragged');
+  assert.equal(ctx.getStoredSplitRatio(), 0.5, 'the list and the inspector share the width until the splitter is dragged');
   assert.equal(ctx.applySplitRatio(0.4), 0.4);
   assert.equal(splitVars['--split-list'], '0.4fr');
   assert.equal(splitVars['--split-detail'], '0.6000fr');
@@ -3192,7 +3192,7 @@ test('Headers and Body tabs render the Side-by-side and Stacked layout switcher 
     request: { direction: 'CLIENT_TO_TARGET', size: 12, decoded: { isHttp: true, startLine: 'GET / HTTP/1.1', headers: [], bodyText: '' } },
     response: { direction: 'TARGET_TO_CLIENT', size: 24, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers: [], bodyText: 'ok' } }
   };
-  ctx.setState('payloadLayout', 'split');
+  ctx.patchState({ payloadLayout: 'split', inspectorTab: 'headers' });
   ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
 
   const payloads = ctx.document.getElementById('payloads');
@@ -4093,23 +4093,23 @@ test('frame preview opens binary frames in hex', async () => {
   assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  00 01 ff/);
 });
 
-test('inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions', () => {
+test('inspector renders Body, Headers, Timing and TLS tabs in order and Frames only for websocket sessions', () => {
   const ctx = loadWebHelpers();
   const payloads = ctx.document.getElementById('payloads');
   const tabLabels = () => Array.from(payloads.querySelectorAll('[role="tab"]'), tab => tab.textContent);
 
   ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
-  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS']);
+  assert.deepEqual(tabLabels(), ['Body', 'Headers', 'Timing', 'TLS']);
   assert.equal(payloads.querySelector('[role="tablist"]').getAttribute('aria-label'), 'Exchange details');
   assert.equal(payloads.querySelector('[role="tab"]').getAttribute('aria-selected'), 'true');
-  assert.equal(payloads.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), 'inspector-tab-headers');
+  assert.equal(payloads.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), 'inspector-tab-body');
 
   ctx.renderPayloads({}, { sessionId: 's-1', websocket: true, events: [] });
-  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS', 'Frames']);
+  assert.deepEqual(tabLabels(), ['Body', 'Headers', 'Timing', 'TLS', 'Frames']);
 
   ctx.setState('inspectorTab', 'frames');
   ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
-  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Headers', 'a stored Frames tab falls back on plain sessions');
+  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Body', 'a stored Frames tab falls back on plain sessions');
 
   ctx.setState('inspectorTab', 'tls');
   ctx.renderPayloads({}, { sessionId: 's-1', events: [], inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256' } });
@@ -4250,6 +4250,324 @@ test('timing tab hides missing phases for legacy sessions', () => {
   assert.equal(ctx.buildConnectionBreakdown({ connectionTiming: {}, events: [] }), null, 'nothing to show without any phase');
 });
 
+test('inspector opens on the Body tab when no preference is stored', () => {
+  const ctx = loadWebHelpers();
+  ctx.localStorage = { getItem: () => null, setItem: () => {} };
+  const exchange = {
+    request: { direction: 'CLIENT_TO_TARGET', size: 40, decoded: { isHttp: true, startLine: 'POST /login HTTP/1.1', headers: [], bodyText: '{"user":"ana"}' } },
+    response: { direction: 'TARGET_TO_CLIENT', size: 50, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers: [], bodyText: '{"token":"abc"}' } }
+  };
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'the state starts on Body before preferences load');
+  ctx.initializeInspectorTab();
+  ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
+
+  const payloads = ctx.document.getElementById('payloads');
+  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Body');
+  assert.equal(payloads.querySelectorAll('.body-viewer').length, 2, 'both bodies are rendered without changing tab');
+  ctx.selectInspectorTab('unknown');
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'an unknown tab falls back to Body');
+});
+
+test('inspector keeps a stored Headers tab preference', () => {
+  const ctx = loadWebHelpers();
+  ctx.localStorage = { getItem: key => (key === 'tcpmon-inspector-tab' ? 'headers' : null), setItem: () => {} };
+  ctx.initializeInspectorTab();
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [] });
+  assert.equal(ctx.document.getElementById('payloads').querySelector('[aria-selected="true"]').textContent, 'Headers');
+});
+
+test('app.css lets the inspector body viewer fill the pane without a viewport height cap', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const rule = selector => {
+    const start = css.indexOf(`\n${selector} {`);
+    assert.notEqual(start, -1, `app.css should define ${selector}`);
+    return css.slice(start, css.indexOf('}', start));
+  };
+  assert.match(rule('#payloads:has(> .inspector-tabpanel-body)'), /flex: 1 0 auto;/);
+  assert.match(rule('.inspector-tabpanel-body .body-viewer'), /min-height: 240px;/);
+  const scroll = rule('.inspector-tabpanel-body .body-viewer-scroll');
+  assert.match(scroll, /position: absolute;/, 'a long body must not stretch the pane');
+  assert.match(scroll, /max-height: none;/);
+  assert.equal(css.match(/^\.body-viewer-scroll \{/gm).length, 1, 'one base rule owns the default height');
+});
+
+test('app.css hides secondary request columns before the path runs out of room', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  for (const [width, column] of [[600, 'started'], [480, 'duration']]) {
+    assert.match(css, new RegExp(`@container request-list \\(max-width: ${width}px\\) \\{\\s*\\.request-table \\[data-column="${column}"\\] \\{\\s*display: none;`));
+  }
+});
+
+function bodyExchange({ requestText = '{"user":"ana"}', responseText = '{"token":"abc","user":{"id":7}}', responseSize = 175 } = {}) {
+  const headers = [{ name: 'Content-Type', value: 'application/json' }];
+  return {
+    request: { direction: 'CLIENT_TO_TARGET', timestamp: '2026-04-23T12:00:00.000Z', size: 190, chunkCount: 1, decoded: { isHttp: true, startLine: 'POST /login HTTP/1.1', headers, bodyText: requestText } },
+    response: responseText === null ? undefined : { direction: 'TARGET_TO_CLIENT', timestamp: '2026-04-23T12:00:00.125Z', size: responseSize, chunkCount: 2, mocked: true, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers, bodyText: responseText } }
+  };
+}
+
+test('Body tab renders payload metadata and body controls in a single compact row', () => {
+  const ctx = loadWebHelpers();
+  ctx.renderPayloads(bodyExchange(), { sessionId: 's-1', events: [] });
+  const card = ctx.document.getElementById('payloads').querySelector('.payload-card[data-side="response"]');
+
+  assert.equal(card.querySelector('.payload-header'), null, 'the Body tab has no separate card header');
+  const head = card.querySelector('.payload-body-head');
+  assert.equal(head.querySelector('h3').textContent, 'Response');
+  assert.equal(head.querySelector('.payload-summary-size').textContent, '175 B');
+  assert.match(head.textContent, /Mocked/);
+  assert.match(head.textContent, /JSON/);
+  assert.ok(head.querySelector('.payload-body-toolbar'), 'controls share the row');
+  const summary = head.querySelector('.payload-summary');
+  assert.match(summary.title, /175 bytes .* 2 chunks/);
+  assert.match(summary.querySelector('.sr-only').textContent, /2 chunks/, 'the tooltip details reach assistive technology');
+  for (const button of head.querySelectorAll('.utility')) {
+    assert.ok(button.querySelector('.button-label'), 'controls keep a label when they collapse to icons');
+    assert.ok(button.title, 'icon-only controls explain themselves on hover');
+  }
+
+  ctx.setState('inspectorTab', 'headers');
+  ctx.renderPayloads(bodyExchange(), { sessionId: 's-1', events: [] });
+  assert.ok(ctx.document.getElementById('payloads').querySelector('.payload-header'), 'the Headers tab keeps its card header');
+});
+
+test('narrow inspector shows the response body first and lets the user switch to the request', () => {
+  const ctx = loadWebHelpers();
+  const session = { sessionId: 's-1', events: [] };
+  ctx.localStorage = { getItem: () => null, setItem: () => {} };
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0 });
+  ctx.initializePayloadSide();
+  ctx.renderPayloads(bodyExchange(), session);
+
+  const payloads = ctx.document.getElementById('payloads');
+  const group = payloads.querySelector('.payload-side-switch');
+  assert.equal(group.getAttribute('aria-label'), 'Visible body');
+  assert.equal(group.closest('[role="tablist"]'), null, 'the switch is not a tab');
+  const [request, response] = group.querySelectorAll('button');
+  assert.equal(request.textContent, 'Request \u00b7 190 B');
+  assert.equal(response.textContent, 'Response \u00b7 175 B');
+  assert.equal(response.getAttribute('aria-pressed'), 'true');
+  assert.equal(payloads.querySelector('.payload-grid').dataset.activeSide, 'response');
+
+  ctx.setPayloadSide('request');
+  assert.equal(payloads.querySelector('.payload-grid').dataset.activeSide, 'request');
+  assert.equal(request.getAttribute('aria-pressed'), 'true', 'the pressed button is updated in place, so it keeps focus');
+  assert.equal(response.getAttribute('aria-pressed'), 'false');
+
+  ctx.setState('inspectorTab', 'headers');
+  ctx.renderPayloads(bodyExchange(), session);
+  assert.equal(payloads.querySelector('.payload-side-switch'), null, 'only the Body tab has the switch');
+});
+
+test('payload side falls back to the request while there is no response without changing the stored preference', () => {
+  const ctx = loadWebHelpers();
+  const writes = [];
+  ctx.localStorage = { getItem: () => null, setItem: (key, value) => writes.push([key, value]) };
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0 });
+  ctx.initializePayloadSide();
+  const pending = bodyExchange({ responseText: null });
+
+  assert.equal(ctx.resolvePayloadSide(pending), 'request');
+  assert.equal(ctx.getState('payloadSide'), 'response');
+  assert.deepEqual(writes, []);
+  assert.equal(ctx.resolvePayloadSide(bodyExchange()), 'response', 'the response takes over when it arrives');
+
+  ctx.setPayloadSide('response');
+  assert.equal(ctx.resolvePayloadSide(pending), 'response', 'an explicit choice shows why there is no response');
+  ctx.setState('activeSession', 's-2');
+  assert.equal(ctx.resolvePayloadSide(pending), 'request', 'the explicit choice only holds for that exchange');
+});
+
+test('payload side persists the last selected body', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = { getItem: key => (store.has(key) ? store.get(key) : null), setItem: (key, value) => store.set(key, String(value)) };
+  ctx.setPayloadSide('request');
+  assert.equal(store.get('tcpmon-payload-side'), 'request');
+  ctx.setState('payloadSide', 'response');
+  ctx.initializePayloadSide();
+  assert.equal(ctx.getState('payloadSide'), 'request');
+  store.set('tcpmon-payload-side', 'bogus');
+  ctx.initializePayloadSide();
+  assert.equal(ctx.getState('payloadSide'), 'response');
+});
+
+test('app.css hides the inactive body only in a narrow inspector', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const selector = '.payload-grid[data-active-side="response"] > .payload-card[data-side="request"]';
+  assert.equal(css.split(selector).length - 1, 1, 'one rule hides the inactive body');
+  const rule = css.indexOf(selector);
+  assert.equal(css.lastIndexOf('@container inspector (max-width: 900px)', rule), css.lastIndexOf('@container', rule));
+  assert.match(css.slice(rule, css.indexOf('}', rule)), /visibility: hidden;/, 'display: none would lose the scroll position');
+});
+
+test('live refresh keeps body search, folds and scroll for the same exchange and resets them for another one', async () => {
+  const ctx = loadWebHelpers();
+  let exchange = bodyExchange();
+  ctx.fetchJson = async url => ({ sessionId: url.split('/').pop(), events: [], exchanges: [exchange] });
+  ctx.renderRouteHeader = () => {};
+  ctx.renderInterceptPanel = () => {};
+  ctx.renderEventsAndEditor = () => {};
+  const payloads = ctx.document.getElementById('payloads');
+  const card = () => payloads.querySelector('.payload-card[data-side="response"]');
+  const viewer = () => card().querySelector('.body-viewer');
+
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0 });
+  await ctx.loadSessionDetails('s-1');
+  card().querySelector('.body-find-toggle').listeners.click();
+  const input = card().querySelector('.body-search-input');
+  input.value = 'token';
+  input.listeners.input();
+  viewer().querySelectorAll('.body-viewer-fold-toggle')[1].listeners.click();
+  viewer().querySelector('.body-viewer-scroll').scrollTop = 120;
+  viewer().querySelector('.body-viewer-scroll').scrollLeft = 8;
+  ctx.document.activeElement = input;
+  const before = viewer();
+
+  exchange = bodyExchange();
+  exchange.request.chunkCount = 9;
+  await ctx.loadSessionDetails('s-1');
+  assert.equal(viewer(), before, 'an unchanged exchange is not redrawn');
+
+  exchange = bodyExchange({ responseSize: 180 });
+  await ctx.loadSessionDetails('s-1');
+  assert.notEqual(viewer(), before, 'the refresh rebuilt the viewer');
+  const nextInput = card().querySelector('.body-search-input');
+  assert.equal(nextInput.value, 'token');
+  assert.equal(card().querySelector('.body-search-bar').style.display, 'flex');
+  assert.equal(card().querySelector('.body-search-count').textContent, '1 match');
+  assert.deepEqual([...viewer()._bodyViewerCollapsed], [2]);
+  assert.equal(viewer().querySelector('.body-viewer-scroll').scrollTop, 120);
+  assert.equal(viewer().querySelector('.body-viewer-scroll').scrollLeft, 8);
+  assert.equal(nextInput.focused, true, 'focus stays in the search field');
+
+  exchange = bodyExchange({ responseText: '{"token":"new"}' });
+  await ctx.loadSessionDetails('s-1');
+  assert.equal(card().querySelector('.body-search-input').value, 'token', 'the search applies to the new text');
+  assert.equal(viewer()._bodyViewerCollapsed.size, 0, 'folds of another text are dropped');
+
+  ctx.setState('activeSession', 's-2');
+  await ctx.loadSessionDetails('s-2');
+  assert.equal(card().querySelector('.body-search-input').value || '', '');
+  assert.equal(viewer().querySelector('.body-viewer-scroll').scrollTop || 0, 0);
+});
+
+function bodyFocusContext({ tab = 'headers', drawer = false } = {}) {
+  const ctx = loadWebHelpers();
+  const store = new Map([['tcpmon-inspector-tab', tab], ['tcpmon-split-ratio-h', '0.4'], ['tcpmon-payload-layout', 'stacked']]);
+  ctx.localStorage = { getItem: key => (store.has(key) ? store.get(key) : null), setItem: (key, value) => store.set(key, String(value)) };
+  ctx.matchMedia = () => ({ matches: drawer });
+  ctx.closeOpenPayloadMenus = () => {};
+  const session = { sessionId: 's-1', events: [], exchanges: [bodyExchange()] };
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0, lastLoadedSession: session, activeView: 'routes' });
+  ctx.initializeInspectorTab();
+  ctx.initializePayloadLayout();
+  ctx.renderPayloads(session.exchanges[0], session);
+  ctx.document.getElementById('exchange-header').replaceChildren(ctx.buildExchangeHeader({ requestMethod: 'POST', requestUrl: '/login' }));
+  return { ctx, store, layout: ctx.document.getElementById('app-layout'), button: ctx.document.querySelector('.body-focus-toggle') };
+}
+
+test('f shortcut toggles body focus mode and is listed in the shortcuts modal', () => {
+  const { ctx, layout, button } = bodyFocusContext();
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'f' }), true);
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'F' }), true);
+  assert.equal(button.textContent, 'Focus bodies');
+  assert.equal(button.dataset.action, 'toggle-body-focus');
+
+  ctx.toggleBodyFocusMode();
+  assert.equal(ctx.getState('bodyFocusMode'), true);
+  assert.equal(layout.classList.contains('body-focus'), true);
+  assert.equal(button.textContent, 'Exit focus', 'the button is updated in place, so an open note is not redrawn');
+  ctx.toggleBodyFocusMode();
+  assert.equal(ctx.getState('bodyFocusMode'), false);
+  assert.equal(layout.classList.contains('body-focus'), false);
+  assert.equal(button.textContent, 'Focus bodies');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /<dt><kbd>F<\/kbd><\/dt><dd>Focus request and response bodies<\/dd>/);
+});
+
+test('f shortcut is ignored while typing, with modifiers, in a modal and in drawer mode', () => {
+  const { ctx } = bodyFocusContext();
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+    assert.equal(ctx.isBodyFocusShortcut({ key: 'f', [modifier]: true }), false, `${modifier}+F belongs to the browser`);
+  }
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'f', repeat: true }), false, 'holding the key does not flicker');
+  for (const tag of ['input', 'textarea', 'select']) {
+    assert.equal(ctx.isBodyFocusShortcut({ key: 'f', target: ctx.document.createElement(tag) }), false);
+  }
+  ctx.getOpenModal = () => ctx.document.createElement('div');
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'f' }), false);
+
+  const narrow = bodyFocusContext({ drawer: true });
+  narrow.ctx.toggleBodyFocusMode();
+  assert.equal(narrow.ctx.getState('bodyFocusMode'), false, 'the drawer already gives the inspector the window');
+  const empty = bodyFocusContext();
+  empty.ctx.setState('activeSession', null);
+  empty.ctx.toggleBodyFocusMode();
+  assert.equal(empty.ctx.getState('bodyFocusMode'), false, 'there is nothing to focus without a request');
+});
+
+test('body focus mode opens the Body tab and restores the previous tab and split on exit', () => {
+  const { ctx, store } = bodyFocusContext();
+  const before = JSON.stringify([...store]);
+  ctx.setBodyFocusMode(true);
+  assert.equal(ctx.getState('inspectorTab'), 'body');
+  ctx.setBodyFocusMode(false);
+  assert.equal(ctx.getState('inspectorTab'), 'headers');
+  assert.equal(JSON.stringify([...store]), before, 'the stored tab, layout and split are untouched');
+
+  ctx.setBodyFocusMode(true);
+  ctx.selectInspectorTab('timing');
+  ctx.setBodyFocusMode(false);
+  assert.equal(ctx.getState('inspectorTab'), 'timing', 'a tab chosen in focus mode is kept');
+
+  ctx.setBodyFocusMode(true);
+  ctx.setState('activeSession', null);
+  ctx.renderDetailEmpty('Captured requests were cleared.');
+  assert.equal(ctx.getState('bodyFocusMode'), false, 'clearing the selection leaves focus mode');
+  assert.match(ctx.document.getElementById('payloads').textContent, /were cleared/, 'the old exchange is not drawn again');
+});
+
+test('Escape exits body focus mode after closing any open dialog or menu', () => {
+  const { ctx, button } = bodyFocusContext();
+  const escape = target => ({ key: 'Escape', target });
+  const outside = ctx.document.createElement('div');
+  assert.equal(ctx.handleBodyFocusEscape(escape(outside)), false, 'outside focus mode Esc keeps its meaning');
+
+  ctx.setBodyFocusMode(true);
+  const menu = ctx.document.createElement('details');
+  menu.className = 'payload-actions-menu';
+  menu.setAttribute('open', '');
+  ctx.document.getElementById('exchange-header').appendChild(menu);
+  ctx.closeOpenPayloadMenus = () => menu.removeAttribute('open');
+  assert.equal(ctx.handleBodyFocusEscape(escape(outside)), true);
+  assert.equal(ctx.getState('bodyFocusMode'), true, 'the first Esc only closes the menu');
+
+  const note = ctx.document.createElement('textarea');
+  note.value = 'draft';
+  assert.equal(ctx.handleBodyFocusEscape(escape(note)), true);
+  assert.equal(ctx.getState('bodyFocusMode'), true, 'Esc does not leave while there is text being typed');
+
+  assert.equal(ctx.handleBodyFocusEscape(escape(outside)), true);
+  assert.equal(ctx.getState('bodyFocusMode'), false);
+  assert.equal(button.focused, true, 'focus returns to the button');
+
+  const app = fs.readFileSync(path.join(jsRoot, 'app.js'), 'utf8');
+  assert.match(app, /else if \(!handleBodyFocusEscape\(event\) && !closeInspectorDrawer\(\)/, 'dialogs come before focus mode');
+});
+
+test('palette offers Focus bodies or Exit focus for the selected request', () => {
+  const ctx = loadWebHelpers();
+  const label = state => ctx.buildPaletteCommands(state).find(command => command.id === 'toggle-body-focus')?.label;
+  assert.equal(label({ activeSession: 's-1' }), 'Focus bodies');
+  assert.equal(label({ activeSession: 's-1', bodyFocusMode: true }), 'Exit focus');
+  assert.equal(label({}), undefined);
+  assert.equal(label({ activeSession: 's-1', activeView: 'overview' }), undefined);
+  ctx.matchMedia = () => ({ matches: true });
+  assert.equal(label({ activeSession: 's-1' }), undefined, 'not offered in drawer mode');
+});
+
 test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
   const ctx = loadWebHelpers();
   const store = new Map();
@@ -4260,7 +4578,7 @@ test('inspector tabs support arrow-key navigation and persist the selected tab',
   const session = { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] };
   ctx.patchState({ lastLoadedSession: session, activeExchangeIndex: 0 });
   ctx.initializeInspectorTab();
-  assert.equal(ctx.getState('inspectorTab'), 'headers', 'Headers is the default tab');
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'Body is the default tab');
 
   const payloads = ctx.document.getElementById('payloads');
   ctx.renderPayloads({}, session);
@@ -4271,21 +4589,21 @@ test('inspector tabs support arrow-key navigation and persist the selected tab',
   };
 
   assert.equal(pressKey('ArrowRight'), true);
-  assert.equal(ctx.getState('inspectorTab'), 'body');
+  assert.equal(ctx.getState('inspectorTab'), 'headers');
   const selected = payloads.querySelector('[aria-selected="true"]');
-  assert.equal(selected.textContent, 'Body');
+  assert.equal(selected.textContent, 'Headers');
   assert.equal(selected.tabIndex, 0);
   assert.equal(selected.focused, true, 'focus follows the selected tab');
-  assert.equal(store.get('tcpmon-inspector-tab'), 'body');
+  assert.equal(store.get('tcpmon-inspector-tab'), 'headers');
 
   pressKey('End');
   assert.equal(ctx.getState('inspectorTab'), 'tls');
   pressKey('ArrowRight');
-  assert.equal(ctx.getState('inspectorTab'), 'headers', 'ArrowRight wraps to the first tab');
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'ArrowRight wraps to the first tab');
   pressKey('ArrowLeft');
   assert.equal(ctx.getState('inspectorTab'), 'tls', 'ArrowLeft wraps to the last tab');
   pressKey('Home');
-  assert.equal(ctx.getState('inspectorTab'), 'headers');
+  assert.equal(ctx.getState('inspectorTab'), 'body');
   assert.equal(pressKey('a'), false, 'other keys are left alone');
 
   ctx.selectInspectorTab('timing');

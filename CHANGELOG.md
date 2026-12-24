@@ -1,5 +1,19 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+- **Bodies come first in the inspector** — selecting a request opens the `Body` tab, and the body viewers fill the height of the inspector instead of stopping at a third of the window. The list and the inspector now start with the same width. A tab or split size already remembered by the browser is kept
+- **Narrow request lists keep the path readable** — when the list has 600 px or less, the start time and then the duration columns are hidden, and the filters wrap to a second line
+- **One row above each body** — size, time to first byte, format and controls share a single line, and labels collapse to icons when it is tight. Time and chunk count are in the tooltip
+- **Request/Response switch** — an inspector too narrow for both bodies shows one at full height, starting with the response, and remembers the choice. Until a response arrives it shows the request
+- **Focus mode** — `Focus bodies` (`F`) hides the routes, turns the list into a rail and shows both bodies side by side across the window. `Esc` leaves it. Available above 1180 px, also in the command palette
+
+### Bug fixes
+
+- **Live traffic no longer resets the body you are reading** — new exchanges on the same connection rebuilt the viewer, which lost the search, folds and scroll and could swallow clicks
+
 ## [0.8.0] - 2026-12-23
 
 ### Upgrade notes

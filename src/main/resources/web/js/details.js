@@ -4,7 +4,10 @@ async function loadSessionDetails(sessionId) {
     if (!payloadsEl.children.length) {
       payloadsEl.replaceChildren(buildSkeleton('payload', 2));
     }
-    payloadsEl.classList.add('loading-overlay');
+    // A refresh of the exchange on screen must not dim it or swallow clicks.
+    if (payloadsEl.querySelector('.payload-grid')?.dataset.sessionId !== String(sessionId)) {
+      payloadsEl.classList.add('loading-overlay');
+    }
   }
   try {
     const data = await fetchJson('/api/sessions/' + sessionId);
@@ -21,7 +24,12 @@ async function loadSessionDetails(sessionId) {
     const activeExchange = exchanges[selectedExchangeIndex] || {};
     await hydrateExchangeBodies(data, activeExchange, selectedExchangeIndex);
     renderInterceptPanel(data);
-    renderPayloads(activeExchange, data);
+    // Other exchanges of the session trigger refreshes too: leave the bodies alone unless this one changed.
+    if (!isPayloadGridCurrent(activeExchange, data)) {
+      const bodyViewState = captureBodyViewState();
+      renderPayloads(activeExchange, data);
+      restoreBodyViewState(bodyViewState);
+    }
     renderEventsAndEditor(data);
   } catch (error) {
     if (payloadsEl) {
@@ -144,10 +152,84 @@ function buildPayloadsLayoutBar(activeLayout = 'split') {
   return bar;
 }
 
+const PAYLOAD_SIDE_STORAGE_KEY = 'tcpmon-payload-side';
+
+function initializePayloadSide() {
+  let stored = null;
+  try {
+    stored = localStorage.getItem(PAYLOAD_SIDE_STORAGE_KEY);
+  } catch (_) {
+    stored = null;
+  }
+  setState('payloadSide', stored === 'request' ? 'request' : 'response');
+}
+
+function activeExchangeKey() {
+  return `${getState('activeSession') || ''}#${getState('activeExchangeIndex') || 0}`;
+}
+
+/**
+ * The body a narrow inspector shows. Without a response it is the request, unless the user picked Response
+ * for this same exchange to read why there is none.
+ */
+function resolvePayloadSide(exchange) {
+  if (getState('payloadSide') === 'request') return 'request';
+  if (exchange?.response || getState('payloadSideChosenFor') === activeExchangeKey()) return 'response';
+  return 'request';
+}
+
+function setPayloadSide(side) {
+  const next = side === 'request' ? 'request' : 'response';
+  setState('payloadSide', next);
+  setState('payloadSideChosenFor', activeExchangeKey());
+  try {
+    localStorage.setItem(PAYLOAD_SIDE_STORAGE_KEY, next);
+  } catch (_) {
+    // Ignore storage errors and keep the in-memory side.
+  }
+  const payloads = document.getElementById('payloads');
+  const grid = payloads?.querySelector('.payload-grid');
+  if (grid) grid.dataset.activeSide = next;
+  payloads?.querySelectorAll('.payload-side-btn').forEach(btn => {
+    const active = btn.dataset.side === next;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-pressed', String(active));
+  });
+}
+
+/** Request/Response switch for the Body tab; CSS shows it only while the inspector is too narrow for both bodies. */
+function buildPayloadSideSwitch(exchange, side) {
+  const group = document.createElement('div');
+  group.className = 'payload-layout-switch payload-side-switch';
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', 'Visible body');
+  for (const [value, label] of [['request', 'Request'], ['response', 'Response']]) {
+    const payload = exchange?.[value];
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `payload-side-btn${value === side ? ' active' : ''}`;
+    btn.dataset.action = 'set-payload-side';
+    btn.dataset.side = value;
+    btn.setAttribute('aria-pressed', String(value === side));
+    btn.append(label);
+    if (payload) {
+      const size = document.createElement('span');
+      size.className = 'payload-side-size';
+      size.textContent = ` \u00b7 ${formatBytesText(payload.size)}`;
+      btn.appendChild(size);
+      btn.title = payloadMetaText(payload);
+    }
+    group.appendChild(btn);
+  }
+  return group;
+}
+
 const INSPECTOR_TAB_STORAGE_KEY = 'tcpmon-inspector-tab';
+// Bodies are what users open an exchange for, so Body comes first and is the fallback.
+const INSPECTOR_TAB_DEFAULT = 'body';
 const INSPECTOR_TABS = [
-  ['headers', 'Headers'],
   ['body', 'Body'],
+  ['headers', 'Headers'],
   ['timing', 'Timing'],
   ['tls', 'TLS'],
   ['frames', 'Frames']
@@ -160,7 +242,7 @@ function initializeInspectorTab() {
   } catch (_) {
     stored = null;
   }
-  setState('inspectorTab', INSPECTOR_TABS.some(([value]) => value === stored) ? stored : 'headers');
+  setState('inspectorTab', INSPECTOR_TABS.some(([value]) => value === stored) ? stored : INSPECTOR_TAB_DEFAULT);
 }
 
 /** Frames only exists for sessions upgraded to WebSocket. */
@@ -171,7 +253,7 @@ function inspectorTabsFor(data) {
 /** The stored tab wins unless this session lacks it (Frames on a plain HTTP session). */
 function resolveInspectorTab(data) {
   const stored = getState('inspectorTab');
-  return inspectorTabsFor(data).some(([value]) => value === stored) ? stored : 'headers';
+  return inspectorTabsFor(data).some(([value]) => value === stored) ? stored : INSPECTOR_TAB_DEFAULT;
 }
 
 /** Arrow keys move along the tablist and wrap; Home and End jump to the ends. */
@@ -214,12 +296,16 @@ function buildInspectorTabs(data, activeTab = resolveInspectorTab(data)) {
 }
 
 function selectInspectorTab(tab, options = {}) {
-  const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : 'headers';
+  const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : INSPECTOR_TAB_DEFAULT;
   setState('inspectorTab', next);
-  try {
-    localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);
-  } catch (_) {
-    // Ignore storage errors and keep the in-memory tab.
+  if (options.persist !== false) {
+    // A tab the user picks in focus mode is the one to keep when leaving it.
+    setState('bodyFocusReturnTab', null);
+    try {
+      localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);
+    } catch (_) {
+      // Ignore storage errors and keep the in-memory tab.
+    }
   }
   const data = getState('lastLoadedSession');
   if (!data) return;
@@ -230,6 +316,28 @@ function selectInspectorTab(tab, options = {}) {
       ?.querySelector(`[data-inspector-tab="${resolveInspectorTab(data)}"]`)
       ?.focus();
   }
+}
+
+/**
+ * What the Body and Headers cards show, so two equal signatures mean there is nothing to redraw.
+ * chunkCount is left out: the API counts the chunks of the whole connection, so every later exchange raises it.
+ */
+function payloadGridSignature(request, response, data, tab) {
+  return JSON.stringify([
+    data.sessionId, getState('activeExchangeIndex') || 0, tab, request || null, response || null,
+    response ? '' : responseEmptyMessage(data),
+    Array.isArray(data.events) ? calcTtfb(data.events) : null
+  ], (key, value) => (key === 'chunkCount' ? undefined : value));
+}
+
+function isPayloadGridCurrent(activeExchange, data) {
+  const grid = document.getElementById('payloads')?.querySelector('.payload-grid');
+  return Boolean(grid) && grid._signature === payloadGridSignature(
+    activeExchange.request || data.latestRequest,
+    activeExchange.response || data.latestResponse,
+    data,
+    resolveInspectorTab(data)
+  );
 }
 
 function renderPayloads(activeExchange, data) {
@@ -243,7 +351,10 @@ function renderPayloads(activeExchange, data) {
   panel.className = `inspector-tabpanel inspector-tabpanel-${tab}`;
   panel.setAttribute('role', 'tabpanel');
   panel.setAttribute('aria-labelledby', `inspector-tab-${tab}`);
-  payloads.replaceChildren(buildInspectorTabs(data, tab), panel);
+  const tabbar = document.createElement('div');
+  tabbar.className = 'inspector-tabbar';
+  tabbar.appendChild(buildInspectorTabs(data, tab));
+  payloads.replaceChildren(tabbar, panel);
 
   if (tab === 'frames') {
     const frames = document.createElement('section');
@@ -263,11 +374,20 @@ function renderPayloads(activeExchange, data) {
   }
   const grid = document.createElement('section');
   grid.className = `payload-grid${layout === 'stacked' ? ' payload-grid-stacked' : ''}`;
+  grid._signature = payloadGridSignature(request, response, data, tab);
+  grid.dataset.sessionId = String(data.sessionId || '');
+  grid.dataset.exchangeIndex = String(getState('activeExchangeIndex') || 0);
   grid.append(
     buildPayloadCard('Request', request, 'CLIENT_TO_TARGET', data, tab),
     buildPayloadCard('Response', response, 'TARGET_TO_CLIENT', data, tab)
   );
-  panel.append(buildPayloadsLayoutBar(layout), grid);
+  if (tab === 'body') {
+    const side = resolvePayloadSide({ request, response });
+    grid.dataset.activeSide = side;
+    tabbar.appendChild(buildPayloadSideSwitch({ request, response }, side));
+  }
+  tabbar.appendChild(buildPayloadsLayoutBar(layout));
+  panel.appendChild(grid);
 }
 
 const WEBSOCKET_FRAMES_PAGE_SIZE = 500;
@@ -754,6 +874,65 @@ function buildTlsRow(key, value) {
   return row;
 }
 
+/** Time, message size and chunk count: the details the compact row leaves to a tooltip. */
+function payloadMetaText(payload) {
+  const chunks = payload.chunkCount ? ` \u00b7 ${pluralizeChunks(payload.chunkCount)}` : '';
+  const time = payload.timestamp ? ` \u00b7 ${formatTime(payload.timestamp)} (${payload.timestamp})` : '';
+  const kind = payload.decoded?.isHttp === false ? 'TCP payload' : 'HTTP message';
+  return `${kind} of ${payload.size || 0} bytes${chunks}${time}`;
+}
+
+/** The Body tab's version of the card header: it shares one row with the body controls. */
+function buildPayloadSummary(title, payload, ttfb) {
+  const summary = document.createElement('div');
+  summary.className = 'payload-summary';
+  const heading = document.createElement('h3');
+  heading.textContent = title;
+  summary.appendChild(heading);
+  if (!payload) return summary;
+
+  const meta = payloadMetaText(payload);
+  summary.title = meta;
+  const size = document.createElement('span');
+  size.className = 'payload-summary-size muted';
+  size.textContent = formatBytesText(payload.size);
+  const details = document.createElement('span');
+  details.className = 'sr-only';
+  details.textContent = meta;
+  summary.append(size, details);
+  if (ttfb !== null) {
+    const metric = document.createElement('span');
+    metric.className = 'payload-summary-ttfb muted';
+    const value = document.createElement('span');
+    value.className = latencyClass(ttfb);
+    value.textContent = formatDurationText(ttfb);
+    const metricLabel = document.createElement('span');
+    metricLabel.className = 'payload-summary-ttfb-label';
+    metricLabel.textContent = 'TTFB ';
+    metric.title = 'Time to first byte';
+    metric.append(metricLabel, value);
+    summary.appendChild(metric);
+  }
+  if (payload.mocked) summary.appendChild(buildMockedBadge());
+  if (payload.decoded?.isHttp === false) summary.appendChild(buildRawTcpBadge());
+  return summary;
+}
+
+function buildMockedBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'status-badge status-mocked';
+  badge.textContent = 'Mocked';
+  badge.title = "This response was served by the route's mock, not the target";
+  return badge;
+}
+
+function buildRawTcpBadge() {
+  const badge = document.createElement('span');
+  badge.className = 'pill route';
+  badge.textContent = 'Raw TCP';
+  return badge;
+}
+
 function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, mocked = false, isHttp = true) {
   const header = document.createElement('div');
   header.className = 'payload-header';
@@ -781,17 +960,10 @@ function buildPayloadHeader(title, timestamp, size, chunkText, direction, ttfb, 
   const right = document.createElement('div');
   right.className = 'payload-header-right';
   if (mocked) {
-    const mockedBadge = document.createElement('span');
-    mockedBadge.className = 'status-badge status-mocked';
-    mockedBadge.textContent = 'Mocked';
-    mockedBadge.title = "This response was served by the route's mock, not the target";
-    right.appendChild(mockedBadge);
+    right.appendChild(buildMockedBadge());
   }
   if (!isHttp) {
-    const rawBadge = document.createElement('span');
-    rawBadge.className = 'pill route';
-    rawBadge.textContent = 'Raw TCP';
-    right.appendChild(rawBadge);
+    right.appendChild(buildRawTcpBadge());
   } else {
     const pill = document.createElement('span');
     pill.className = 'pill route';
@@ -1106,6 +1278,7 @@ function attachBodyViewerControls(options) {
     viewer,
     toolbar,
     searchHost,
+    noticeHost = toolbar,
     formattedText,
     rawText,
     structuredMode,
@@ -1125,22 +1298,25 @@ function attachBodyViewerControls(options) {
   const foldAllBtn = document.createElement('button');
   foldAllBtn.type = 'button';
   foldAllBtn.className = 'utility body-fold-all-btn';
-  foldAllBtn.textContent = 'Fold all';
   let allFolded = false;
+  const setAllFolded = folded => {
+    allFolded = folded;
+    const label = folded ? 'Expand all' : 'Fold all';
+    setButtonContent(foldAllBtn, label, 'fold', { title: label });
+  };
+  setAllFolded(false);
 
   const syncFoldAllVisibility = () => {
     const canFold = viewer._bodyViewerFoldCount > 0 && viewer._bodyViewerMode !== 'text' && viewer._bodyViewerMode !== 'hex';
     foldAllBtn.style.display = canFold ? '' : 'none';
     if (!canFold) {
-      allFolded = false;
-      foldAllBtn.textContent = 'Fold all';
+      setAllFolded(false);
     }
   };
 
   foldAllBtn.addEventListener('click', () => {
-    allFolded = !allFolded;
+    setAllFolded(!allFolded);
     setAllBodyFolds(viewer, allFolded);
-    foldAllBtn.textContent = allFolded ? 'Expand all' : 'Fold all';
   });
 
   const hexNotice = document.createElement('span');
@@ -1168,15 +1344,19 @@ function attachBodyViewerControls(options) {
     refreshSearchCount();
   };
 
+  // Restoring already loaded bytes makes a load in flight stale.
+  let hexRequest = 0;
   const loadHex = async maxBytes => {
+    const request = ++hexRequest;
     viewer.setValue('Loading bytes...', 'hex');
     try {
       const result = await loadBodyBytes(maxBytes);
+      if (request !== hexRequest) return;
       hexState.bytes = result.bytes;
       hexState.totalBytes = result.totalBytes;
       renderHex();
     } catch (error) {
-      if (currentView === 'hex') {
+      if (request === hexRequest && currentView === 'hex') {
         viewer.setValue(`Could not load body bytes: ${error?.message || 'unexpected error'}`, 'hex');
       }
     }
@@ -1202,8 +1382,7 @@ function attachBodyViewerControls(options) {
       button.classList.toggle('active', active);
       button.setAttribute('aria-pressed', String(active));
     }
-    allFolded = false;
-    foldAllBtn.textContent = 'Fold all';
+    setAllFolded(false);
     if (currentView === 'hex') {
       if (hexState.bytes) {
         renderHex();
@@ -1243,7 +1422,7 @@ function attachBodyViewerControls(options) {
       modeSwitch.appendChild(button);
     }
     toolbar.appendChild(modeSwitch);
-    if (canShowHex) toolbar.appendChild(hexNotice);
+    if (canShowHex) noticeHost.appendChild(hexNotice);
 
     if (currentView === 'raw') {
       viewer.setValue(rawText, 'text');
@@ -1257,7 +1436,7 @@ function attachBodyViewerControls(options) {
   const wrapped = Boolean(getState('bodyWrap'));
   wrapBtn.className = `utility body-wrap-toggle${wrapped ? ' active' : ''}`;
   wrapBtn.setAttribute('aria-pressed', String(wrapped));
-  wrapBtn.textContent = 'Wrap';
+  setButtonContent(wrapBtn, 'Wrap', 'wrap', { title: 'Wrap long lines' });
   wrapBtn.addEventListener('click', () => {
     setBodyWrap(!getState('bodyWrap'));
   });
@@ -1288,17 +1467,21 @@ function attachBodyViewerControls(options) {
   });
   searchBar.append(searchInput, searchCountEl);
 
+  let setSearchOpen = () => {};
   if (!alwaysShowSearch) {
     const findBtn = document.createElement('button');
     findBtn.type = 'button';
     findBtn.className = 'utility body-find-toggle';
     findBtn.setAttribute('aria-expanded', 'false');
-    findBtn.textContent = 'Find';
+    setButtonContent(findBtn, 'Find', 'search', { title: 'Find in body' });
+    setSearchOpen = open => {
+      searchBar.style.display = open ? 'flex' : 'none';
+      findBtn.setAttribute('aria-expanded', String(open));
+      findBtn.classList.toggle('active', open);
+    };
     findBtn.addEventListener('click', () => {
       const opening = searchBar.style.display === 'none';
-      searchBar.style.display = opening ? 'flex' : 'none';
-      findBtn.setAttribute('aria-expanded', String(opening));
-      findBtn.classList.toggle('active', opening);
+      setSearchOpen(opening);
       if (opening) {
         searchInput.focus();
       } else if (searchInput.value) {
@@ -1314,7 +1497,132 @@ function attachBodyViewerControls(options) {
     searchHost.appendChild(searchBar);
   }
 
+  viewer._bodyViewerControls = {
+    capture: () => ({
+      view: currentView,
+      text: rawText,
+      searchQuery: searchInput.value || '',
+      searchOpen: searchBar.style.display !== 'none',
+      foldedLines: [...(viewer._bodyViewerCollapsed || [])],
+      allFolded,
+      hex: { ...hexState }
+    }),
+    /** Returns whether the body text is still the one that was captured. */
+    restore: saved => {
+      const sameText = saved.text === rawText;
+      if (sameText && saved.hex.bytes) {
+        hexRequest += 1;
+        Object.assign(hexState, saved.hex);
+      }
+      const view = modeButtons.some(button => button.dataset.bodyView === saved.view) ? saved.view : currentView;
+      if (view !== currentView || (view === 'hex' && hexState.bytes)) switchMode(view);
+      if (saved.searchOpen && !alwaysShowSearch) setSearchOpen(true);
+      if (saved.searchQuery) {
+        searchInput.value = saved.searchQuery;
+        viewer._bodyViewerSearch = saved.searchQuery.trim();
+      }
+      if (sameText && saved.foldedLines.length) {
+        viewer._bodyViewerCollapsed = new Set(saved.foldedLines);
+        setAllFolded(saved.allFolded);
+      }
+      if (saved.searchQuery || saved.foldedLines.length) {
+        renderBodyViewer(viewer, viewer._bodyViewerText || '', viewer._bodyViewerMode || 'text');
+        refreshSearchCount();
+      }
+      return sameText;
+    }
+  };
+
   return { syncFoldAllVisibility, searchBar, searchInput, searchCountEl };
+}
+
+/**
+ * What the user was doing in the body viewers, kept while a live refresh rebuilds them.
+ * @typedef {Object} BodySideState
+ * @property {'pretty'|'raw'|'hex'} view
+ * @property {string} text the raw body text, used to tell whether folds still apply
+ * @property {string} searchQuery
+ * @property {boolean} searchOpen
+ * @property {number[]} foldedLines
+ * @property {boolean} allFolded
+ * @property {{bytes: Uint8Array|null, totalBytes: number}} hex
+ * @property {number} scrollTop
+ * @property {number} scrollLeft
+ *
+ * @typedef {Object} BodyFocusState
+ * @property {string} scope selector of the card or tab bar that has the focus
+ * @property {string|null} selector the search field or the text, which survive a changed body
+ * @property {number} index position among the focusable elements of the scope
+ *
+ * @typedef {Object} BodyViewState
+ * @property {string} sessionId
+ * @property {string} exchangeIndex
+ * @property {Object<string, BodySideState>} sides
+ * @property {BodyFocusState|null} focus
+ */
+
+const BODY_FOCUSABLE_SELECTOR = 'button, input, .body-viewer-code';
+
+/** @returns {BodyFocusState|null} */
+function captureBodyFocus(payloads) {
+  const active = document.activeElement;
+  if (!active || typeof active.closest !== 'function' || !active.closest('#payloads')) return null;
+  const card = active.closest('.payload-card');
+  const scope = card ? `.payload-card[data-side="${card.dataset.side}"]` : '.inspector-tabbar';
+  const root = payloads.querySelector(scope);
+  const index = root ? Array.from(root.querySelectorAll(BODY_FOCUSABLE_SELECTOR)).indexOf(active) : -1;
+  if (index < 0) return null;
+  const selector = ['body-search-input', 'body-viewer-code'].find(name => active.classList.contains(name));
+  return { scope, selector: selector ? `.${selector}` : null, index };
+}
+
+/** @returns {BodyViewState|null} */
+function captureBodyViewState() {
+  const payloads = document.getElementById('payloads');
+  const grid = payloads?.querySelector('.payload-grid');
+  if (!grid) return null;
+  const sides = {};
+  for (const card of grid.querySelectorAll('.payload-card')) {
+    const viewer = card.querySelector('.body-viewer');
+    if (!viewer?._bodyViewerControls) continue;
+    const scroll = viewer.querySelector('.body-viewer-scroll');
+    sides[card.dataset.side] = {
+      ...viewer._bodyViewerControls.capture(),
+      scrollTop: scroll.scrollTop || 0,
+      scrollLeft: scroll.scrollLeft || 0
+    };
+  }
+  return {
+    sessionId: grid.dataset.sessionId,
+    exchangeIndex: grid.dataset.exchangeIndex,
+    sides,
+    focus: captureBodyFocus(payloads)
+  };
+}
+
+/** @param {BodyViewState|null} state */
+function restoreBodyViewState(state) {
+  const payloads = document.getElementById('payloads');
+  const grid = payloads?.querySelector('.payload-grid');
+  if (!state || !grid) return;
+  if (grid.dataset.sessionId !== state.sessionId || grid.dataset.exchangeIndex !== state.exchangeIndex) return;
+  let sameText = true;
+  for (const [side, saved] of Object.entries(state.sides)) {
+    const viewer = grid.querySelector(`.payload-card[data-side="${side}"]`)?.querySelector('.body-viewer');
+    if (!viewer?._bodyViewerControls) continue;
+    sameText = viewer._bodyViewerControls.restore(saved) && sameText;
+    // The browser clamps the offset when the new body is shorter.
+    const scroll = viewer.querySelector('.body-viewer-scroll');
+    scroll.scrollTop = saved.scrollTop;
+    scroll.scrollLeft = saved.scrollLeft;
+  }
+  if (!state.focus) return;
+  const { scope, selector, index } = state.focus;
+  const root = payloads.querySelector(scope);
+  const target = selector
+    ? root?.querySelector(selector)
+    : (sameText ? root?.querySelectorAll(BODY_FOCUSABLE_SELECTOR)[index] : null);
+  target?.focus({ preventScroll: true });
 }
 
 function buildBodyViewerGutterLine(root, index, range, isCollapsed, mode) {
@@ -1564,7 +1872,7 @@ function bodyContentType(decoded) {
   return header ? String(header.value || '') : '';
 }
 
-function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, hasHeaders = false) {
+function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, hasHeaders = false, summary = null) {
   const body = document.createElement('div');
   body.className = 'payload-body';
   const viewerMode = detectBodyViewerMode(decoded || {});
@@ -1575,10 +1883,15 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
 
   const titleWrap = document.createElement('div');
   titleWrap.className = 'payload-body-title';
-  const label = document.createElement('span');
-  label.className = 'label';
-  label.textContent = 'Body';
-  titleWrap.appendChild(label);
+  if (summary) {
+    summary.title = [summary.title, meta.formatLabel, meta.encodingLabel].filter(Boolean).join(' \u00b7 ');
+    titleWrap.appendChild(summary);
+  } else {
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = 'Body';
+    titleWrap.appendChild(label);
+  }
   if (meta.formatLabel) {
     const formatChip = document.createElement('span');
     formatChip.className = 'payload-meta-chip';
@@ -1623,6 +1936,7 @@ function buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, se
       viewer,
       toolbar,
       searchHost,
+      noticeHost: searchHost,
       formattedText: bodyText,
       rawText: rawBodyText,
       structuredMode: viewerMode,
@@ -1676,7 +1990,7 @@ function buildPayloadToolbarButton(action, dataset, label, icon = 'copy') {
   for (const [key, value] of Object.entries(dataset || {})) {
     button.dataset[key] = value;
   }
-  setButtonContent(button, label, icon);
+  setButtonContent(button, label, icon, { title: label });
   return button;
 }
 
@@ -1688,13 +2002,14 @@ function buildPayloadCard(title, payload, expectedDirection, data, part = 'all')
   const payloadHeadersExpanded = getState('payloadHeadersExpanded');
   const article = document.createElement('article');
   article.className = 'payload-card';
+  article.dataset.side = title === 'Request' ? 'request' : 'response';
   if (!payload) {
     article.classList.add('payload-card-compact');
     const emptyMessage = title === 'Response'
       ? responseEmptyMessage(data)
       : `No ${title.toLowerCase()} payload captured yet.`;
     article.append(
-      buildPayloadHeader(title, '', 0, '', expectedDirection, null),
+      part === 'body' ? buildPayloadSummary(title, null, null) : buildPayloadHeader(title, '', 0, '', expectedDirection, null),
       buildPayloadEmptySection(emptyMessage)
     );
     return article;
@@ -1716,6 +2031,10 @@ function buildPayloadCard(title, payload, expectedDirection, data, part = 'all')
   }
   if (!isHttp) {
     article.classList.add('payload-card-raw');
+    if (part === 'body') {
+      article.appendChild(buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false, buildPayloadSummary(title, payload, ttfb)));
+      return article;
+    }
     article.append(
       buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), false),
       part === 'headers'
@@ -1725,10 +2044,7 @@ function buildPayloadCard(title, payload, expectedDirection, data, part = 'all')
     return article;
   }
   if (part === 'body') {
-    article.append(
-      buildPayloadHeader(title, payload.timestamp || '', payload.size || 0, chunkText, payload.direction || expectedDirection, ttfb, Boolean(payload.mocked), true),
-      buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false)
-    );
+    article.appendChild(buildPayloadBodySection(bodyText, hasBody, isRequest, bodyTruncated, sessionId, exchangeIndex, decoded, false, buildPayloadSummary(title, payload, ttfb)));
     return article;
   }
   article.append(
@@ -2344,6 +2660,8 @@ function setPayloadHeadersExpanded(title, open) {
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  // Without a request there is no exit button, so focus mode ends before the empty state is drawn.
+  syncBodyFocusMode();
   clearInterceptHoldTimer();
   setState('activePendingIds', []);
   document.getElementById('exchange-intercept')?.replaceChildren();

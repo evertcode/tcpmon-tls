@@ -1730,7 +1730,7 @@ tr.session-entry.is-new > td {
 .body-viewer-scroll {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  max-height: 320px;
+  max-height: clamp(240px, 35vh, 460px);
   overflow: auto;
 }
 .body-viewer-gutter {
@@ -3107,7 +3107,8 @@ tr.session-entry:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-.payload-layout-btn {
+.payload-layout-btn,
+.payload-side-btn {
   min-height: 24px;
   padding: 2px 10px;
   border: 0;
@@ -3119,14 +3120,16 @@ tr.session-entry:focus-visible {
   box-shadow: none;
 }
 
-.payload-layout-btn:hover:not(:disabled) {
+.payload-layout-btn:hover:not(:disabled),
+.payload-side-btn:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-3);
   transform: none;
   box-shadow: none;
 }
 
-.payload-layout-btn.active {
+.payload-layout-btn.active,
+.payload-side-btn.active {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--elevation-1);
@@ -3301,10 +3304,6 @@ mark.body-search-match {
 
 .payload-actions {
   background: var(--surface);
-}
-
-.body-viewer-scroll {
-  max-height: clamp(240px, 35vh, 460px);
 }
 
 .intercept-title {
@@ -4550,6 +4549,36 @@ kbd {
     display: none;
   }
 }
+/* The path identifies a request, so secondary columns give way before it does. */
+@container request-list (max-width: 600px) {
+  .request-table [data-column="started"] {
+    display: none;
+  }
+  .workspace-list .request-table th[data-column="route"] {
+    width: 92px;
+  }
+  .request-toolbar {
+    flex-wrap: wrap;
+  }
+  .request-toolbar input[type="search"] {
+    flex: 1 1 100%;
+    order: -1;
+  }
+  .request-toolbar > .toolbar-field {
+    flex: 1 1 0;
+    min-width: 72px;
+  }
+  .request-toolbar > .toolbar-field select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+}
+@container request-list (max-width: 480px) {
+  .request-table [data-column="duration"] {
+    display: none;
+  }
+}
 
 /* At 1180px and below the inspector opens as a drawer over the list. */
 @media (max-width: 1180px) {
@@ -4823,4 +4852,280 @@ kbd {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
   font-weight: 600;
+}
+
+/*
+ * Body tab: the viewers take the height the inspector has left. Each one only asks for 240px and scrolls inside
+ * an absolutely positioned layer, so a long body never stretches the pane. The pane itself scrolls when notes,
+ * a held request or stacked cards leave less than that.
+ */
+#payloads:has(> .inspector-tabpanel-body) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body .payload-grid {
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body .payload-grid.payload-grid-stacked {
+  display: flex;
+  flex-direction: column;
+}
+.inspector-tabpanel-body .payload-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 0;
+}
+.inspector-tabpanel-body .payload-card.payload-card-compact {
+  flex: none;
+  align-self: start;
+  width: 100%;
+}
+.inspector-tabpanel-body .payload-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body .body-viewer {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 240px;
+}
+.inspector-tabpanel-body .body-viewer-scroll {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+}
+.inspector-tabbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.inspector-tabbar .inspector-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+.inspector-tabbar .payload-layout-switch,
+.inspector-tabbar .payloads-layout-bar {
+  flex: none;
+  margin-bottom: 0;
+}
+.payload-side-switch {
+  display: none;
+}
+.payload-side-btn {
+  white-space: nowrap;
+}
+.payload-side-size,
+.payload-summary-size,
+.payload-summary-ttfb {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* One row per body: what it is on the left, its controls on the right. Labels collapse before the row wraps. */
+.inspector-tabpanel-body .payload-card {
+  container-type: inline-size;
+  container-name: payload-card;
+}
+.payload-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.payload-summary h3 {
+  margin: 0;
+}
+.payload-card > .payload-summary {
+  padding: var(--space-2) var(--space-3);
+}
+.inspector-tabpanel-body .payload-body {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.inspector-tabpanel-body .payload-body-head {
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.inspector-tabpanel-body .payload-body-title {
+  flex-wrap: nowrap;
+}
+.inspector-tabpanel-body .payload-body-toolbar {
+  flex-wrap: nowrap;
+  width: auto;
+  margin-left: auto;
+}
+@container payload-card (max-width: 820px) {
+  .payload-body-toolbar .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .payload-body-toolbar button.utility {
+    position: relative;
+    padding-inline: 6px;
+  }
+}
+/* The format and encoding stay in the row's tooltip when their chips do not fit. */
+@container payload-card (max-width: 540px) {
+  .payload-body-title .payload-meta-chip {
+    display: none;
+  }
+  .inspector-tabpanel-body .payload-body-toolbar {
+    gap: 3px;
+  }
+  .payload-body-toolbar button.utility {
+    padding-inline: 4px;
+  }
+}
+@container inspector (min-width: 901px) {
+  @container payload-card (max-width: 640px) {
+    .payload-body-title .payload-meta-chip,
+    .payload-summary:has(.status-mocked) .payload-summary-size {
+      display: none;
+    }
+    .inspector-tabpanel-body .payload-body-toolbar {
+      gap: 3px;
+    }
+  }
+}
+@container payload-card (max-width: 480px) {
+  .payload-summary-ttfb-label,
+  .payload-body-title .payload-summary-size {
+    display: none;
+  }
+}
+@container inspector (max-width: 900px) {
+  .payload-side-switch {
+    display: inline-flex;
+  }
+  .inspector-tabpanel-body .payload-grid {
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+  /* Hidden without display: none so the body keeps its scroll position. */
+  .payload-grid[data-active-side="response"] > .payload-card[data-side="request"],
+  .payload-grid[data-active-side="request"] > .payload-card[data-side="response"] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+  /* The switch already names the visible body and its size. */
+  .payload-body-title .payload-summary h3,
+  .payload-body-title .payload-summary-size {
+    display: none;
+  }
+}
+@container inspector (max-width: 480px) {
+  .payload-side-size {
+    display: none;
+  }
+}
+
+/* Focus mode: routes and list chrome step aside, the list becomes a rail and both bodies share the rest. */
+.body-focus-toggle {
+  display: none;
+}
+@container inspector (max-width: 620px) {
+  .exchange-header .body-focus-toggle .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1181px) {
+  .body-focus-toggle {
+    display: inline-flex;
+  }
+  .layout.body-focus {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .layout.body-focus .sidebar,
+  .layout.body-focus #route-header,
+  .layout.body-focus .workspace-splitter,
+  .layout.body-focus .request-toolbar,
+  .layout.body-focus .filter-chips,
+  .layout.body-focus .table-footer,
+  .layout.body-focus .inspector-tabbar:has(+ .inspector-tabpanel-body) .payloads-layout-bar {
+    display: none;
+  }
+  .app:has(#app-layout.body-focus:not([hidden])) #status-banner {
+    left: 12px;
+  }
+  .layout.body-focus .content {
+    max-width: none;
+  }
+  .layout.body-focus .route-workspace {
+    grid-template-columns: 220px minmax(0, 1fr);
+    column-gap: var(--space-3);
+  }
+  .layout.body-focus .inspector-tabpanel-body .payload-grid,
+  .layout.body-focus .inspector-tabpanel-body .payload-grid.payload-grid-stacked {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Rail rows: method and status on the first line, the path on the second. */
+  .layout.body-focus .table-card {
+    padding: 0;
+  }
+  .layout.body-focus .request-table-scroll {
+    max-height: none;
+    overflow: visible;
+    border-top: 0;
+  }
+  .layout.body-focus .request-table,
+  .layout.body-focus .request-table tbody {
+    display: block;
+  }
+  /* Not just clipped: its sort buttons would still take focus out of sight. */
+  .layout.body-focus .request-table thead {
+    display: none;
+  }
+  .layout.body-focus .request-table tr.session-entry {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px var(--space-2);
+    align-items: center;
+    padding: 6px var(--space-2);
+    border-bottom: 1px solid var(--border);
+    outline-offset: -2px;
+  }
+  .layout.body-focus .request-table tr.session-entry > td {
+    display: none;
+    padding: 0;
+    border: 0;
+  }
+  .layout.body-focus .request-table tr.session-entry > td[data-column="method"],
+  .layout.body-focus .request-table tr.session-entry > td[data-column="response"],
+  .layout.body-focus .request-table tr.session-entry > td[data-column="path"] {
+    display: block;
+  }
+  .layout.body-focus .request-table tr.session-entry > td[data-column="response"] {
+    text-align: right;
+  }
+  .layout.body-focus .request-table tr.session-entry > td[data-column="path"] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
 }

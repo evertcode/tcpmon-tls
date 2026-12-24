@@ -1,8 +1,8 @@
 // Resizable split between the request list (left) and the exchange inspector (right).
 // At 1180px and below there is no room for both, so the inspector becomes a drawer over the list.
 const SPLIT_RATIO_STORAGE_KEY = 'tcpmon-split-ratio-h';
-// The list is the main pane, so it starts wider than the inspector.
-const SPLIT_RATIO_DEFAULT = 0.6;
+// The list and the inspector start with the same width, so bodies are readable without dragging.
+const SPLIT_RATIO_DEFAULT = 0.5;
 const SPLIT_RATIO_MIN = 0.3;
 const SPLIT_RATIO_MAX = 0.7;
 const SPLIT_RATIO_KEYBOARD_STEP = 0.05;
@@ -84,6 +84,11 @@ function initWorkspaceSplitter() {
   splitter.addEventListener('pointerup', finishDrag);
   splitter.addEventListener('pointercancel', finishDrag);
 
+  // Below the split width the inspector is a drawer, so focus mode has nothing left to widen.
+  if (typeof window.matchMedia === 'function') {
+    window.matchMedia(INSPECTOR_DRAWER_QUERY).addEventListener?.('change', syncBodyFocusMode);
+  }
+
   splitter.addEventListener('keydown', event => {
     const next = nextSplitRatioForKey(ratio, event.key);
     if (next === null) return;
@@ -129,5 +134,84 @@ function closeInspectorDrawer() {
     if (typeof updateRequestTableRovingTabIndex === 'function') updateRequestTableRovingTabIndex(row);
     row.focus();
   }
+  return true;
+}
+
+/** Focus mode needs a selected request and the wide layout; the drawer already gives the inspector the window. */
+function canFocusBodies(state = window.uiState) {
+  return Boolean(state.activeSession) && state.activeView !== 'overview' && !isInspectorDrawerMode();
+}
+
+function updateBodyFocusButton(button) {
+  const label = getState('bodyFocusMode') ? 'Exit focus' : 'Focus bodies';
+  return setButtonContent(button, label, 'columns', { title: `${label} (F)` });
+}
+
+function buildBodyFocusButton() {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'utility body-focus-toggle';
+  button.dataset.action = 'toggle-body-focus';
+  return updateBodyFocusButton(button);
+}
+
+/**
+ * Focus mode hides the routes and shrinks the list to a rail so both bodies fit side by side. It only lasts for
+ * this page: the stored tab, layout and split are left alone.
+ */
+function setBodyFocusMode(enabled) {
+  const next = Boolean(enabled);
+  if (next === Boolean(getState('bodyFocusMode')) || (next && !canFocusBodies())) return;
+  const active = document.activeElement;
+  const inHiddenChrome = Boolean(active?.closest?.('.sidebar, #route-header, .request-toolbar, .table-footer, .workspace-splitter'));
+  const onRow = Boolean(active?.closest?.('tr.session-entry'));
+  setState('bodyFocusMode', next);
+  document.getElementById('app-layout')?.classList.toggle('body-focus', next);
+
+  if (next) {
+    const tab = getState('inspectorTab');
+    if (tab !== 'body') selectInspectorTab('body', { persist: false });
+    setState('bodyFocusReturnTab', tab);
+  } else {
+    const returnTab = getState('bodyFocusReturnTab');
+    setState('bodyFocusReturnTab', null);
+    if (returnTab && returnTab !== getState('inspectorTab')) selectInspectorTab(returnTab, { persist: false });
+  }
+
+  // The button is updated in place: redrawing the header would discard a note being written.
+  const button = document.querySelector('.body-focus-toggle');
+  if (button) updateBodyFocusButton(button);
+  if (next ? inHiddenChrome : !onRow) {
+    if (button && !isInspectorDrawerMode()) button.focus();
+    else focusSelectedRequestRow();
+  }
+}
+
+function toggleBodyFocusMode() {
+  setBodyFocusMode(!getState('bodyFocusMode'));
+}
+
+/** Leaves focus mode when the window narrows, the selection is cleared or Overview opens. */
+function syncBodyFocusMode() {
+  if (getState('bodyFocusMode') && !canFocusBodies()) setBodyFocusMode(false);
+}
+
+function isBodyFocusShortcut(event) {
+  return Boolean(event)
+    && String(event.key || '').toLowerCase() === 'f'
+    && !event.ctrlKey && !event.metaKey && !event.altKey && !event.repeat
+    && !isTypingTarget(event.target)
+    && !(typeof getOpenModal === 'function' && getOpenModal());
+}
+
+/** Esc in focus mode: an open menu closes first, and text being typed is never cut short. */
+function handleBodyFocusEscape(event) {
+  if (!getState('bodyFocusMode')) return false;
+  if (document.querySelector('details.payload-actions-menu[open]')) {
+    closeOpenPayloadMenus();
+    return true;
+  }
+  if (isTypingTarget(event.target) && event.target.value) return true;
+  setBodyFocusMode(false);
   return true;
 }
