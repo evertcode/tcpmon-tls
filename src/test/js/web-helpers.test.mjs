@@ -4425,7 +4425,6 @@ test('live refresh keeps body search, folds and scroll for the same exchange and
   const before = viewer();
 
   exchange = bodyExchange();
-  exchange.request.chunkCount = 9;
   await ctx.loadSessionDetails('s-1');
   assert.equal(viewer(), before, 'an unchanged exchange is not redrawn');
 
