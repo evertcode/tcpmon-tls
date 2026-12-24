@@ -1,6 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0] - 2026-12-24
+
+### Upgrade notes
+
+- **No database migration** — `sessions.db` stays at schema v20, so going back to 0.8.0 needs no extra step
+- **`chunkCount` changes in the API** — `/api/sessions/{id}` returns lower values for messages on a reused connection, because it no longer counts the chunks of the other messages
 
 ### Features
 
