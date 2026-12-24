@@ -1730,7 +1730,7 @@ tr.session-entry.is-new > td {
 .body-viewer-scroll {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  max-height: 320px;
+  max-height: clamp(240px, 35vh, 460px);
   overflow: auto;
 }
 .body-viewer-gutter {
@@ -3303,10 +3303,6 @@ mark.body-search-match {
   background: var(--surface);
 }
 
-.body-viewer-scroll {
-  max-height: clamp(240px, 35vh, 460px);
-}
-
 .intercept-title {
   color: var(--warn);
 }
@@ -4550,6 +4546,36 @@ kbd {
     display: none;
   }
 }
+/* The path identifies a request, so secondary columns give way before it does. */
+@container request-list (max-width: 600px) {
+  .request-table [data-column="started"] {
+    display: none;
+  }
+  .workspace-list .request-table th[data-column="route"] {
+    width: 92px;
+  }
+  .request-toolbar {
+    flex-wrap: wrap;
+  }
+  .request-toolbar input[type="search"] {
+    flex: 1 1 100%;
+    order: -1;
+  }
+  .request-toolbar > .toolbar-field {
+    flex: 1 1 0;
+    min-width: 72px;
+  }
+  .request-toolbar > .toolbar-field select {
+    flex: 1 1 auto;
+    min-width: 0;
+    max-width: none;
+  }
+}
+@container request-list (max-width: 480px) {
+  .request-table [data-column="duration"] {
+    display: none;
+  }
+}
 
 /* At 1180px and below the inspector opens as a drawer over the list. */
 @media (max-width: 1180px) {
@@ -4823,4 +4849,59 @@ kbd {
   color: var(--danger);
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
   font-weight: 600;
+}
+
+/*
+ * Body tab: the viewers take the height the inspector has left. Each one only asks for 240px and scrolls inside
+ * an absolutely positioned layer, so a long body never stretches the pane. The pane itself scrolls when notes,
+ * a held request or stacked cards leave less than that.
+ */
+#payloads:has(> .inspector-tabpanel-body) {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body .payload-grid {
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body .payload-grid.payload-grid-stacked {
+  display: flex;
+  flex-direction: column;
+}
+.inspector-tabpanel-body .payload-card {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+  min-height: 0;
+}
+.inspector-tabpanel-body .payload-card.payload-card-compact {
+  flex: none;
+  align-self: start;
+  width: 100%;
+}
+.inspector-tabpanel-body .payload-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-body .body-viewer {
+  position: relative;
+  flex: 1 0 auto;
+  min-height: 240px;
+}
+.inspector-tabpanel-body .body-viewer-scroll {
+  position: absolute;
+  inset: 0;
+  max-height: none;
+}
+@container inspector (max-width: 900px) {
+  .inspector-tabpanel-body .payload-grid {
+    display: flex;
+    flex-direction: column;
+  }
 }

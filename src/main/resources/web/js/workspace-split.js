@@ -1,8 +1,8 @@
 // Resizable split between the request list (left) and the exchange inspector (right).
 // At 1180px and below there is no room for both, so the inspector becomes a drawer over the list.
 const SPLIT_RATIO_STORAGE_KEY = 'tcpmon-split-ratio-h';
-// The list is the main pane, so it starts wider than the inspector.
-const SPLIT_RATIO_DEFAULT = 0.6;
+// The list and the inspector start with the same width, so bodies are readable without dragging.
+const SPLIT_RATIO_DEFAULT = 0.5;
 const SPLIT_RATIO_MIN = 0.3;
 const SPLIT_RATIO_MAX = 0.7;
 const SPLIT_RATIO_KEYBOARD_STEP = 0.05;

@@ -27,7 +27,7 @@ window.uiState = {
   requestTimeRange: { preset: 'all', from: null, to: null },
   requestResolvedRange: { from: null, to: null },
   compareSelection: [],
-  inspectorTab: 'headers',
+  inspectorTab: 'body',
   webSocketFrameFilter: 'all',
   webSocketFramesRefreshTimer: null,
   webSocketFrames: { sessionId: null, frames: [], hasMore: false, selectedSeq: null, loading: false, error: null },

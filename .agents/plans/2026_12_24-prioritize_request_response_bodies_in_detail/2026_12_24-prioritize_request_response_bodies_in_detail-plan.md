@@ -9,6 +9,16 @@ created_by:
     name: "Claude Opus"
     version: "5.6"
     reasoning_effort: "low"
+
+implemented_by:
+  tool: "Claude Code"
+  model:
+    name: "Claude Opus"
+    version: "5.6"
+    reasoning_effort: "low"
+
+last_implementation_at: "2026-12-24T16:12:25Z"
+has_completed_all_phases: "false"
 ---
 
 # Prioritize request and response bodies in the exchange detail
@@ -79,18 +89,19 @@ Selecting a request opens its bodies directly, and the viewer fills the inspecto
 
 **To-do**
 
-- [ ] Work on the `feature/body-first-inspector` branch, which already contains this plan.
-- [ ] Update the tests above and confirm they fail for the expected reason.
-- [ ] Reorder the tabs and change the fallback to `body`. Review `inspector tabs support arrow-key navigation and persist the selected tab` for order assumptions.
-- [ ] Change the default split ratio, leaving stored ratios untouched.
-- [ ] On the Body tab, make the inspector, `#payloads`, tab panel, grid, card and viewer a continuous flexible height chain, with the viewer as the scroll container.
-- [ ] Remove the `35vh` cap and keep a 240px minimum viewer height, so the pane scrolls when notes, a held request or the exchange strip need space.
-- [ ] Apply the same behavior to the drawer at 1180px and below. Check that the expanded body modal and the Headers, Timing, TLS and Frames tabs are unaffected.
-- [ ] Keep empty bodies compact, without an empty stretched viewer.
-- [ ] Update the tab order and layout description in `DESIGN.md` and `README.md`, and add an entry to `CHANGELOG.md`.
-- [ ] Run the app and check JSON, XML, hex, empty, truncated and raw TCP bodies at 1440x900, 1181px, 1024px and 390px wide, in both themes.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`; the project has no separate frontend lint or typecheck command). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Work on the `feature/body-first-inspector` branch, which already contains this plan.
+- [x] Update the tests above and confirm they fail for the expected reason.
+- [x] Reorder the tabs and change the fallback to `body`. Review `inspector tabs support arrow-key navigation and persist the selected tab` for order assumptions.
+- [x] Change the default split ratio, leaving stored ratios untouched.
+- [x] On the Body tab, make the inspector, `#payloads`, tab panel, grid, card and viewer a continuous flexible height chain, with the viewer as the scroll container.
+- [x] Remove the `35vh` cap and keep a 240px minimum viewer height, so the pane scrolls when notes, a held request or the exchange strip need space.
+- [x] Apply the same behavior to the drawer at 1180px and below. Check that the expanded body modal and the Headers, Timing, TLS and Frames tabs are unaffected.
+- [x] Keep empty bodies compact, without an empty stretched viewer.
+- [x] Update the tab order and layout description in `DESIGN.md` and `README.md`, and add an entry to `CHANGELOG.md`.
+- [x] Run the app and check JSON, XML, hex, empty, truncated and raw TCP bodies at 1440x900, 1181px, 1024px and 390px wide, in both themes.
+- [x] Added during implementation: keep the path column readable now that the list is narrower. Hide `started` at 600px and `duration` at 480px, and wrap the filters. Covered by `app.css hides secondary request columns before the path runs out of room`.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`; the project has no separate frontend lint or typecheck command). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 2: Compact headers, Request/Response switch and stable reading
 
@@ -171,6 +182,6 @@ One button or key gives both bodies the full workspace width, while the request 
 
 ## ⏭️ Next step
 
-Implement Phase 1 so the body is the first thing shown and fills the inspector.
+Implement Phase 2 to compact the headers above each body, add the Request/Response switch and keep the viewer state during live updates.
 
-Bodies get center stage, supported by 🐢 💨 (Turbotuga™, [Codely](https://codely.com)'s mascot).
+Turbotuga™ stretched the body viewer to the floor and can finally read the whole response, thanks to [Codely](https://codely.com). 📜 < 🐢 💨

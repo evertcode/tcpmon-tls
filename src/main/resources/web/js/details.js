@@ -145,9 +145,11 @@ function buildPayloadsLayoutBar(activeLayout = 'split') {
 }
 
 const INSPECTOR_TAB_STORAGE_KEY = 'tcpmon-inspector-tab';
+// Bodies are what users open an exchange for, so Body comes first and is the fallback.
+const INSPECTOR_TAB_DEFAULT = 'body';
 const INSPECTOR_TABS = [
-  ['headers', 'Headers'],
   ['body', 'Body'],
+  ['headers', 'Headers'],
   ['timing', 'Timing'],
   ['tls', 'TLS'],
   ['frames', 'Frames']
@@ -160,7 +162,7 @@ function initializeInspectorTab() {
   } catch (_) {
     stored = null;
   }
-  setState('inspectorTab', INSPECTOR_TABS.some(([value]) => value === stored) ? stored : 'headers');
+  setState('inspectorTab', INSPECTOR_TABS.some(([value]) => value === stored) ? stored : INSPECTOR_TAB_DEFAULT);
 }
 
 /** Frames only exists for sessions upgraded to WebSocket. */
@@ -171,7 +173,7 @@ function inspectorTabsFor(data) {
 /** The stored tab wins unless this session lacks it (Frames on a plain HTTP session). */
 function resolveInspectorTab(data) {
   const stored = getState('inspectorTab');
-  return inspectorTabsFor(data).some(([value]) => value === stored) ? stored : 'headers';
+  return inspectorTabsFor(data).some(([value]) => value === stored) ? stored : INSPECTOR_TAB_DEFAULT;
 }
 
 /** Arrow keys move along the tablist and wrap; Home and End jump to the ends. */
@@ -214,7 +216,7 @@ function buildInspectorTabs(data, activeTab = resolveInspectorTab(data)) {
 }
 
 function selectInspectorTab(tab, options = {}) {
-  const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : 'headers';
+  const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : INSPECTOR_TAB_DEFAULT;
   setState('inspectorTab', next);
   try {
     localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);

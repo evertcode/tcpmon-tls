@@ -1541,9 +1541,9 @@ test('clampSplitRatio keeps ratio between 0.3 and 0.7', () => {
   assert.equal(ctx.clampSplitRatio(0.95), 0.7);
   assert.equal(ctx.clampSplitRatio('0.6'), 0.6);
   assert.equal(ctx.clampSplitRatio(0.35000000000000003), 0.35);
-  assert.equal(ctx.clampSplitRatio(null), 0.6);
-  assert.equal(ctx.clampSplitRatio(''), 0.6);
-  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.6);
+  assert.equal(ctx.clampSplitRatio(null), 0.5);
+  assert.equal(ctx.clampSplitRatio(''), 0.5);
+  assert.equal(ctx.clampSplitRatio('not-a-number'), 0.5);
 });
 
 test('formatReplayOutcome includes destination, status and duration', () => {
@@ -1646,7 +1646,7 @@ test('inspector uses a horizontal split with the list on the left and remembers 
   const splitVars = {};
   workspace.style = { setProperty: (name, value) => { splitVars[name] = value; } };
 
-  assert.equal(ctx.getStoredSplitRatio(), 0.6, 'the list starts wider than the inspector until the splitter is dragged');
+  assert.equal(ctx.getStoredSplitRatio(), 0.5, 'the list and the inspector share the width until the splitter is dragged');
   assert.equal(ctx.applySplitRatio(0.4), 0.4);
   assert.equal(splitVars['--split-list'], '0.4fr');
   assert.equal(splitVars['--split-detail'], '0.6000fr');
@@ -3192,7 +3192,7 @@ test('Headers and Body tabs render the Side-by-side and Stacked layout switcher 
     request: { direction: 'CLIENT_TO_TARGET', size: 12, decoded: { isHttp: true, startLine: 'GET / HTTP/1.1', headers: [], bodyText: '' } },
     response: { direction: 'TARGET_TO_CLIENT', size: 24, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers: [], bodyText: 'ok' } }
   };
-  ctx.setState('payloadLayout', 'split');
+  ctx.patchState({ payloadLayout: 'split', inspectorTab: 'headers' });
   ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
 
   const payloads = ctx.document.getElementById('payloads');
@@ -4093,23 +4093,23 @@ test('frame preview opens binary frames in hex', async () => {
   assert.match(viewer.querySelector('.body-viewer-code').textContent, /^00000000  00 01 ff/);
 });
 
-test('inspector renders Headers, Body, Timing and TLS tabs in order and Frames only for websocket sessions', () => {
+test('inspector renders Body, Headers, Timing and TLS tabs in order and Frames only for websocket sessions', () => {
   const ctx = loadWebHelpers();
   const payloads = ctx.document.getElementById('payloads');
   const tabLabels = () => Array.from(payloads.querySelectorAll('[role="tab"]'), tab => tab.textContent);
 
   ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
-  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS']);
+  assert.deepEqual(tabLabels(), ['Body', 'Headers', 'Timing', 'TLS']);
   assert.equal(payloads.querySelector('[role="tablist"]').getAttribute('aria-label'), 'Exchange details');
   assert.equal(payloads.querySelector('[role="tab"]').getAttribute('aria-selected'), 'true');
-  assert.equal(payloads.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), 'inspector-tab-headers');
+  assert.equal(payloads.querySelector('[role="tabpanel"]').getAttribute('aria-labelledby'), 'inspector-tab-body');
 
   ctx.renderPayloads({}, { sessionId: 's-1', websocket: true, events: [] });
-  assert.deepEqual(tabLabels(), ['Headers', 'Body', 'Timing', 'TLS', 'Frames']);
+  assert.deepEqual(tabLabels(), ['Body', 'Headers', 'Timing', 'TLS', 'Frames']);
 
   ctx.setState('inspectorTab', 'frames');
   ctx.renderPayloads({}, { sessionId: 's-1', websocket: false, events: [] });
-  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Headers', 'a stored Frames tab falls back on plain sessions');
+  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Body', 'a stored Frames tab falls back on plain sessions');
 
   ctx.setState('inspectorTab', 'tls');
   ctx.renderPayloads({}, { sessionId: 's-1', events: [], inboundTls: { protocol: 'TLSv1.3', cipherSuite: 'TLS_AES_128_GCM_SHA256' } });
@@ -4250,6 +4250,54 @@ test('timing tab hides missing phases for legacy sessions', () => {
   assert.equal(ctx.buildConnectionBreakdown({ connectionTiming: {}, events: [] }), null, 'nothing to show without any phase');
 });
 
+test('inspector opens on the Body tab when no preference is stored', () => {
+  const ctx = loadWebHelpers();
+  ctx.localStorage = { getItem: () => null, setItem: () => {} };
+  const exchange = {
+    request: { direction: 'CLIENT_TO_TARGET', size: 40, decoded: { isHttp: true, startLine: 'POST /login HTTP/1.1', headers: [], bodyText: '{"user":"ana"}' } },
+    response: { direction: 'TARGET_TO_CLIENT', size: 50, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers: [], bodyText: '{"token":"abc"}' } }
+  };
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'the state starts on Body before preferences load');
+  ctx.initializeInspectorTab();
+  ctx.renderPayloads(exchange, { sessionId: 's-1', events: [] });
+
+  const payloads = ctx.document.getElementById('payloads');
+  assert.equal(payloads.querySelector('[aria-selected="true"]').textContent, 'Body');
+  assert.equal(payloads.querySelectorAll('.body-viewer').length, 2, 'both bodies are rendered without changing tab');
+  ctx.selectInspectorTab('unknown');
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'an unknown tab falls back to Body');
+});
+
+test('inspector keeps a stored Headers tab preference', () => {
+  const ctx = loadWebHelpers();
+  ctx.localStorage = { getItem: key => (key === 'tcpmon-inspector-tab' ? 'headers' : null), setItem: () => {} };
+  ctx.initializeInspectorTab();
+  ctx.renderPayloads({}, { sessionId: 's-1', events: [] });
+  assert.equal(ctx.document.getElementById('payloads').querySelector('[aria-selected="true"]').textContent, 'Headers');
+});
+
+test('app.css lets the inspector body viewer fill the pane without a viewport height cap', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const rule = selector => {
+    const start = css.indexOf(`\n${selector} {`);
+    assert.notEqual(start, -1, `app.css should define ${selector}`);
+    return css.slice(start, css.indexOf('}', start));
+  };
+  assert.match(rule('#payloads:has(> .inspector-tabpanel-body)'), /flex: 1 0 auto;/);
+  assert.match(rule('.inspector-tabpanel-body .body-viewer'), /min-height: 240px;/);
+  const scroll = rule('.inspector-tabpanel-body .body-viewer-scroll');
+  assert.match(scroll, /position: absolute;/, 'a long body must not stretch the pane');
+  assert.match(scroll, /max-height: none;/);
+  assert.equal(css.match(/^\.body-viewer-scroll \{/gm).length, 1, 'one base rule owns the default height');
+});
+
+test('app.css hides secondary request columns before the path runs out of room', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  for (const [width, column] of [[600, 'started'], [480, 'duration']]) {
+    assert.match(css, new RegExp(`@container request-list \\(max-width: ${width}px\\) \\{\\s*\\.request-table \\[data-column="${column}"\\] \\{\\s*display: none;`));
+  }
+});
+
 test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
   const ctx = loadWebHelpers();
   const store = new Map();
@@ -4260,7 +4308,7 @@ test('inspector tabs support arrow-key navigation and persist the selected tab',
   const session = { sessionId: 's-1', events: [], exchanges: [{ index: 0 }] };
   ctx.patchState({ lastLoadedSession: session, activeExchangeIndex: 0 });
   ctx.initializeInspectorTab();
-  assert.equal(ctx.getState('inspectorTab'), 'headers', 'Headers is the default tab');
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'Body is the default tab');
 
   const payloads = ctx.document.getElementById('payloads');
   ctx.renderPayloads({}, session);
@@ -4271,21 +4319,21 @@ test('inspector tabs support arrow-key navigation and persist the selected tab',
   };
 
   assert.equal(pressKey('ArrowRight'), true);
-  assert.equal(ctx.getState('inspectorTab'), 'body');
+  assert.equal(ctx.getState('inspectorTab'), 'headers');
   const selected = payloads.querySelector('[aria-selected="true"]');
-  assert.equal(selected.textContent, 'Body');
+  assert.equal(selected.textContent, 'Headers');
   assert.equal(selected.tabIndex, 0);
   assert.equal(selected.focused, true, 'focus follows the selected tab');
-  assert.equal(store.get('tcpmon-inspector-tab'), 'body');
+  assert.equal(store.get('tcpmon-inspector-tab'), 'headers');
 
   pressKey('End');
   assert.equal(ctx.getState('inspectorTab'), 'tls');
   pressKey('ArrowRight');
-  assert.equal(ctx.getState('inspectorTab'), 'headers', 'ArrowRight wraps to the first tab');
+  assert.equal(ctx.getState('inspectorTab'), 'body', 'ArrowRight wraps to the first tab');
   pressKey('ArrowLeft');
   assert.equal(ctx.getState('inspectorTab'), 'tls', 'ArrowLeft wraps to the last tab');
   pressKey('Home');
-  assert.equal(ctx.getState('inspectorTab'), 'headers');
+  assert.equal(ctx.getState('inspectorTab'), 'body');
   assert.equal(pressKey('a'), false, 'other keys are left alone');
 
   ctx.selectInspectorTab('timing');

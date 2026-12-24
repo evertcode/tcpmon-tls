@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+- **Bodies come first in the inspector** — selecting a request opens the `Body` tab, and the body viewers fill the height of the inspector instead of stopping at a third of the window. The list and the inspector now start with the same width. A tab or split size already remembered by the browser is kept
+- **Narrow request lists keep the path readable** — when the list has 600 px or less, the start time and then the duration columns are hidden, and the filters wrap to a second line
+
 ## [0.8.0] - 2026-12-23
 
 ### Upgrade notes

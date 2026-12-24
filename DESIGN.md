@@ -127,7 +127,7 @@ components:
 
 **Creative North Star: "The Wire Log"**
 
-tcpmon-tls is an Operate-mode tool: a developer points a client at a local listener and watches exchanges arrive. The interface behaves like a well-kept capture log. The request list is the protagonist, takes most of the viewport and updates live; everything else (routes sidebar, inspector, capture controls) exists to filter, pause or explain what the list shows. Density is high and calm: rows are compact, numbers are tabular, and colour is spent only on meaning (method, status class, failure, live/paused state).
+tcpmon-tls is an Operate-mode tool: a developer points a client at a local listener and watches exchanges arrive. The interface behaves like a well-kept capture log. The request list is the entry point and updates live; the request and response bodies of the selected exchange get the rest of the attention, so the inspector opens on them at full height. Everything else (routes sidebar, capture controls, exchange metadata) exists to filter, pause or explain what the list and the bodies show. Density is high and calm: rows are compact, numbers are tabular, and colour is spent only on meaning (method, status class, failure, live/paused state).
 
 The system is built from neutral, cool-grey surfaces and a single blue signal colour, with semantic green / amber / red reserved for outcomes. It ships a light theme (default) and a dark theme (`data-theme="dark"`) that swap the same token names; components never hard-code a theme.
 
@@ -185,7 +185,7 @@ Cool neutral greys carrying a single signal blue, with a three-step semantic out
 
 ## Layout
 
-A top bar over a two-column grid: a 300px routes sidebar and the content column. The content column is list-first: toolbar (search, method, status, Failed toggle, capture cluster), filter chips, then the request table (`max-height: min(60vh, 640px)`, sticky header, minimum 860px wide with horizontal scroll). At ≥1181px the inspector sits to the right of the list in a resizable split; below 1180px the sidebar stacks on top (content aligned to start, no stretched empty panels) and the inspector becomes a drawer under the list. Container queries (`request-list`, `inspector`) hide secondary columns and collapse inspector action labels to icons at 900 / 760 / 680 / 620px.
+A top bar over a two-column grid: a 300px routes sidebar and the content column. The content column is list-first: toolbar (search, method, status, Failed toggle, capture cluster), filter chips, then the request table (`max-height: min(60vh, 640px)`, sticky header, minimum 860px wide with horizontal scroll). At ≥1181px the inspector sits to the right of the list in a resizable split that starts at 50/50; below 1180px the sidebar stacks on top (content aligned to start, no stretched empty panels) and the inspector becomes a drawer under the list. Container queries (`request-list`, `inspector`) hide secondary columns and collapse inspector action labels to icons at 900 / 760 / 680 / 620 / 600 / 480px. In the list, the path is the last column to lose room.
 
 Spacing follows a 4px base scale (4, 8, 12, 16, 20, 24, 32, 40). Toolbars use 8px gaps; cards use 12–16px internal padding.
 
@@ -237,7 +237,10 @@ Gently rounded rectangles: 8px for buttons, inputs, cards and menus; 6px for sta
 Compact rows with sticky headers; method and status badges, mono URL/host cells truncated with ellipsis, right-aligned tabular duration and size. The selected row is accent-tinted; failed rows carry a red marker. j/k moves the selection, Enter opens the inspector, and a right click or Shift+F10 opens the row context menu.
 
 ### Inspector tabs
-Text tabs (Overview, Headers, Payloads, Timing, TLS…) in 12px label weight with a 2px signal-blue underline on the selected tab; no boxes, no fills.
+Text tabs (Body, Headers, Timing, TLS, and Frames for WebSocket) in 12px label weight with a 2px signal-blue underline on the selected tab; no boxes, no fills. Body is the default tab.
+
+### Body viewer
+On the Body tab the viewer fills the height left in the inspector and scrolls inside itself, with a 240px minimum. Never cap it with a viewport unit; cards without a body stay compact instead of stretching.
 
 ### Row context menu
 8px radius surface with floating shadow, 6px padding, min-width 220px; items get a raised-surface background and inset focus outline.
