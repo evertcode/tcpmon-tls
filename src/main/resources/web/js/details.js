@@ -298,10 +298,14 @@ function buildInspectorTabs(data, activeTab = resolveInspectorTab(data)) {
 function selectInspectorTab(tab, options = {}) {
   const next = INSPECTOR_TABS.some(([value]) => value === tab) ? tab : INSPECTOR_TAB_DEFAULT;
   setState('inspectorTab', next);
-  try {
-    localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);
-  } catch (_) {
-    // Ignore storage errors and keep the in-memory tab.
+  if (options.persist !== false) {
+    // A tab the user picks in focus mode is the one to keep when leaving it.
+    setState('bodyFocusReturnTab', null);
+    try {
+      localStorage.setItem(INSPECTOR_TAB_STORAGE_KEY, next);
+    } catch (_) {
+      // Ignore storage errors and keep the in-memory tab.
+    }
   }
   const data = getState('lastLoadedSession');
   if (!data) return;
@@ -2656,6 +2660,8 @@ function setPayloadHeadersExpanded(title, open) {
 }
 
 function renderDetailEmpty(message, hint = 'Select a route and captured request to inspect payloads.') {
+  // Without a request there is no exit button, so focus mode ends before the empty state is drawn.
+  syncBodyFocusMode();
   clearInterceptHoldTimer();
   setState('activePendingIds', []);
   document.getElementById('exchange-intercept')?.replaceChildren();

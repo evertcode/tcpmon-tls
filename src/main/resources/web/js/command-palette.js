@@ -145,6 +145,14 @@ function buildRequestPaletteCommands(state = {}) {
         run: () => replayPayload(session.routeId, session.sessionId, Number(state.activeExchangeIndex || 0), 'listener')
       });
     }
+    if (canFocusBodies(state)) {
+      commands.push({
+        id: 'toggle-body-focus',
+        label: state.bodyFocusMode ? 'Exit focus' : 'Focus bodies',
+        hint: 'F',
+        run: () => toggleBodyFocusMode()
+      });
+    }
     commands.push({ id: 'copy-curl', label: 'Copy as cURL', hint: 'Request', run: () => copyCurlFromSession() });
     commands.push(...buildSelectedRowPaletteCommands(state));
   }

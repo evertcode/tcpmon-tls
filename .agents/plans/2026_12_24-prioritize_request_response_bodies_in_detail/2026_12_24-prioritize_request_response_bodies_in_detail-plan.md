@@ -17,8 +17,8 @@ implemented_by:
     version: "5.6"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-24T16:31:33Z"
-has_completed_all_phases: "false"
+last_implementation_at: "2026-12-24T16:39:45Z"
+has_completed_all_phases: "true"
 ---
 
 # Prioritize request and response bodies in the exchange detail
@@ -166,23 +166,24 @@ One button or key gives both bodies the full workspace width, while the request 
 
 **To-do**
 
-- [ ] Add the tests above and confirm they fail for the expected reason.
-- [ ] Add the focus button to the exchange header, available only from 1181px and with a selected request.
-- [ ] In focus mode, hide the routes sidebar, route header, request toolbar and splitter. Show the list as a rail of about 220px with method, path and status.
-- [ ] Show both bodies side by side without overwriting the stored tab, layout or split preferences.
-- [ ] Keep `j`/`k`, the arrow keys, row selection and Follow working from the rail.
-- [ ] Keep other inspector tabs reachable in focus mode. If the user changes tab there, keep that tab on exit.
-- [ ] Give `Esc` this order: dialog or menu, focus mode, then the existing return to the list. Return focus to the button on exit, or to the selected row if the button is gone.
-- [ ] Exit focus mode when the window drops to 1180px or below, the selection is cleared, or the user opens Overview.
-- [ ] Keep held requests visible, with Forward and Drop reachable.
-- [ ] Respect `prefers-reduced-motion` in any layout transition.
-- [ ] Document focus mode and its shortcut in `README.md` and `DESIGN.md`, and update `CHANGELOG.md`.
-- [ ] Run the app and check focus mode at 1181px, 1440px and 1920px, by keyboard only and in both themes. Then run the Impeccable detector once over the changed UI files.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`; the project has no separate frontend lint or typecheck command). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add the tests above and confirm they fail for the expected reason.
+- [x] Add the focus button to the exchange header, available only from 1181px and with a selected request.
+- [x] In focus mode, hide the routes sidebar, route header, request toolbar and splitter. Show the list as a rail of about 220px with method, path and status.
+- [x] Show both bodies side by side without overwriting the stored tab, layout or split preferences.
+- [x] Keep `j`/`k`, the arrow keys, row selection and Follow working from the rail.
+- [x] Keep other inspector tabs reachable in focus mode. If the user changes tab there, keep that tab on exit.
+- [x] Give `Esc` this order: dialog or menu, focus mode, then the existing return to the list. Return focus to the button on exit, or to the selected row if the button is gone.
+- [x] Exit focus mode when the window drops to 1180px or below, the selection is cleared, or the user opens Overview.
+- [x] Keep held requests visible, with Forward and Drop reachable.
+- [x] Respect `prefers-reduced-motion` in any layout transition.
+- [x] Added during implementation: `syncBodyFocusMode()` ends focus mode when the request, the wide layout or the routes view goes away, and `handleBodyFocusEscape(event)` keeps text being typed.
+- [x] Document focus mode and its shortcut in `README.md` and `DESIGN.md`, and update `CHANGELOG.md`.
+- [x] Run the app and check focus mode at 1181px, 1440px and 1920px, by keyboard only and in both themes. Then run the Impeccable detector once over the changed UI files.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`; the project has no separate frontend lint or typecheck command). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ## ⏭️ Next step
 
-Implement Phase 3 to add the focus mode with both bodies side by side and the request list as a rail.
+All phases are complete: review the branch and open the pull request.
 
-Turbotuga™ kept its bookmark while the traffic rushed by, thanks to [Codely](https://codely.com). 🔖 < 📜 < 🐢 💨
+Turbotuga™ put on its reading glasses and closed the plan with [Codely](https://codely.com). 👓 < 🔖 < 📜 < 🐢 💨

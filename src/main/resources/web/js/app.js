@@ -73,6 +73,7 @@ function setActiveView(view) {
   const next = view === 'overview' ? 'overview' : 'routes';
   if (getState('activeView') === next) return Promise.resolve();
   setState('activeView', next);
+  syncBodyFocusMode();
   applyActiveView();
   renderConfigButton();
   updateTopbarSubtitle();
@@ -707,6 +708,9 @@ function bindUiEvents() {
       case 'save-session-notes':
         await saveSessionNotes();
         break;
+      case 'toggle-body-focus':
+        toggleBodyFocusMode();
+        break;
       case 'toggle-session-notes':
         setState('notesOpen', !getState('notesOpen'));
         renderRouteHeader();
@@ -883,6 +887,11 @@ function bindUiEvents() {
         toggleLiveCapture();
         return;
       }
+      if (isBodyFocusShortcut(event) && getState('activeView') !== 'overview') {
+        event.preventDefault();
+        toggleBodyFocusMode();
+        return;
+      }
       if (event.key === '/') {
         const search = requestFilterShortcutTarget();
         if (search) {
@@ -916,7 +925,7 @@ function bindUiEvents() {
         } else if (modal.id === 'auth-token-modal') {
           cancelAuthTokenModal();
         }
-      } else if (!closeInspectorDrawer() && !handleRequestListKey(event)) {
+      } else if (!handleBodyFocusEscape(event) && !closeInspectorDrawer() && !handleRequestListKey(event)) {
         closeOpenPayloadMenus();
       }
     }

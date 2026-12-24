@@ -8,6 +8,7 @@
 - **Narrow request lists keep the path readable** — when the list has 600 px or less, the start time and then the duration columns are hidden, and the filters wrap to a second line
 - **One row above each body** — size, time to first byte, format and controls share a single line, and labels collapse to icons when it is tight. Time and chunk count are in the tooltip
 - **Request/Response switch** — an inspector too narrow for both bodies shows one at full height, starting with the response, and remembers the choice. Until a response arrives it shows the request
+- **Focus mode** — `Focus bodies` (`F`) hides the routes, turns the list into a rail and shows both bodies side by side across the window. `Esc` leaves it. Available above 1180 px, also in the command palette
 
 ### Bug fixes
 

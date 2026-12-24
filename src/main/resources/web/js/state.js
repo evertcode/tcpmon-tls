@@ -64,6 +64,8 @@ window.uiState = {
   knownRequestRowKeys: null,
   payloadLayout: 'split',
   payloadSide: 'response',
+  bodyFocusMode: false,
+  bodyFocusReturnTab: null,
   payloadSideChosenFor: null,
   bodyWrap: false,
   payloadBodyViewMode: {

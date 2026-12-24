@@ -4452,6 +4452,122 @@ test('live refresh keeps body search, folds and scroll for the same exchange and
   assert.equal(viewer().querySelector('.body-viewer-scroll').scrollTop || 0, 0);
 });
 
+function bodyFocusContext({ tab = 'headers', drawer = false } = {}) {
+  const ctx = loadWebHelpers();
+  const store = new Map([['tcpmon-inspector-tab', tab], ['tcpmon-split-ratio-h', '0.4'], ['tcpmon-payload-layout', 'stacked']]);
+  ctx.localStorage = { getItem: key => (store.has(key) ? store.get(key) : null), setItem: (key, value) => store.set(key, String(value)) };
+  ctx.matchMedia = () => ({ matches: drawer });
+  ctx.closeOpenPayloadMenus = () => {};
+  const session = { sessionId: 's-1', events: [], exchanges: [bodyExchange()] };
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0, lastLoadedSession: session, activeView: 'routes' });
+  ctx.initializeInspectorTab();
+  ctx.initializePayloadLayout();
+  ctx.renderPayloads(session.exchanges[0], session);
+  ctx.document.getElementById('exchange-header').replaceChildren(ctx.buildExchangeHeader({ requestMethod: 'POST', requestUrl: '/login' }));
+  return { ctx, store, layout: ctx.document.getElementById('app-layout'), button: ctx.document.querySelector('.body-focus-toggle') };
+}
+
+test('f shortcut toggles body focus mode and is listed in the shortcuts modal', () => {
+  const { ctx, layout, button } = bodyFocusContext();
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'f' }), true);
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'F' }), true);
+  assert.equal(button.textContent, 'Focus bodies');
+  assert.equal(button.dataset.action, 'toggle-body-focus');
+
+  ctx.toggleBodyFocusMode();
+  assert.equal(ctx.getState('bodyFocusMode'), true);
+  assert.equal(layout.classList.contains('body-focus'), true);
+  assert.equal(button.textContent, 'Exit focus', 'the button is updated in place, so an open note is not redrawn');
+  ctx.toggleBodyFocusMode();
+  assert.equal(ctx.getState('bodyFocusMode'), false);
+  assert.equal(layout.classList.contains('body-focus'), false);
+  assert.equal(button.textContent, 'Focus bodies');
+
+  const html = fs.readFileSync(path.join(webRoot, 'index.html'), 'utf8');
+  assert.match(html, /<dt><kbd>F<\/kbd><\/dt><dd>Focus request and response bodies<\/dd>/);
+});
+
+test('f shortcut is ignored while typing, with modifiers, in a modal and in drawer mode', () => {
+  const { ctx } = bodyFocusContext();
+  for (const modifier of ['ctrlKey', 'metaKey', 'altKey']) {
+    assert.equal(ctx.isBodyFocusShortcut({ key: 'f', [modifier]: true }), false, `${modifier}+F belongs to the browser`);
+  }
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'f', repeat: true }), false, 'holding the key does not flicker');
+  for (const tag of ['input', 'textarea', 'select']) {
+    assert.equal(ctx.isBodyFocusShortcut({ key: 'f', target: ctx.document.createElement(tag) }), false);
+  }
+  ctx.getOpenModal = () => ctx.document.createElement('div');
+  assert.equal(ctx.isBodyFocusShortcut({ key: 'f' }), false);
+
+  const narrow = bodyFocusContext({ drawer: true });
+  narrow.ctx.toggleBodyFocusMode();
+  assert.equal(narrow.ctx.getState('bodyFocusMode'), false, 'the drawer already gives the inspector the window');
+  const empty = bodyFocusContext();
+  empty.ctx.setState('activeSession', null);
+  empty.ctx.toggleBodyFocusMode();
+  assert.equal(empty.ctx.getState('bodyFocusMode'), false, 'there is nothing to focus without a request');
+});
+
+test('body focus mode opens the Body tab and restores the previous tab and split on exit', () => {
+  const { ctx, store } = bodyFocusContext();
+  const before = JSON.stringify([...store]);
+  ctx.setBodyFocusMode(true);
+  assert.equal(ctx.getState('inspectorTab'), 'body');
+  ctx.setBodyFocusMode(false);
+  assert.equal(ctx.getState('inspectorTab'), 'headers');
+  assert.equal(JSON.stringify([...store]), before, 'the stored tab, layout and split are untouched');
+
+  ctx.setBodyFocusMode(true);
+  ctx.selectInspectorTab('timing');
+  ctx.setBodyFocusMode(false);
+  assert.equal(ctx.getState('inspectorTab'), 'timing', 'a tab chosen in focus mode is kept');
+
+  ctx.setBodyFocusMode(true);
+  ctx.setState('activeSession', null);
+  ctx.renderDetailEmpty('Captured requests were cleared.');
+  assert.equal(ctx.getState('bodyFocusMode'), false, 'clearing the selection leaves focus mode');
+  assert.match(ctx.document.getElementById('payloads').textContent, /were cleared/, 'the old exchange is not drawn again');
+});
+
+test('Escape exits body focus mode after closing any open dialog or menu', () => {
+  const { ctx, button } = bodyFocusContext();
+  const escape = target => ({ key: 'Escape', target });
+  const outside = ctx.document.createElement('div');
+  assert.equal(ctx.handleBodyFocusEscape(escape(outside)), false, 'outside focus mode Esc keeps its meaning');
+
+  ctx.setBodyFocusMode(true);
+  const menu = ctx.document.createElement('details');
+  menu.className = 'payload-actions-menu';
+  menu.setAttribute('open', '');
+  ctx.document.getElementById('exchange-header').appendChild(menu);
+  ctx.closeOpenPayloadMenus = () => menu.removeAttribute('open');
+  assert.equal(ctx.handleBodyFocusEscape(escape(outside)), true);
+  assert.equal(ctx.getState('bodyFocusMode'), true, 'the first Esc only closes the menu');
+
+  const note = ctx.document.createElement('textarea');
+  note.value = 'draft';
+  assert.equal(ctx.handleBodyFocusEscape(escape(note)), true);
+  assert.equal(ctx.getState('bodyFocusMode'), true, 'Esc does not leave while there is text being typed');
+
+  assert.equal(ctx.handleBodyFocusEscape(escape(outside)), true);
+  assert.equal(ctx.getState('bodyFocusMode'), false);
+  assert.equal(button.focused, true, 'focus returns to the button');
+
+  const app = fs.readFileSync(path.join(jsRoot, 'app.js'), 'utf8');
+  assert.match(app, /else if \(!handleBodyFocusEscape\(event\) && !closeInspectorDrawer\(\)/, 'dialogs come before focus mode');
+});
+
+test('palette offers Focus bodies or Exit focus for the selected request', () => {
+  const ctx = loadWebHelpers();
+  const label = state => ctx.buildPaletteCommands(state).find(command => command.id === 'toggle-body-focus')?.label;
+  assert.equal(label({ activeSession: 's-1' }), 'Focus bodies');
+  assert.equal(label({ activeSession: 's-1', bodyFocusMode: true }), 'Exit focus');
+  assert.equal(label({}), undefined);
+  assert.equal(label({ activeSession: 's-1', activeView: 'overview' }), undefined);
+  ctx.matchMedia = () => ({ matches: true });
+  assert.equal(label({ activeSession: 's-1' }), undefined, 'not offered in drawer mode');
+});
+
 test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
   const ctx = loadWebHelpers();
   const store = new Map();

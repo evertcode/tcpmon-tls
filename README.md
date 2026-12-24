@@ -414,6 +414,7 @@ The UI shows:
 - performance summary per route (average duration, error count)
 - an inspector with `Body`, `Headers`, `Timing` and `TLS` tabs (plus `Frames` for WebSocket sessions); the selected tab is remembered
 - a `Request` / `Response` switch on the `Body` tab when the inspector is too narrow for both bodies; it starts on the response, or on the request while there is none, and remembers your choice
+- a focus mode (`Focus bodies`, or `F`) on windows wider than 1180px: the routes are hidden, the list becomes a rail and both bodies sit side by side; `j` / `k` still move between requests
 - `TLS` tab: inbound and outbound handshake details (protocol, cipher suite, SNI, ALPN, handshake time, whether the peer was verified) and the certificate chain with subject, issuer, SANs and days until expiry
 - `Timing` tab: a connection breakdown bar (DNS, connect, TLS, wait, transfer) and the session waterfall
 - exchange diff for keep-alive sessions with multiple HTTP exchanges
@@ -443,7 +444,7 @@ Each token is shown as a chip under the toolbar; its `×` removes it. The `Faile
 
 ### Keyboard and row actions
 
-- `j` / `k` (or the arrow keys) move the selection in the request list; `Enter` moves focus to the inspector and `Esc` returns it to the selected row.
+- `j` / `k` (or the arrow keys) move the selection in the request list; `Enter` moves focus to the inspector and `Esc` returns it to the selected row. `F` toggles the focus mode and `Esc` leaves it.
 - `/` focuses the search field, `Cmd+K` (`Ctrl+K`) opens the command palette and `?` lists every shortcut.
 - Right-click a row, or press `Shift+F10` / the context menu key, for `Copy as cURL`, `Send via proxy`, `Compare with selected` and `Filter by host`, `status` or `method`.
 

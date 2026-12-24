@@ -242,6 +242,9 @@ Text tabs (Body, Headers, Timing, TLS, and Frames for WebSocket) in 12px label w
 ### Body viewer
 On the Body tab the viewer fills the height left in the inspector and scrolls inside itself, with a 240px minimum. Never cap it with a viewport unit; cards without a body stay compact instead of stretching. A single row sits above it: title, size, TTFB and format on the left, controls on the right. When the card narrows, control labels collapse to icons with a tooltip, then the chips and the size give way; the row must not wrap at supported widths. At 900px of inspector or less, a segmented Request/Response switch on the tab row picks the visible body; the hidden one keeps its scroll position. Live updates never redraw an exchange that did not change.
 
+### Focus mode
+At 1181px and up, focus mode hides the routes, the route header and the list chrome, turns the list into a 220px rail (method and status on one line, path below) and gives both bodies equal halves of the rest. It changes instantly, without motion, lasts only for the page and never overwrites the stored tab, layout or split.
+
 ### Row context menu
 8px radius surface with floating shadow, 6px padding, min-width 220px; items get a raised-surface background and inset focus outline.
 

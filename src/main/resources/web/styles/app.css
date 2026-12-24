@@ -5037,3 +5037,95 @@ kbd {
     display: none;
   }
 }
+
+/* Focus mode: routes and list chrome step aside, the list becomes a rail and both bodies share the rest. */
+.body-focus-toggle {
+  display: none;
+}
+@container inspector (max-width: 620px) {
+  .exchange-header .body-focus-toggle .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+}
+@media (min-width: 1181px) {
+  .body-focus-toggle {
+    display: inline-flex;
+  }
+  .layout.body-focus {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .layout.body-focus .sidebar,
+  .layout.body-focus #route-header,
+  .layout.body-focus .workspace-splitter,
+  .layout.body-focus .request-toolbar,
+  .layout.body-focus .filter-chips,
+  .layout.body-focus .table-footer,
+  .layout.body-focus .inspector-tabbar:has(+ .inspector-tabpanel-body) .payloads-layout-bar {
+    display: none;
+  }
+  .app:has(#app-layout.body-focus:not([hidden])) #status-banner {
+    left: 12px;
+  }
+  .layout.body-focus .content {
+    max-width: none;
+  }
+  .layout.body-focus .route-workspace {
+    grid-template-columns: 220px minmax(0, 1fr);
+    column-gap: var(--space-3);
+  }
+  .layout.body-focus .inspector-tabpanel-body .payload-grid,
+  .layout.body-focus .inspector-tabpanel-body .payload-grid.payload-grid-stacked {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Rail rows: method and status on the first line, the path on the second. */
+  .layout.body-focus .table-card {
+    padding: 0;
+  }
+  .layout.body-focus .request-table-scroll {
+    max-height: none;
+    overflow: visible;
+    border-top: 0;
+  }
+  .layout.body-focus .request-table,
+  .layout.body-focus .request-table tbody {
+    display: block;
+  }
+  /* Not just clipped: its sort buttons would still take focus out of sight. */
+  .layout.body-focus .request-table thead {
+    display: none;
+  }
+  .layout.body-focus .request-table tr.session-entry {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 2px var(--space-2);
+    align-items: center;
+    padding: 6px var(--space-2);
+    border-bottom: 1px solid var(--border);
+    outline-offset: -2px;
+  }
+  .layout.body-focus .request-table tr.session-entry > td {
+    display: none;
+    padding: 0;
+    border: 0;
+  }
+  .layout.body-focus .request-table tr.session-entry > td[data-column="method"],
+  .layout.body-focus .request-table tr.session-entry > td[data-column="response"],
+  .layout.body-focus .request-table tr.session-entry > td[data-column="path"] {
+    display: block;
+  }
+  .layout.body-focus .request-table tr.session-entry > td[data-column="response"] {
+    text-align: right;
+  }
+  .layout.body-focus .request-table tr.session-entry > td[data-column="path"] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}

@@ -280,6 +280,7 @@ async function selectRoute(routeId) {
 }
 
 function renderRouteHeader() {
+  syncBodyFocusMode();
   const header = document.getElementById('route-header');
   const exchangeHeader = document.getElementById('exchange-header');
   if (getState('searchAllRoutes')) {
@@ -1177,7 +1178,7 @@ function buildExchangeHeader(selection, notesOpen = false, actionsEl = null) {
   if (actionsEl) {
     controls.appendChild(actionsEl);
   }
-  controls.appendChild(noteButton);
+  controls.append(noteButton, buildBodyFocusButton());
 
   top.append(request, controls);
   panel.append(top);
