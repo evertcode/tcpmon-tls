@@ -112,7 +112,7 @@ final class SessionPayloadAggregator {
             entry.put("timestamp", msgTimestamp);
             entry.put("direction", direction);
             entry.put("size", message.length);
-            entry.put("chunkCount", aggregated.get("chunkCount"));
+            entry.put("chunkCount", chunksInRange(msgOffset, msgOffset + message.length, chunkOffsets, payload.length));
             entry.put("mocked", msgMocked);
             entry.put("base64", Base64.getEncoder().encodeToString(message));
             entry.put("decoded", PayloadInspector.inspectBytes(message, fullBody));
@@ -120,6 +120,19 @@ final class SessionPayloadAggregator {
             msgOffset += message.length;
         }
         return Collections.unmodifiableList(output);
+    }
+
+    /** Counts the chunks that carry bytes of [start, end). A chunk shared by two messages counts for both. */
+    private static int chunksInRange(int start, int end, java.util.List<Integer> chunkOffsets, int payloadLength) {
+        int count = 0;
+        for (int i = 0; i < chunkOffsets.size(); i++) {
+            int chunkStart = chunkOffsets.get(i);
+            int chunkEnd = i + 1 < chunkOffsets.size() ? chunkOffsets.get(i + 1) : payloadLength;
+            if (chunkStart < end && chunkEnd > start) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private static Instant timestampAtOffset(int offset, java.util.List<Integer> chunkOffsets,

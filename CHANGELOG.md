@@ -13,6 +13,7 @@
 ### Bug fixes
 
 - **Live traffic no longer resets the body you are reading** — new exchanges on the same connection rebuilt the viewer, which lost the search, folds and scroll and could swallow clicks
+- **Chunk count per message** — on a reused connection, `chunkCount` in the API and in the inspector tooltips reported the chunks of the whole connection for every message. It now counts only the chunks that carry each message, also for exchanges already captured
 
 ## [0.8.0] - 2026-12-23
 

@@ -318,16 +318,13 @@ function selectInspectorTab(tab, options = {}) {
   }
 }
 
-/**
- * What the Body and Headers cards show, so two equal signatures mean there is nothing to redraw.
- * chunkCount is left out: the API counts the chunks of the whole connection, so every later exchange raises it.
- */
+/** What the Body and Headers cards show, so two equal signatures mean there is nothing to redraw. */
 function payloadGridSignature(request, response, data, tab) {
   return JSON.stringify([
     data.sessionId, getState('activeExchangeIndex') || 0, tab, request || null, response || null,
     response ? '' : responseEmptyMessage(data),
     Array.isArray(data.events) ? calcTtfb(data.events) : null
-  ], (key, value) => (key === 'chunkCount' ? undefined : value));
+  ]);
 }
 
 function isPayloadGridCurrent(activeExchange, data) {

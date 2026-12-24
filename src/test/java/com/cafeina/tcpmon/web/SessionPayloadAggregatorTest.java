@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.List;
 import java.util.Map;
@@ -33,6 +34,54 @@ class SessionPayloadAggregatorTest {
         assertTrue((Boolean) decoded.get("isHttp"));
         assertEquals("HTTP/1.1 200 OK", decoded.get("startLine"));
         assertEquals("{\"userId\":1,\"title\":\"hello\"}", decoded.get("bodyText"));
+    }
+
+    @Test
+    void countsOnlyTheChunksOfEachMessageOnAReusedConnection() {
+        assertEquals(List.of(1, 1, 1), chunkCounts(request("/a", "one"), request("/b", "two"), request("/c", "three")));
+    }
+
+    @Test
+    void countsEveryChunkOfAFragmentedMessage() {
+        String fragmented = request("/b", "0123456789");
+        int cut = fragmented.length() - 6;
+
+        assertEquals(List.of(1, 3, 1), chunkCounts(
+                request("/a", "one"),
+                fragmented.substring(0, cut),
+                fragmented.substring(cut, cut + 3),
+                fragmented.substring(cut + 3),
+                request("/c", "three")));
+    }
+
+    @Test
+    void countsASharedChunkForEachMessageItCarries() {
+        assertEquals(List.of(1, 1), chunkCounts(request("/a", "one") + request("/b", "two")));
+    }
+
+    @Test
+    void countsAChunkThatEndsOneMessageAndStartsTheNextInBoth() {
+        String first = request("/a", "0123456789");
+        String second = request("/b", "two");
+        int cut = first.length() - 4;
+
+        assertEquals(List.of(2, 2), chunkCounts(
+                first.substring(0, cut),
+                first.substring(cut) + second.substring(0, 8),
+                second.substring(8)));
+    }
+
+    private static List<Object> chunkCounts(String... chunks) {
+        List<SessionEvent> events = Arrays.stream(chunks)
+                .map(chunk -> payloadEvent("e", Direction.CLIENT_TO_TARGET, chunk.getBytes(StandardCharsets.ISO_8859_1)))
+                .toList();
+        return SessionPayloadAggregator.aggregateMessages(events, Direction.CLIENT_TO_TARGET).stream()
+                .map(message -> message.get("chunkCount"))
+                .toList();
+    }
+
+    private static String request(String path, String body) {
+        return "POST " + path + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: " + body.length() + "\r\n\r\n" + body;
     }
 
     private static SessionEvent payloadEvent(String eventId, Direction direction, byte[] payload) {
