@@ -3107,7 +3107,8 @@ tr.session-entry:focus-visible {
   border-radius: var(--radius-sm);
 }
 
-.payload-layout-btn {
+.payload-layout-btn,
+.payload-side-btn {
   min-height: 24px;
   padding: 2px 10px;
   border: 0;
@@ -3119,14 +3120,16 @@ tr.session-entry:focus-visible {
   box-shadow: none;
 }
 
-.payload-layout-btn:hover:not(:disabled) {
+.payload-layout-btn:hover:not(:disabled),
+.payload-side-btn:hover:not(:disabled) {
   color: var(--text);
   background: var(--surface-3);
   transform: none;
   box-shadow: none;
 }
 
-.payload-layout-btn.active {
+.payload-layout-btn.active,
+.payload-side-btn.active {
   background: var(--surface);
   color: var(--text);
   box-shadow: var(--elevation-1);
@@ -4899,9 +4902,138 @@ kbd {
   inset: 0;
   max-height: none;
 }
+.inspector-tabbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
+  border-bottom: 1px solid var(--border);
+}
+.inspector-tabbar .inspector-tabs {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-bottom: 0;
+  border-bottom: 0;
+}
+.inspector-tabbar .payload-layout-switch,
+.inspector-tabbar .payloads-layout-bar {
+  flex: none;
+  margin-bottom: 0;
+}
+.payload-side-switch {
+  display: none;
+}
+.payload-side-btn {
+  white-space: nowrap;
+}
+.payload-side-size,
+.payload-summary-size,
+.payload-summary-ttfb {
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* One row per body: what it is on the left, its controls on the right. Labels collapse before the row wraps. */
+.inspector-tabpanel-body .payload-card {
+  container-type: inline-size;
+  container-name: payload-card;
+}
+.payload-summary {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.payload-summary h3 {
+  margin: 0;
+}
+.payload-card > .payload-summary {
+  padding: var(--space-2) var(--space-3);
+}
+.inspector-tabpanel-body .payload-body {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+.inspector-tabpanel-body .payload-body-head {
+  flex-wrap: wrap;
+  margin-bottom: var(--space-2);
+}
+.inspector-tabpanel-body .payload-body-title {
+  flex-wrap: nowrap;
+}
+.inspector-tabpanel-body .payload-body-toolbar {
+  flex-wrap: nowrap;
+  width: auto;
+  margin-left: auto;
+}
+@container payload-card (max-width: 820px) {
+  .payload-body-toolbar .button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+    white-space: nowrap;
+  }
+  .payload-body-toolbar button.utility {
+    position: relative;
+    padding-inline: 6px;
+  }
+}
+/* The format and encoding stay in the row's tooltip when their chips do not fit. */
+@container payload-card (max-width: 540px) {
+  .payload-body-title .payload-meta-chip {
+    display: none;
+  }
+  .inspector-tabpanel-body .payload-body-toolbar {
+    gap: 3px;
+  }
+  .payload-body-toolbar button.utility {
+    padding-inline: 4px;
+  }
+}
+@container inspector (min-width: 901px) {
+  @container payload-card (max-width: 640px) {
+    .payload-body-title .payload-meta-chip,
+    .payload-summary:has(.status-mocked) .payload-summary-size {
+      display: none;
+    }
+    .inspector-tabpanel-body .payload-body-toolbar {
+      gap: 3px;
+    }
+  }
+}
+@container payload-card (max-width: 480px) {
+  .payload-summary-ttfb-label,
+  .payload-body-title .payload-summary-size {
+    display: none;
+  }
+}
 @container inspector (max-width: 900px) {
+  .payload-side-switch {
+    display: inline-flex;
+  }
   .inspector-tabpanel-body .payload-grid {
     display: flex;
     flex-direction: column;
+    position: relative;
+  }
+  /* Hidden without display: none so the body keeps its scroll position. */
+  .payload-grid[data-active-side="response"] > .payload-card[data-side="request"],
+  .payload-grid[data-active-side="request"] > .payload-card[data-side="response"] {
+    position: absolute;
+    inset: 0;
+    visibility: hidden;
+  }
+  /* The switch already names the visible body and its size. */
+  .payload-body-title .payload-summary h3,
+  .payload-body-title .payload-summary-size {
+    display: none;
+  }
+}
+@container inspector (max-width: 480px) {
+  .payload-side-size {
+    display: none;
   }
 }

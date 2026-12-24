@@ -413,6 +413,7 @@ The UI shows:
 - request list with method, path, response status, duration, and response size per request; failed connections (refused, reset, timed out, TLS handshake failures) are marked `Failed` with the reason on hover
 - performance summary per route (average duration, error count)
 - an inspector with `Body`, `Headers`, `Timing` and `TLS` tabs (plus `Frames` for WebSocket sessions); the selected tab is remembered
+- a `Request` / `Response` switch on the `Body` tab when the inspector is too narrow for both bodies; it starts on the response, or on the request while there is none, and remembers your choice
 - `TLS` tab: inbound and outbound handshake details (protocol, cipher suite, SNI, ALPN, handshake time, whether the peer was verified) and the certificate chain with subject, issuer, SANs and days until expiry
 - `Timing` tab: a connection breakdown bar (DNS, connect, TLS, wait, transfer) and the session waterfall
 - exchange diff for keep-alive sessions with multiple HTTP exchanges

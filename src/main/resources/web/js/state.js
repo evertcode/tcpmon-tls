@@ -63,6 +63,8 @@ window.uiState = {
   knownRequestRowScope: null,
   knownRequestRowKeys: null,
   payloadLayout: 'split',
+  payloadSide: 'response',
+  payloadSideChosenFor: null,
   bodyWrap: false,
   payloadBodyViewMode: {
     Request: 'pretty',

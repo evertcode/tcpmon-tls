@@ -240,7 +240,7 @@ Compact rows with sticky headers; method and status badges, mono URL/host cells 
 Text tabs (Body, Headers, Timing, TLS, and Frames for WebSocket) in 12px label weight with a 2px signal-blue underline on the selected tab; no boxes, no fills. Body is the default tab.
 
 ### Body viewer
-On the Body tab the viewer fills the height left in the inspector and scrolls inside itself, with a 240px minimum. Never cap it with a viewport unit; cards without a body stay compact instead of stretching.
+On the Body tab the viewer fills the height left in the inspector and scrolls inside itself, with a 240px minimum. Never cap it with a viewport unit; cards without a body stay compact instead of stretching. A single row sits above it: title, size, TTFB and format on the left, controls on the right. When the card narrows, control labels collapse to icons with a tooltip, then the chips and the size give way; the row must not wrap at supported widths. At 900px of inspector or less, a segmented Request/Response switch on the tab row picks the visible body; the hidden one keeps its scroll position. Live updates never redraw an exchange that did not change.
 
 ### Row context menu
 8px radius surface with floating shadow, 6px padding, min-width 220px; items get a raised-surface background and inset focus outline.

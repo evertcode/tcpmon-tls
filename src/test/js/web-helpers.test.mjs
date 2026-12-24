@@ -4298,6 +4298,160 @@ test('app.css hides secondary request columns before the path runs out of room',
   }
 });
 
+function bodyExchange({ requestText = '{"user":"ana"}', responseText = '{"token":"abc","user":{"id":7}}', responseSize = 175 } = {}) {
+  const headers = [{ name: 'Content-Type', value: 'application/json' }];
+  return {
+    request: { direction: 'CLIENT_TO_TARGET', timestamp: '2026-04-23T12:00:00.000Z', size: 190, chunkCount: 1, decoded: { isHttp: true, startLine: 'POST /login HTTP/1.1', headers, bodyText: requestText } },
+    response: responseText === null ? undefined : { direction: 'TARGET_TO_CLIENT', timestamp: '2026-04-23T12:00:00.125Z', size: responseSize, chunkCount: 2, mocked: true, decoded: { isHttp: true, startLine: 'HTTP/1.1 200 OK', headers, bodyText: responseText } }
+  };
+}
+
+test('Body tab renders payload metadata and body controls in a single compact row', () => {
+  const ctx = loadWebHelpers();
+  ctx.renderPayloads(bodyExchange(), { sessionId: 's-1', events: [] });
+  const card = ctx.document.getElementById('payloads').querySelector('.payload-card[data-side="response"]');
+
+  assert.equal(card.querySelector('.payload-header'), null, 'the Body tab has no separate card header');
+  const head = card.querySelector('.payload-body-head');
+  assert.equal(head.querySelector('h3').textContent, 'Response');
+  assert.equal(head.querySelector('.payload-summary-size').textContent, '175 B');
+  assert.match(head.textContent, /Mocked/);
+  assert.match(head.textContent, /JSON/);
+  assert.ok(head.querySelector('.payload-body-toolbar'), 'controls share the row');
+  const summary = head.querySelector('.payload-summary');
+  assert.match(summary.title, /175 bytes .* 2 chunks/);
+  assert.match(summary.querySelector('.sr-only').textContent, /2 chunks/, 'the tooltip details reach assistive technology');
+  for (const button of head.querySelectorAll('.utility')) {
+    assert.ok(button.querySelector('.button-label'), 'controls keep a label when they collapse to icons');
+    assert.ok(button.title, 'icon-only controls explain themselves on hover');
+  }
+
+  ctx.setState('inspectorTab', 'headers');
+  ctx.renderPayloads(bodyExchange(), { sessionId: 's-1', events: [] });
+  assert.ok(ctx.document.getElementById('payloads').querySelector('.payload-header'), 'the Headers tab keeps its card header');
+});
+
+test('narrow inspector shows the response body first and lets the user switch to the request', () => {
+  const ctx = loadWebHelpers();
+  const session = { sessionId: 's-1', events: [] };
+  ctx.localStorage = { getItem: () => null, setItem: () => {} };
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0 });
+  ctx.initializePayloadSide();
+  ctx.renderPayloads(bodyExchange(), session);
+
+  const payloads = ctx.document.getElementById('payloads');
+  const group = payloads.querySelector('.payload-side-switch');
+  assert.equal(group.getAttribute('aria-label'), 'Visible body');
+  assert.equal(group.closest('[role="tablist"]'), null, 'the switch is not a tab');
+  const [request, response] = group.querySelectorAll('button');
+  assert.equal(request.textContent, 'Request \u00b7 190 B');
+  assert.equal(response.textContent, 'Response \u00b7 175 B');
+  assert.equal(response.getAttribute('aria-pressed'), 'true');
+  assert.equal(payloads.querySelector('.payload-grid').dataset.activeSide, 'response');
+
+  ctx.setPayloadSide('request');
+  assert.equal(payloads.querySelector('.payload-grid').dataset.activeSide, 'request');
+  assert.equal(request.getAttribute('aria-pressed'), 'true', 'the pressed button is updated in place, so it keeps focus');
+  assert.equal(response.getAttribute('aria-pressed'), 'false');
+
+  ctx.setState('inspectorTab', 'headers');
+  ctx.renderPayloads(bodyExchange(), session);
+  assert.equal(payloads.querySelector('.payload-side-switch'), null, 'only the Body tab has the switch');
+});
+
+test('payload side falls back to the request while there is no response without changing the stored preference', () => {
+  const ctx = loadWebHelpers();
+  const writes = [];
+  ctx.localStorage = { getItem: () => null, setItem: (key, value) => writes.push([key, value]) };
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0 });
+  ctx.initializePayloadSide();
+  const pending = bodyExchange({ responseText: null });
+
+  assert.equal(ctx.resolvePayloadSide(pending), 'request');
+  assert.equal(ctx.getState('payloadSide'), 'response');
+  assert.deepEqual(writes, []);
+  assert.equal(ctx.resolvePayloadSide(bodyExchange()), 'response', 'the response takes over when it arrives');
+
+  ctx.setPayloadSide('response');
+  assert.equal(ctx.resolvePayloadSide(pending), 'response', 'an explicit choice shows why there is no response');
+  ctx.setState('activeSession', 's-2');
+  assert.equal(ctx.resolvePayloadSide(pending), 'request', 'the explicit choice only holds for that exchange');
+});
+
+test('payload side persists the last selected body', () => {
+  const ctx = loadWebHelpers();
+  const store = new Map();
+  ctx.localStorage = { getItem: key => (store.has(key) ? store.get(key) : null), setItem: (key, value) => store.set(key, String(value)) };
+  ctx.setPayloadSide('request');
+  assert.equal(store.get('tcpmon-payload-side'), 'request');
+  ctx.setState('payloadSide', 'response');
+  ctx.initializePayloadSide();
+  assert.equal(ctx.getState('payloadSide'), 'request');
+  store.set('tcpmon-payload-side', 'bogus');
+  ctx.initializePayloadSide();
+  assert.equal(ctx.getState('payloadSide'), 'response');
+});
+
+test('app.css hides the inactive body only in a narrow inspector', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const selector = '.payload-grid[data-active-side="response"] > .payload-card[data-side="request"]';
+  assert.equal(css.split(selector).length - 1, 1, 'one rule hides the inactive body');
+  const rule = css.indexOf(selector);
+  assert.equal(css.lastIndexOf('@container inspector (max-width: 900px)', rule), css.lastIndexOf('@container', rule));
+  assert.match(css.slice(rule, css.indexOf('}', rule)), /visibility: hidden;/, 'display: none would lose the scroll position');
+});
+
+test('live refresh keeps body search, folds and scroll for the same exchange and resets them for another one', async () => {
+  const ctx = loadWebHelpers();
+  let exchange = bodyExchange();
+  ctx.fetchJson = async url => ({ sessionId: url.split('/').pop(), events: [], exchanges: [exchange] });
+  ctx.renderRouteHeader = () => {};
+  ctx.renderInterceptPanel = () => {};
+  ctx.renderEventsAndEditor = () => {};
+  const payloads = ctx.document.getElementById('payloads');
+  const card = () => payloads.querySelector('.payload-card[data-side="response"]');
+  const viewer = () => card().querySelector('.body-viewer');
+
+  ctx.patchState({ activeSession: 's-1', activeExchangeIndex: 0 });
+  await ctx.loadSessionDetails('s-1');
+  card().querySelector('.body-find-toggle').listeners.click();
+  const input = card().querySelector('.body-search-input');
+  input.value = 'token';
+  input.listeners.input();
+  viewer().querySelectorAll('.body-viewer-fold-toggle')[1].listeners.click();
+  viewer().querySelector('.body-viewer-scroll').scrollTop = 120;
+  viewer().querySelector('.body-viewer-scroll').scrollLeft = 8;
+  ctx.document.activeElement = input;
+  const before = viewer();
+
+  exchange = bodyExchange();
+  exchange.request.chunkCount = 9;
+  await ctx.loadSessionDetails('s-1');
+  assert.equal(viewer(), before, 'an unchanged exchange is not redrawn');
+
+  exchange = bodyExchange({ responseSize: 180 });
+  await ctx.loadSessionDetails('s-1');
+  assert.notEqual(viewer(), before, 'the refresh rebuilt the viewer');
+  const nextInput = card().querySelector('.body-search-input');
+  assert.equal(nextInput.value, 'token');
+  assert.equal(card().querySelector('.body-search-bar').style.display, 'flex');
+  assert.equal(card().querySelector('.body-search-count').textContent, '1 match');
+  assert.deepEqual([...viewer()._bodyViewerCollapsed], [2]);
+  assert.equal(viewer().querySelector('.body-viewer-scroll').scrollTop, 120);
+  assert.equal(viewer().querySelector('.body-viewer-scroll').scrollLeft, 8);
+  assert.equal(nextInput.focused, true, 'focus stays in the search field');
+
+  exchange = bodyExchange({ responseText: '{"token":"new"}' });
+  await ctx.loadSessionDetails('s-1');
+  assert.equal(card().querySelector('.body-search-input').value, 'token', 'the search applies to the new text');
+  assert.equal(viewer()._bodyViewerCollapsed.size, 0, 'folds of another text are dropped');
+
+  ctx.setState('activeSession', 's-2');
+  await ctx.loadSessionDetails('s-2');
+  assert.equal(card().querySelector('.body-search-input').value || '', '');
+  assert.equal(viewer().querySelector('.body-viewer-scroll').scrollTop || 0, 0);
+});
+
 test('inspector tabs support arrow-key navigation and persist the selected tab', () => {
   const ctx = loadWebHelpers();
   const store = new Map();

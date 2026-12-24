@@ -787,6 +787,9 @@ function bindUiEvents() {
       case 'set-payload-layout':
         setPayloadLayout(actionEl.dataset.layout);
         break;
+      case 'set-payload-side':
+        setPayloadSide(actionEl.dataset.side);
+        break;
       case 'submit-structured-http':
         await submitStructuredHttp(actionEl.dataset.pendingId);
         break;
@@ -1358,6 +1361,7 @@ initializeRoutesPanel();
 renderCaptureControls();
 initializeRequestTimeRange();
 initializePayloadLayout();
+initializePayloadSide();
 initializeInspectorTab();
 initializeBodyWrap();
 initializeStaticButtonIcons();

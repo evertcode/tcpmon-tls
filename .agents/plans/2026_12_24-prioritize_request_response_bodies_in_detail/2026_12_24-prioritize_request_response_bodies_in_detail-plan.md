@@ -17,7 +17,7 @@ implemented_by:
     version: "5.6"
     reasoning_effort: "low"
 
-last_implementation_at: "2026-12-24T16:12:25Z"
+last_implementation_at: "2026-12-24T16:31:33Z"
 has_completed_all_phases: "false"
 ---
 
@@ -129,18 +129,19 @@ The Body tab spends one row on each card's metadata and controls. Narrow inspect
 
 **To-do**
 
-- [ ] Add the tests above and confirm they fail for the expected reason.
-- [ ] Build the compact row for the Body tab. Leave the Headers tab layout as it is.
-- [ ] When space runs out, collapse secondary controls to labelled icons instead of wrapping to a second row.
-- [ ] Render both cards and use the `inspector` container query to show the active side at 900px and below. Do not measure width in JavaScript.
-- [ ] Show the Request/Response switch only at those widths, and the Side-by-side/Stacked switch only above them. Put either one on the tabs row so it adds no height.
-- [ ] Use `aria-pressed` on the switch, following the existing segmented controls, and keep focus on the pressed button.
-- [ ] Capture the viewer state before a live refresh and restore it only for the same session and exchange. Preserve keyboard focus when it was inside the viewer or its search field.
-- [ ] Discard folds and clamp scroll when the refreshed body no longer matches the previous text.
-- [ ] Document the switch in `README.md` and `DESIGN.md`, and update `CHANGELOG.md`.
-- [ ] Run the app and check a pending response, a failed connection, a mocked response, a raw TCP session and live traffic arriving while a body is being searched.
-- [ ] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`; the project has no separate frontend lint or typecheck command). Fix issues if any.
-- [ ] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
+- [x] Add the tests above and confirm they fail for the expected reason.
+- [x] Build the compact row for the Body tab. Leave the Headers tab layout as it is.
+- [x] When space runs out, collapse secondary controls to labelled icons instead of wrapping to a second row.
+- [x] Render both cards and use the `inspector` container query to show the active side at 900px and below. Do not measure width in JavaScript.
+- [x] Show the Request/Response switch only at those widths, and the Side-by-side/Stacked switch only above them. Put either one on the tabs row so it adds no height.
+- [x] Use `aria-pressed` on the switch, following the existing segmented controls, and keep focus on the pressed button.
+- [x] Capture the viewer state before a live refresh and restore it only for the same session and exchange. Preserve keyboard focus when it was inside the viewer or its search field.
+- [x] Discard folds and clamp scroll when the refreshed body no longer matches the previous text.
+- [x] Added during implementation: skip the redraw when the exchange on screen did not change, because rebuilding on every live update swallowed clicks. Ignore `chunkCount` in that check: the API returns the total for the connection.
+- [x] Document the switch in `README.md` and `DESIGN.md`, and update `CHANGELOG.md`.
+- [x] Run the app and check a pending response, a failed connection, a mocked response, a raw TCP session and live traffic arriving while a body is being searched.
+- [x] Verify the changes in terms of typechecking, linting and tests using the project's verification command (`npm run test:all`; the project has no separate frontend lint or typecheck command). Fix issues if any.
+- [x] STOP. Present the changes to the user for review and suggest commit messages (or pull request titles, when the phases are implemented through pull requests). Do NOT proceed to the next phase until the user explicitly asks.
 
 ### Phase 3: Focus mode
 
@@ -182,6 +183,6 @@ One button or key gives both bodies the full workspace width, while the request 
 
 ## ⏭️ Next step
 
-Implement Phase 2 to compact the headers above each body, add the Request/Response switch and keep the viewer state during live updates.
+Implement Phase 3 to add the focus mode with both bodies side by side and the request list as a rail.
 
-Turbotuga™ stretched the body viewer to the floor and can finally read the whole response, thanks to [Codely](https://codely.com). 📜 < 🐢 💨
+Turbotuga™ kept its bookmark while the traffic rushed by, thanks to [Codely](https://codely.com). 🔖 < 📜 < 🐢 💨
