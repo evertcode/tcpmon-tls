@@ -491,13 +491,14 @@ function renderWebSocketFramesPanel() {
   }
   // Live updates re-render the list often: keep its scroll position, and keep the preview (and its
   // Pretty/Raw/Hex choice) while the same frame stays selected.
-  const previousList = panel.querySelector('.ws-frames-list');
-  if (previousList) list.scrollTop = previousList.scrollTop;
+  const listScrollTop = panel.querySelector('.ws-frames-list')?.scrollTop || 0;
   const previousPreview = panel.querySelector('.ws-frame-preview');
   const preview = previousPreview && previousPreview.dataset.seq === String(selected.seq)
     ? previousPreview
     : buildWebSocketFramePreview(selected);
   panel.replaceChildren(list, preview);
+  // An element outside the page has no scroll position, so this only works once the list is in place.
+  list.scrollTop = listScrollTop;
 }
 
 function buildWebSocketFrameFilterChips(activeFilter) {

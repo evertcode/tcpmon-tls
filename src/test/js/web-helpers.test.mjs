@@ -3321,6 +3321,13 @@ test('the Headers tab has no scroll area of its own and fills the inspector', ()
   assert.match(css, /\.inspector-tabpanel-headers \.payload-grid \{\s*flex: 1 0 auto;/);
 });
 
+test('the Frames tab fills the inspector instead of stopping at a share of the window', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /flex: 1 0 360px;\s*min-height: 0;/, 'without it the rows stretch the pane instead of scrolling');
+  assert.doesNotMatch(/\.ws-frames-list \{([^}]*)\}/.exec(css)[1], /max-height/);
+  assert.match(css, /\.ws-frame-preview \.body-viewer-scroll \{\s*position: absolute;\s*inset: 0;\s*max-height: none;/);
+});
+
 test('renderHeadersTable filters headers by name or value and exposes per-row copy button', () => {
   const ctx = loadWebHelpers();
   const headers = [

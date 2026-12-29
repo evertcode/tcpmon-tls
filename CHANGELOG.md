@@ -11,6 +11,7 @@
 - **The workspace uses the whole window** — above 1980 px the request list and the inspector stopped growing and left an empty band on the right
 - **The request list reaches the bottom of its pane** — it stopped at 640 px. Rows scroll inside the card and the pager stays at the bottom, on windows wider than 1180 px
 - **Headers use the full height** — each header table was limited to 240 px with its own scroll. Now all headers are listed and only the inspector scrolls
+- **Frames use the full height** — the frame list and the selected frame reach the bottom of the inspector, and the list keeps its scroll position when you select a frame
 
 ## [0.9.0] - 2026-12-24
 
