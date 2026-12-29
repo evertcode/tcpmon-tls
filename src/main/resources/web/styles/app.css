@@ -4907,6 +4907,33 @@ kbd {
   inset: 0;
   max-height: none;
 }
+/*
+ * Headers tab: every header is listed at its full height and only the pane scrolls. The cards reach the bottom of
+ * the pane; stacked, Request keeps its own height and Response takes the rest.
+ */
+#payloads:has(> .inspector-tabpanel-headers),
+.inspector-tabpanel-headers {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-headers .payload-grid {
+  flex: 1 0 auto;
+}
+.inspector-tabpanel-headers .payload-grid.payload-grid-stacked {
+  grid-template-rows: auto 1fr;
+}
+@container inspector (max-width: 900px) {
+  .inspector-tabpanel-headers .payload-grid {
+    grid-template-rows: auto 1fr;
+  }
+}
+.inspector-tabpanel-headers .payload-card {
+  min-height: 0;
+}
+.inspector-tabpanel-headers .payload-details-body {
+  max-height: none;
+}
 .inspector-tabbar {
   display: flex;
   align-items: center;
