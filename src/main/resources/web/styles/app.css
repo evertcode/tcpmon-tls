@@ -2870,7 +2870,6 @@ textarea[aria-invalid="true"] {
   position: relative;
   z-index: 2;
   grid-template-rows: auto auto minmax(220px, auto) minmax(420px, 1fr) auto;
-  max-width: 1680px;
   width: 100%;
   overflow-x: clip;
 }
@@ -5071,9 +5070,6 @@ kbd {
   }
   .app:has(#app-layout.body-focus:not([hidden])) #status-banner {
     left: 12px;
-  }
-  .layout.body-focus .content {
-    max-width: none;
   }
   .layout.body-focus .route-workspace {
     grid-template-columns: 220px minmax(0, 1fr);

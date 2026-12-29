@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Bug fixes
+
+- **The workspace uses the whole window** — above 1980 px the request list and the inspector stopped growing and left an empty band on the right
+
 ## [0.9.0] - 2026-12-24
 
 ### Upgrade notes
