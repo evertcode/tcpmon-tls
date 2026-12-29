@@ -1,6 +1,11 @@
 # Changelog
 
-## [Unreleased]
+## [0.10.0] - 2026-12-29
+
+### Upgrade notes
+
+- **No database migration** — `sessions.db` stays at schema v20 and the API does not change, so going back to 0.9.0 needs no extra step
+- **The `Compare` button of keep-alive sessions is gone** — to compare two exchanges, use Cmd+click (Ctrl+click on Linux and Windows) on both rows of the request list
 
 ### Features
 
