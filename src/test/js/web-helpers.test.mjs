@@ -3328,6 +3328,11 @@ test('request actions keep their own width on phones and their menu floats', () 
   assert.match(css, /\.exchange-header \.payload-actions-menu-items \{\s*position: absolute;/);
 });
 
+test('frames stack by the width of the inspector, not of the window', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /@container inspector \(max-width: 760px\) \{\s*\.ws-frames \{\s*grid-template-columns: 1fr;/);
+});
+
 test('the Frames tab fills the inspector instead of stopping at a share of the window', () => {
   const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
   assert.match(css, /flex: 1 0 360px;\s*min-height: 0;/, 'without it the rows stretch the pane instead of scrolling');

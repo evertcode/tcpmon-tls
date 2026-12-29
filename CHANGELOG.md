@@ -12,6 +12,7 @@
 - **The request list reaches the bottom of its pane** — it stopped at 640 px. Rows scroll inside the card and the pager stays at the bottom, on windows wider than 1180 px
 - **Headers use the full height** — each header table was limited to 240 px with its own scroll. Now all headers are listed and only the inspector scrolls
 - **Frames use the full height** — the frame list and the selected frame reach the bottom of the inspector, and the list keeps its scroll position when you select a frame
+- **The selected frame is readable in a narrow inspector** — the list and the frame stack when the inspector has 760 px or less, instead of leaving about 200 px for the frame
 - **Request actions fit on phones** — `Send via proxy` was cut, because every button of the row was stretched to the same width, and the `More` menu opened partly outside the screen
 
 ## [0.9.0] - 2026-12-24

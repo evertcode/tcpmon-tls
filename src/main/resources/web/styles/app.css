@@ -4726,7 +4726,8 @@ kbd {
   font-size: var(--text-sm);
 }
 
-@media (max-width: 900px) {
+/* Stacked by the width of the inspector, not of the window: a split pane is narrow on a wide screen too. */
+@container inspector (max-width: 760px) {
   .ws-frames {
     grid-template-columns: 1fr;
     grid-template-rows: repeat(2, minmax(0, 1fr));
