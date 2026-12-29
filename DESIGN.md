@@ -244,7 +244,7 @@ When a connection carried several exchanges, the summary line ends with quiet pr
 
 On the Headers tab each table shows all its rows and only the inspector scrolls: never give a header table its own scroll area. The cards reach the bottom of the pane.
 
-On the Frames tab the frame list and the selected frame fill the height left side by side, and each scrolls inside itself so the selection stays in view.
+On the Frames tab the frame list and the selected frame fill the height left side by side, and each scrolls inside itself so the selection stays in view. At 760px of inspector or less they stack and share the height.
 
 On the Body tab the viewer fills the height left in the inspector and scrolls inside itself, with a 240px minimum. Never cap it with a viewport unit; cards without a body stay compact instead of stretching. A single row sits above it: title, size, TTFB and format on the left, controls on the right. When the card narrows, control labels collapse to icons with a tooltip, then the chips and the size give way; the row must not wrap at supported widths. At 900px of inspector or less, a segmented Request/Response switch on the tab row picks the visible body; the hidden one keeps its scroll position. Live updates never redraw an exchange that did not change.
 

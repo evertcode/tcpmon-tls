@@ -4303,14 +4303,28 @@ kbd {
   font-size: var(--text-sm);
 }
 
+/* The request actions share one line at every width, so they never stretch like other stacked buttons do. */
+.exchange-header .payload-actions,
+.exchange-header .payload-actions > button,
+.exchange-header .payload-actions-menu,
+.exchange-header .payload-actions-menu-trigger {
+  width: auto;
+}
+.exchange-header .payload-actions > button {
+  flex: none;
+}
+
 .exchange-header .payload-actions-note {
   margin: 0;
   font-size: var(--text-xs);
 }
 
 .exchange-header .payload-actions-menu-items {
+  position: absolute;
   top: calc(100% + 6px);
+  right: 0;
   bottom: auto;
+  margin-top: 0;
 }
 
 .exchange-header-request {
@@ -4712,7 +4726,8 @@ kbd {
   font-size: var(--text-sm);
 }
 
-@media (max-width: 900px) {
+/* Stacked by the width of the inspector, not of the window: a split pane is narrow on a wide screen too. */
+@container inspector (max-width: 760px) {
   .ws-frames {
     grid-template-columns: 1fr;
     grid-template-rows: repeat(2, minmax(0, 1fr));
