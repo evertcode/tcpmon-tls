@@ -811,22 +811,31 @@ test('loadSessionDetails hydrates truncated request and response bodies before r
   assert.equal(payloads.textContent.includes('Load full body'), false);
 });
 
-test('buildExchangeButtons creates exchange selectors and compare action', () => {
+test('the inspector summary steps through the exchanges of a reused connection', () => {
   const ctx = loadWebHelpers();
-  ctx.patchState({
-    diffMode: false,
-    activeExchangeIndex: 1
-  });
+  const message = startLine => ({ decoded: { startLine, headers: [] } });
+  const session = {
+    sessionId: 's-1',
+    exchanges: [1, 2, 3].map((n, index) => ({
+      index, request: message(`GET /orders/${n} HTTP/1.1`), response: message(`HTTP/1.1 20${n} OK`)
+    }))
+  };
+  const summaryFor = index => ctx.buildInspectorSummary(ctx.buildActiveSelectionViewModel(
+    ctx.resolveActiveSessionSummary([{ sessionId: 's-1', requestMethod: 'GET', requestPath: '/orders/3', responseStatusCode: 203, durationMs: 9 }],
+      [], 's-1', index, session), 's-1', session));
 
-  const fragment = ctx.buildExchangeButtons([{ index: 0 }, { index: 1 }, { index: 2 }]);
-  const actions = fragment.children[0];
+  const middle = summaryFor(1);
+  assert.equal(middle.querySelector('.exchange-nav-position').textContent, '2 of 3 on this connection');
+  assert.deepEqual(Array.from(middle.querySelectorAll('.exchange-nav button'), b => [b.dataset.action, b.dataset.exchangeIndex, b.disabled]),
+    [['select-exchange', '0', false], ['select-exchange', '2', false]]);
+  assert.equal(middle.querySelector('.exchange-header-path').textContent, '/orders/2', 'an unlisted exchange shows its own path');
+  assert.equal(middle.querySelector('.status-badge').textContent, '202');
+  assert.equal(middle.querySelector('.exchange-header-duration'), null, 'the duration of another exchange is not shown');
 
-  assert.equal(actions.className, 'actions');
-  assert.equal(actions.children.length, 4);
-  assert.equal(actions.children[0].dataset.action, 'select-exchange');
-  assert.equal(actions.children[1].className, 'primary');
-  assert.equal(actions.children[3].dataset.action, 'toggle-diff-mode');
-  assert.equal(actions.children[3].textContent, 'Compare');
+  assert.equal(summaryFor(0).querySelectorAll('.exchange-nav button')[0].disabled, true);
+  assert.equal(summaryFor(2).querySelectorAll('.exchange-nav button')[1].disabled, true);
+  assert.equal(ctx.exchangePositionOf({ sessionId: 's-1', exchanges: [{}] }, 's-1', 0), null, 'a single exchange needs no arrows');
+  assert.equal(ctx.exchangePositionOf(session, 'other', 0), null, 'the loaded session must be the selected one');
 });
 
 test('buildRequestTableElement marks selectable request rows for keyboard and aria', () => {
@@ -1301,9 +1310,6 @@ test('intercept panel renders under the exchange header with Forward original as
   assert.equal(edit.className, 'secondary');
   assert.equal(panel.querySelector('[data-action="drop-pending"]').className, 'danger');
   assert.ok(container.querySelector('#editor'), 'the edit form opens next to the panel');
-
-  ctx.renderEventsAndEditor(data);
-  assert.equal(ctx.document.getElementById('events-and-editor').querySelector('.intercept-panel'), null);
 
   ctx.renderInterceptPanel({ ...data, pendingPayloads: [] });
   assert.equal(container.children.length, 0);
@@ -4416,7 +4422,6 @@ test('live refresh keeps body search, folds and scroll for the same exchange and
   ctx.fetchJson = async url => ({ sessionId: url.split('/').pop(), events: [], exchanges: [exchange] });
   ctx.renderRouteHeader = () => {};
   ctx.renderInterceptPanel = () => {};
-  ctx.renderEventsAndEditor = () => {};
   const payloads = ctx.document.getElementById('payloads');
   const card = () => payloads.querySelector('.payload-card[data-side="response"]');
   const viewer = () => card().querySelector('.body-viewer');
@@ -4781,6 +4786,26 @@ test('pausing live capture buffers SSE refreshes and counts new requests', async
   await ctx.refreshSessionsView(true, false, { keepRequestRows: true });
   assert.deepEqual(urls, ['/api/sessions']);
   assert.equal(ctx.window.uiState.requestRows, frozenRows);
+});
+
+test('a live refresh keeps an exchange the arrows reached outside the listed page', async () => {
+  const ctx = loadWebHelpers();
+  ctx.renderApp = async () => {};
+  ctx.groupedRoutes = () => [{ routeId: 'orders' }];
+  ctx.loadRequestsForRoute = async () => {};
+  ctx.fetchJson = async () => ({ sessions: [{ sessionId: 's1', routeId: 'orders' }, { sessionId: 's2', routeId: 'orders' }], routeStats: {} });
+  ctx.patchState({
+    activeRoute: 'orders', searchAllRoutes: true, activeSession: 's1', activeExchangeIndex: 5,
+    requestRows: [{ sessionId: 's2', exchangeIndex: 0 }, { sessionId: 's1', exchangeIndex: 5 }]
+  });
+
+  await ctx.selectExchange(4);
+  await ctx.refreshSessionsView(true, false);
+  assert.deepEqual([ctx.window.uiState.activeSession, ctx.window.uiState.activeExchangeIndex], ['s1', 4]);
+
+  await ctx.selectSession('s1', 3);
+  await ctx.refreshSessionsView(true, false);
+  assert.equal(ctx.window.uiState.activeSession, 's2', 'any other unlisted selection still moves to the first row');
 });
 
 test('resuming live capture refreshes the list and clears the new requests pill', async () => {

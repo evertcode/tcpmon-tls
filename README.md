@@ -417,7 +417,7 @@ The UI shows:
 - a focus mode (`Focus bodies`, or `F`) on windows wider than 1180px: the routes are hidden, the list becomes a rail and both bodies sit side by side; `j` / `k` still move between requests
 - `TLS` tab: inbound and outbound handshake details (protocol, cipher suite, SNI, ALPN, handshake time, whether the peer was verified) and the certificate chain with subject, issuer, SANs and days until expiry
 - `Timing` tab: a connection breakdown bar (DNS, connect, TLS, wait, transfer) and the session waterfall
-- exchange diff for keep-alive sessions with multiple HTTP exchanges
+- previous / next arrows in the request header (`4 of 5 on this connection`) to step through the exchanges of a keep-alive session
 - a free-text note per session, opened with the `Note` button in the selected request header
 - a `Search all routes` toggle in the request table to search across every route instead of just the active one
 

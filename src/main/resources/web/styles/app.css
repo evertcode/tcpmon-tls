@@ -3360,11 +3360,6 @@ mark.body-search-match {
   padding: 7px 10px;
 }
 
-.diff-empty {
-  font-size: var(--text-sm);
-  margin-bottom: 10px;
-}
-
 .diff-field-col {
   width: 28%;
 }
@@ -3379,10 +3374,6 @@ mark.body-search-match {
 
 .diff-value {
   word-break: break-all;
-}
-
-.diff-added {
-  color: var(--ok);
 }
 
 .compare-modal-box {
@@ -4744,21 +4735,36 @@ kbd {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.exchange-switcher {
-  display: flex;
-  flex-wrap: wrap;
+/* Position on a reused connection: quiet, at the end of the summary line. */
+.exchange-header-request:has(> .exchange-nav) {
+  flex: 1 1 auto;
+}
+.exchange-nav {
+  display: inline-flex;
   align-items: center;
-  gap: var(--space-2) var(--space-3);
-}
-.exchange-switcher > .actions {
-  margin: 0;
-}
-.exchange-switcher-label {
+  flex: none;
+  gap: var(--space-1);
+  margin-left: auto;
+  color: var(--text-muted);
   font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-.exchange-switcher > .diff-wrap {
-  flex: 1 0 100%;
-  margin-bottom: 0;
+@container inspector (max-width: 760px) {
+  .exchange-nav-scope {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    overflow: hidden;
+    clip: rect(0, 0, 0, 0);
+  }
+}
+/* On a phone the path needs the room more than the size does. */
+@container inspector (max-width: 480px) {
+  .exchange-header-request:has(> .exchange-nav) .exchange-header-size {
+    display: none;
+  }
 }
 .inspector-tabs {
   display: flex;

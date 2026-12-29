@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Features
+
+- **Exchange arrows in the request header** — `4 of 5 on this connection` replaces the row of numbered buttons for keep-alive sessions. The selected row in the list follows, and an exchange outside the listed page shows its own method, path and status. The `Compare` button of that row is gone, because it always compared the first two exchanges: use Cmd/Ctrl+click on two rows
+
 ### Bug fixes
 
 - **The workspace uses the whole window** — above 1980 px the request list and the inspector stopped growing and left an empty band on the right
