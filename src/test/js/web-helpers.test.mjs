@@ -3321,6 +3321,13 @@ test('the Headers tab has no scroll area of its own and fills the inspector', ()
   assert.match(css, /\.inspector-tabpanel-headers \.payload-grid \{\s*flex: 1 0 auto;/);
 });
 
+test('request actions keep their own width on phones and their menu floats', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  assert.match(css, /\.exchange-header \.payload-actions-menu-trigger \{\s*width: auto;/);
+  assert.match(css, /\.exchange-header \.payload-actions > button \{\s*flex: none;/);
+  assert.match(css, /\.exchange-header \.payload-actions-menu-items \{\s*position: absolute;/);
+});
+
 test('the Frames tab fills the inspector instead of stopping at a share of the window', () => {
   const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
   assert.match(css, /flex: 1 0 360px;\s*min-height: 0;/, 'without it the rows stretch the pane instead of scrolling');
