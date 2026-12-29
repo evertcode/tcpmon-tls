@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Features
+
+- **Exchange arrows in the request header** — `4 of 5 on this connection` replaces the row of numbered buttons for keep-alive sessions. The selected row in the list follows, and an exchange outside the listed page shows its own method, path and status. The `Compare` button of that row is gone, because it always compared the first two exchanges: use Cmd/Ctrl+click on two rows
+
+### Bug fixes
+
+- **The workspace uses the whole window** — above 1980 px the request list and the inspector stopped growing and left an empty band on the right
+- **The request list reaches the bottom of its pane** — it stopped at 640 px. Rows scroll inside the card and the pager stays at the bottom, on windows wider than 1180 px
+- **Headers use the full height** — each header table was limited to 240 px with its own scroll. Now all headers are listed and only the inspector scrolls
+- **Frames use the full height** — the frame list and the selected frame reach the bottom of the inspector, and the list keeps its scroll position when you select a frame
+
 ## [0.9.0] - 2026-12-24
 
 ### Upgrade notes

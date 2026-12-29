@@ -739,9 +739,6 @@ function bindUiEvents() {
           actionEl.dataset.base64Value || ''
         );
         break;
-      case 'toggle-diff-mode':
-        toggleDiffMode();
-        break;
       case 'select-exchange':
         await selectExchange(Number(actionEl.dataset.exchangeIndex || 0));
         break;

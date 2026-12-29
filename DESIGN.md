@@ -185,7 +185,7 @@ Cool neutral greys carrying a single signal blue, with a three-step semantic out
 
 ## Layout
 
-A top bar over a two-column grid: a 300px routes sidebar and the content column. The content column is list-first: toolbar (search, method, status, Failed toggle, capture cluster), filter chips, then the request table (`max-height: min(60vh, 640px)`, sticky header, minimum 860px wide with horizontal scroll). At ≥1181px the inspector sits to the right of the list in a resizable split that starts at 50/50; below 1180px the sidebar stacks on top (content aligned to start, no stretched empty panels) and the inspector becomes a drawer under the list. Container queries (`request-list`, `inspector`) hide secondary columns and collapse inspector action labels to icons at 900 / 760 / 680 / 620 / 600 / 480px. In the list, the path is the last column to lose room.
+A top bar over a two-column grid: a 300px routes sidebar and the content column. The content column is list-first: toolbar (search, method, status, Failed toggle, capture cluster), filter chips, then the request table (sticky header, scrolls inside its card). The content column has no maximum width. At ≥1181px the list card fills the height of its pane, with the footer at the bottom; below that the table is capped at `min(60vh, 640px)`. At ≥1181px the inspector sits to the right of the list in a resizable split that starts at 50/50; below 1180px the sidebar stacks on top (content aligned to start, no stretched empty panels) and the inspector becomes a drawer under the list. Container queries (`request-list`, `inspector`) hide secondary columns and collapse inspector action labels to icons at 900 / 760 / 680 / 620 / 600 / 480px. In the list, the path is the last column to lose room.
 
 Spacing follows a 4px base scale (4, 8, 12, 16, 20, 24, 32, 40). Toolbars use 8px gaps; cards use 12–16px internal padding.
 
@@ -240,6 +240,12 @@ Compact rows with sticky headers; method and status badges, mono URL/host cells 
 Text tabs (Body, Headers, Timing, TLS, and Frames for WebSocket) in 12px label weight with a 2px signal-blue underline on the selected tab; no boxes, no fills. Body is the default tab.
 
 ### Body viewer
+When a connection carried several exchanges, the summary line ends with quiet previous / next arrows and the position (`4 of 5 on this connection`, shortened to `4 of 5` at 760px of inspector or less). They never take a row of their own; comparing two exchanges belongs to the request list.
+
+On the Headers tab each table shows all its rows and only the inspector scrolls: never give a header table its own scroll area. The cards reach the bottom of the pane.
+
+On the Frames tab the frame list and the selected frame fill the height left side by side, and each scrolls inside itself so the selection stays in view.
+
 On the Body tab the viewer fills the height left in the inspector and scrolls inside itself, with a 240px minimum. Never cap it with a viewport unit; cards without a body stay compact instead of stretching. A single row sits above it: title, size, TTFB and format on the left, controls on the right. When the card narrows, control labels collapse to icons with a tooltip, then the chips and the size give way; the row must not wrap at supported widths. At 900px of inspector or less, a segmented Request/Response switch on the tab row picks the visible body; the hidden one keeps its scroll position. Live updates never redraw an exchange that did not change.
 
 ### Focus mode

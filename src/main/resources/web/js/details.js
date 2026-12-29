@@ -30,7 +30,6 @@ async function loadSessionDetails(sessionId) {
       renderPayloads(activeExchange, data);
       restoreBodyViewState(bodyViewState);
     }
-    renderEventsAndEditor(data);
   } catch (error) {
     if (payloadsEl) {
       const reason = error && error.message ? error.message : 'Unexpected error';
@@ -492,13 +491,14 @@ function renderWebSocketFramesPanel() {
   }
   // Live updates re-render the list often: keep its scroll position, and keep the preview (and its
   // Pretty/Raw/Hex choice) while the same frame stays selected.
-  const previousList = panel.querySelector('.ws-frames-list');
-  if (previousList) list.scrollTop = previousList.scrollTop;
+  const listScrollTop = panel.querySelector('.ws-frames-list')?.scrollTop || 0;
   const previousPreview = panel.querySelector('.ws-frame-preview');
   const preview = previousPreview && previousPreview.dataset.seq === String(selected.seq)
     ? previousPreview
     : buildWebSocketFramePreview(selected);
   panel.replaceChildren(list, preview);
+  // An element outside the page has no scroll position, so this only works once the list is in place.
+  list.scrollTop = listScrollTop;
 }
 
 function buildWebSocketFrameFilterChips(activeFilter) {
@@ -2270,28 +2270,6 @@ function buildConnectionBreakdown(data) {
 }
 
 /**
- * Keep-alive sessions carry several exchanges: the switcher (and Compare) sits above the tabs
- * so it is reachable from every tab. Single-exchange sessions render nothing here.
- */
-function renderEventsAndEditor(data) {
-  const exchanges = data.exchanges || [];
-  const container = document.getElementById('events-and-editor');
-  const switcher = buildExchangeButtons(exchanges);
-  if (!switcher.children || !switcher.children.length) {
-    container.replaceChildren();
-    return;
-  }
-  const strip = document.createElement('div');
-  strip.className = 'exchange-switcher';
-  strip.setAttribute('aria-label', 'Exchanges on this connection');
-  const label = document.createElement('span');
-  label.className = 'muted exchange-switcher-label';
-  label.textContent = 'Exchange';
-  strip.append(label, switcher);
-  container.replaceChildren(strip);
-}
-
-/**
  * A held request blocks a real client, so its actions sit right under the exchange header
  * instead of at the bottom of the Timing card. The edit form opens in the same place.
  */
@@ -2480,109 +2458,6 @@ function timelineConfig(event) {
   }
 }
 
-function buildExchangeButtons(exchanges) {
-  const diffMode = getState('diffMode');
-  const activeExchangeIndex = getState('activeExchangeIndex');
-  if (exchanges.length <= 1) {
-    setState('diffMode', false);
-    return document.createDocumentFragment();
-  }
-  const fragment = document.createDocumentFragment();
-  const actions = document.createElement('div');
-  actions.className = 'actions';
-
-  for (const exchange of exchanges) {
-    const button = document.createElement('button');
-    button.className = !diffMode && exchange.index === activeExchangeIndex ? 'primary' : 'secondary';
-    button.dataset.action = 'select-exchange';
-    button.dataset.exchangeIndex = String(exchange.index);
-    button.textContent = String(exchange.index + 1);
-    actions.appendChild(button);
-  }
-
-  if (exchanges.length >= 2) {
-    const compareButton = document.createElement('button');
-    compareButton.className = diffMode ? 'primary' : 'secondary';
-    compareButton.dataset.action = 'toggle-diff-mode';
-    compareButton.textContent = 'Compare';
-    actions.appendChild(compareButton);
-  }
-
-  fragment.appendChild(actions);
-  if (diffMode) {
-    fragment.appendChild(buildExchangeDiff(exchanges));
-  }
-  return fragment;
-}
-
-function toggleDiffMode() {
-  const diffMode = getState('diffMode');
-  const lastLoadedSession = getState('lastLoadedSession');
-  const activeExchangeIndex = getState('activeExchangeIndex');
-  setState('diffMode', !diffMode);
-  if (lastLoadedSession) {
-    renderEventsAndEditor(lastLoadedSession);
-    renderPayloads(
-      (lastLoadedSession.exchanges || [])[activeExchangeIndex] || {},
-      lastLoadedSession
-    );
-  }
-}
-
-function buildExchangeDiff(exchanges) {
-  if (exchanges.length < 2) return document.createDocumentFragment();
-  const rows = [];
-  const ex0 = exchanges[0];
-  const ex1 = exchanges[1];
-  const status0 = extractExchangeStatus(ex0);
-  const status1 = extractExchangeStatus(ex1);
-  rows.push(buildDiffRow('Status', status0, status1));
-  const reqH0 = extractHeaders(ex0.request);
-  const reqH1 = extractHeaders(ex1.request);
-  const allReqKeys = [...new Set([...Object.keys(reqH0), ...Object.keys(reqH1)])].sort();
-  for (const key of allReqKeys) {
-    const v0 = reqH0[key] ?? '';
-    const v1 = reqH1[key] ?? '';
-    if (v0 !== v1) rows.push(buildDiffRow('Req: ' + key, v0, v1));
-  }
-  const resH0 = extractHeaders(ex0.response);
-  const resH1 = extractHeaders(ex1.response);
-  const allResKeys = [...new Set([...Object.keys(resH0), ...Object.keys(resH1)])].sort();
-  for (const key of allResKeys) {
-    const v0 = resH0[key] ?? '';
-    const v1 = resH1[key] ?? '';
-    if (v0 !== v1) rows.push(buildDiffRow('Res: ' + key, v0, v1));
-  }
-  if (!rows.length) {
-    const empty = document.createElement('div');
-    empty.className = 'muted diff-empty';
-    empty.textContent = 'No differences between Exchange 1 and Exchange 2.';
-    return empty;
-  }
-
-  const wrap = document.createElement('div');
-  wrap.className = 'diff-wrap';
-
-  const table = document.createElement('table');
-  table.className = 'diff-table';
-
-  const thead = document.createElement('thead');
-  const headerRow = document.createElement('tr');
-  headerRow.className = 'diff-header-row';
-  headerRow.append(
-    buildDiffHeader('Field', 'diff-field-col'),
-    buildDiffHeader('Exchange 1'),
-    buildDiffHeader('Exchange 2')
-  );
-  thead.appendChild(headerRow);
-
-  const tbody = document.createElement('tbody');
-  tbody.append(...rows);
-  table.append(thead, tbody);
-  wrap.appendChild(table);
-  return wrap;
-}
-
 function buildDiffHeader(label, extraClass = '') {
   const th = document.createElement('th');
   if (extraClass) {
@@ -2592,60 +2467,11 @@ function buildDiffHeader(label, extraClass = '') {
   return th;
 }
 
-function buildDiffRow(label, v0, v1) {
-  const changed = v0 !== v1;
-  const row = document.createElement('tr');
-  if (changed) {
-    row.className = 'diff-row-changed';
-  }
-  row.append(
-    buildDiffLabelCell(label),
-    buildDiffValueCell(v0, v1, changed),
-    buildDiffValueCell(v1, v0, changed)
-  );
-  return row;
-}
-
 function buildDiffLabelCell(label) {
   const td = document.createElement('td');
   td.className = 'diff-label-cell';
   td.textContent = label;
   return td;
-}
-
-function buildDiffValueCell(value, otherValue, changed) {
-  const td = document.createElement('td');
-  const span = document.createElement('span');
-  if (!value && otherValue) {
-    span.className = 'muted';
-    span.textContent = '—';
-  } else {
-    span.className = 'mono diff-value';
-    if (value && !otherValue) {
-      span.classList.add('diff-added');
-    } else if (!changed) {
-      span.classList.add('muted');
-    }
-    span.textContent = value;
-  }
-  td.appendChild(span);
-  return td;
-}
-
-function extractExchangeStatus(exchange) {
-  if (!exchange?.response) return '';
-  const startLine = exchange.response.decoded?.startLine || '';
-  return startLine.split(' ').slice(1, 3).join(' ');
-}
-
-function extractHeaders(payload) {
-  if (!payload) return {};
-  const headers = payload.decoded?.headers || [];
-  const result = {};
-  for (const h of headers) {
-    if (h.name) result[String(h.name).toLowerCase()] = String(h.value || '');
-  }
-  return result;
 }
 
 function setPayloadHeadersExpanded(title, open) {
@@ -2668,7 +2494,6 @@ function renderDetailEmpty(message, hint = 'Select a route and captured request 
   } else {
     payloadsEl.replaceChildren();
   }
-  document.getElementById('events-and-editor').replaceChildren();
 }
 
 function renderEmptyState(message) {
@@ -2684,5 +2509,4 @@ function renderEmptyState(message) {
   document.getElementById('exchange-notes')?.replaceChildren();
   document.getElementById('exchange-intercept')?.replaceChildren();
   document.getElementById('payloads').replaceChildren();
-  document.getElementById('events-and-editor').replaceChildren();
 }

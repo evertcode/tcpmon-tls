@@ -866,15 +866,20 @@ async function replayPayload(routeId, sessionId, exchangeIndex, destination) {
   }
 }
 
+/** Moves to another exchange of the same connection; the list follows when it shows that exchange. */
 async function selectExchange(index) {
-  patchState({
-    activeExchangeIndex: index,
-    diffMode: false
-  });
   const activeSession = getState('activeSession');
-  if (activeSession) {
-    await loadSessionDetails(activeSession);
-  }
+  if (!activeSession) return;
+  const direction = document.activeElement?.dataset?.exchangeNav || '';
+  await selectSession(activeSession, index);
+  const row = document.querySelector('tr.session-entry.active');
+  row?.scrollIntoView?.({ block: 'nearest' });
+  // Live refreshes replace a selection the list does not have, unless the arrows led there.
+  setState('unlistedExchangeKey', row ? '' : activeExchangeKey());
+  if (!direction) return;
+  // The header was redrawn: keep focus on the same arrow, or on the other one at either end.
+  const buttons = [...document.querySelectorAll('.exchange-nav button')].filter(button => !button.disabled);
+  (buttons.find(button => button.dataset.exchangeNav === direction) || buttons[0])?.focus();
 }
 
 async function copyText(text) {

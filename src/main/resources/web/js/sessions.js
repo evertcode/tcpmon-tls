@@ -59,7 +59,8 @@ async function refreshSessionsView(preserveSelection = true, refreshDetail = tru
   const routeSessions = sessionsForActiveRoute();
   const hasSelectedRequest = preserveSelection
     && selectedSessionId
-    && routeRequests.some(r => r.sessionId === selectedSessionId && Number(r.exchangeIndex || 0) === selectedExchangeIndex);
+    && (routeRequests.some(r => r.sessionId === selectedSessionId && Number(r.exchangeIndex || 0) === selectedExchangeIndex)
+      || (getState('unlistedExchangeKey') === activeExchangeKey() && routeSessions.some(s => s.sessionId === selectedSessionId)));
   let autoSelected = false;
   if (routeRequests.length) {
     if (!hasSelectedRequest) {
@@ -1262,8 +1263,7 @@ function buildBytesCell(bytes) {
 async function selectSession(sessionId, exchangeIndex = 0) {
   patchState({
     activeSession: sessionId,
-    activeExchangeIndex: Number(exchangeIndex || 0),
-    diffMode: false
+    activeExchangeIndex: Number(exchangeIndex || 0)
   });
   await renderApp({
     banner: false,

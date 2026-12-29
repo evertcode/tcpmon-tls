@@ -437,6 +437,7 @@ function buildActiveSelectionViewModel(activeSession, selectedSessionId, lastLoa
       || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.captureTruncated)),
     websocket: Boolean(activeSession.websocket
       || (lastLoadedSession && lastLoadedSession.sessionId === selectedSessionId && lastLoadedSession.websocket)),
+    exchangePosition: exchangePositionOf(lastLoadedSession, selectedSessionId, activeSession.exchangeIndex),
     notes
   };
 }
@@ -469,6 +470,10 @@ function resolveActiveSessionSummary(sessions, requestRows, selectedSessionId, s
   if (requestSummary) {
     return { ...sessionSummary, ...requestSummary };
   }
+  const exchangeSummary = summarizeUnlistedExchange(lastLoadedSession, selectedSessionId, selectedExchangeIndex);
+  if (exchangeSummary) {
+    return { ...sessionSummary, ...exchangeSummary };
+  }
   // Session now includes latest exchange info from backend — use it as first fallback
   if (sessionSummary && (sessionSummary.requestMethod || sessionSummary.requestPath)) {
     return sessionSummary;
@@ -486,6 +491,43 @@ function resolveActiveSessionSummary(sessions, requestRows, selectedSessionId, s
     };
   }
   return sessionSummary;
+}
+
+/**
+ * An exchange of a reused connection that the list does not show (another page, or filtered out). The session
+ * summary describes the latest exchange, so method, path and status come from the messages of this one.
+ */
+function summarizeUnlistedExchange(session, sessionId, exchangeIndex) {
+  const position = exchangePositionOf(session, sessionId, exchangeIndex);
+  if (!position) return null;
+  const exchange = session.exchanges[position.index];
+  const [method = '', path = ''] = String(exchange.request?.decoded?.startLine || '').split(' ');
+  const statusCode = String(exchange.response?.decoded?.startLine || '').split(' ')[1] || '';
+  return {
+    sessionId,
+    exchangeIndex: position.index,
+    requestMethod: method,
+    requestPath: path,
+    responseStatusCode: statusCode,
+    responseSizeBytes: null,
+    durationMs: null
+  };
+}
+
+/**
+ * @typedef {object} ExchangePosition
+ * @property {number} index zero-based position of the exchange on its connection
+ * @property {number} total exchanges captured on that connection
+ */
+
+/**
+ * @returns {ExchangePosition|null} null when the connection carried a single exchange or is not loaded yet
+ */
+function exchangePositionOf(session, sessionId, exchangeIndex) {
+  if (!session || session.sessionId !== sessionId) return null;
+  const total = Array.isArray(session.exchanges) ? session.exchanges.length : 0;
+  const index = Number(exchangeIndex || 0);
+  return total > 1 && index < total ? { index, total } : null;
 }
 
 function extractSelectedResponseStatusCode(session) {
@@ -1245,7 +1287,45 @@ function buildInspectorSummary(selection) {
   }
   if (selection.captureTruncated) request.append(buildCaptureTruncatedBadge());
   if (selection.websocket) request.append(buildWebSocketBadge());
+  if (selection.exchangePosition) request.append(buildExchangeNav(selection.exchangePosition));
   return request;
+}
+
+/**
+ * Steps through the exchanges of a reused connection, even those the list has on another page.
+ * @param {ExchangePosition} position
+ */
+function buildExchangeNav({ index, total }) {
+  const nav = document.createElement('div');
+  nav.className = 'exchange-nav';
+  nav.setAttribute('role', 'group');
+  nav.setAttribute('aria-label', 'Exchanges on this connection');
+
+  const buildStep = (direction, target, iconName, label) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'utility';
+    button.dataset.action = 'select-exchange';
+    button.dataset.exchangeNav = direction;
+    button.dataset.exchangeIndex = String(target);
+    button.disabled = target < 0 || target >= total;
+    return setButtonContent(button, '', iconName, { ariaLabel: label, title: label });
+  };
+
+  const text = document.createElement('span');
+  text.className = 'exchange-nav-position';
+  text.title = `Exchange ${index + 1} of ${total} on this connection`;
+  const scope = document.createElement('span');
+  scope.className = 'exchange-nav-scope';
+  scope.textContent = ' on this connection';
+  text.append(`${index + 1} of ${total}`, scope);
+
+  nav.append(
+    buildStep('previous', index - 1, 'chevron-left', 'Previous exchange on this connection'),
+    text,
+    buildStep('next', index + 1, 'chevron-right', 'Next exchange on this connection')
+  );
+  return nav;
 }
 
 function buildCaptureTruncatedBadge() {
