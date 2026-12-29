@@ -1666,6 +1666,15 @@ test('inspector uses a horizontal split with the list on the left and remembers 
   assert.match(css, /cursor: col-resize/);
 });
 
+test('the workspace uses the full window: no width cap, and the list card fills its pane', () => {
+  const css = fs.readFileSync(path.join(webRoot, 'styles', 'app.css'), 'utf8');
+  const contentRules = [...css.matchAll(/^\s*\.content \{([^}]*)\}/gm)].map(match => match[1]);
+  assert.ok(contentRules.length > 0);
+  assert.ok(contentRules.every(rule => !/max-width/.test(rule)), 'the content column must not cap its width');
+  assert.match(css, /\.workspace-list > \.table-card \{\s*display: flex;\s*flex-direction: column;\s*flex: 1 0 auto;/);
+  assert.match(css, /\.layout:not\(\.body-focus\) \.workspace-list \.request-table-scroll \{\s*flex: 1 0 160px;\s*max-height: none;/);
+});
+
 test('inspector renders as a drawer at narrow widths and Esc returns focus to the selected row', () => {
   const ctx = loadWebHelpers();
   let narrow = false;

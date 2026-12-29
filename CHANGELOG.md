@@ -5,6 +5,7 @@
 ### Bug fixes
 
 - **The workspace uses the whole window** — above 1980 px the request list and the inspector stopped growing and left an empty band on the right
+- **The request list reaches the bottom of its pane** — it stopped at 640 px. Rows scroll inside the card and the pager stays at the bottom, on windows wider than 1180 px
 
 ## [0.9.0] - 2026-12-24
 

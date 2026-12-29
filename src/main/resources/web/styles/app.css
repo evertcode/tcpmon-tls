@@ -5037,6 +5037,29 @@ kbd {
   }
 }
 
+/*
+ * Side by side, the list card is as tall as its pane: the rows scroll inside it and the footer stays at the bottom.
+ * The rows ask for 160px at least; the pane scrolls when a short window leaves less. Focus mode scrolls the rail.
+ */
+@media (min-width: 1181px) {
+  .layout:not(.body-focus) .workspace-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .layout:not(.body-focus) .workspace-list > * {
+    flex: none;
+  }
+  .layout:not(.body-focus) .workspace-list > .table-card {
+    display: flex;
+    flex-direction: column;
+    flex: 1 0 auto;
+  }
+  .layout:not(.body-focus) .workspace-list .request-table-scroll {
+    flex: 1 0 160px;
+    max-height: none;
+  }
+}
+
 /* Focus mode: routes and list chrome step aside, the list becomes a rail and both bodies share the rest. */
 .body-focus-toggle {
   display: none;
